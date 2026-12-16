@@ -33,9 +33,9 @@
   <textarea id="genPrompt" placeholder="提示词：图1首帧、图2起定版板按说话顺序；(S1)第一说话人、(S2)第二说话人，定义行不要写 (Sx)"></textarea>
   <div id="preflight"></div>
   <div id="genRow">
-    <span class="genLabel">真真 H3 文戏</span>
+    <select id="genModel"><option value="wenxi">真真 H3 文戏</option><option value="max">真真 H3 通用版</option></select>
     <select id="genRatio"><option>16:9</option><option>9:16</option><option>1:1</option><option>4:3</option><option>3:4</option></select>
-    <select id="genRes"><option>480p</option><option>704p</option><option selected>768p</option><option>928p</option><option>1088p</option><option>1440p</option><option>2160p</option></select>
+    <select id="genRes"></select>
     <select id="genSeconds"></select>
     <span id="genCost"></span>
     <span class="spacer"></span>
@@ -65,7 +65,7 @@
     <input id="autodlToken" type="password" placeholder="本版不接机器生成">
     <label>版本与升级</label>
     <div class="row"><span id="versionInfo"></span><button id="rollbackBtn">恢复上一版</button></div>
-    <p class="note">画布内一键升级：顶栏「检查更新」从 GitHub 更新源拉新版代码，逐文件校验后重启生效，不用重装。升级出问题可用上面「恢复上一版」切回。Key 只存在你这台电脑的用户数据目录里，不上传、不回显。生成走真真文戏模型，参考音频合计须 ≤15 秒。</p>
+    <p class="note">画布内一键升级：顶栏「检查更新」从 GitHub 更新源拉新版代码，逐文件校验后重启生效，不用重装。升级出问题可用上面「恢复上一版」切回。Key 只存在你这台电脑的用户数据目录里，不上传、不回显。生成走真真 H3 文戏/通用版模型（生成器里可切换），参考音频合计须 ≤15 秒。</p>
     <div class="row right"><button id="settingsCancel">取消</button><button id="settingsSave" class="primary">保存</button></div>
   </div>
 </div>

@@ -1,11 +1,11 @@
 {
-  "version": "1.0.7",
+  "version": "1.0.8",
   "commit": "01f557dafebeee10f2fc64ffcbcc50d140e9f7d6",
-  "notes": "修复生成进度卡在50%不消失：成片回填后状态文案自动清除；进度改显示已用时长不假报百分比；超时15分钟给重新查询入口；残留状态重启自愈。",
+  "notes": "新增真真 H3 通用版模型（生成器可切换文戏/通用版，通用版一口价约¥0.036/秒、最高1440p，挂图挂声同文戏）；预估价按真真日志实测修正（文戏1088p 12秒约¥0.67）；生成完成显示实际扣费。",
   "files": [
     {
       "path": "main.js",
-      "sha256": "bf8e7b37787cff55335c291fd553caa92518e74b1d8db74b021d1c176d825674"
+      "sha256": "5d87bdb6a6fae2f688ba080f9cd2238252addf5e72ca42308320e06d1d664605"
     },
     {
       "path": "preload.js",
@@ -13,11 +13,11 @@
     },
     {
       "path": "package.json",
-      "sha256": "6252b72c0239ceb001f7a91c330d4429a1c62d529c5f752f17907c70cf64e99d"
+      "sha256": "074936910a7697ffb87eef26b1a50d4a723864160ef36b952cb4b4685ea1104a"
     },
     {
       "path": "renderer/index.html",
-      "sha256": "41a12ee74cbfe7a093189204e284584d8b78de6def6091cd9d8f8b9a8d1a2955"
+      "sha256": "f8f085848345a4565495d5a96949bacb57ecc98ce8745b2747340c7999903eec"
     },
     {
       "path": "renderer/style.css",
@@ -25,7 +25,7 @@
     },
     {
       "path": "renderer/app.js",
-      "sha256": "ed4a80c2fe23e8dc834b88375404b698423442e4f3a49def8d37204fefebfaa9"
+      "sha256": "1f44c2fc0efd4ce1c3cdef25f187e35dccd1f4f0d2c9eb76202fc79818da987e"
     }
   ]
 }

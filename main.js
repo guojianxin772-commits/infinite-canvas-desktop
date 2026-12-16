@@ -305,7 +305,7 @@ ipcMain.handle('asset:delete', (_e, rel) => {
 });
 ipcMain.handle('shell:openExternal', (_e, url) => shell.openExternal(url));
 
-// 生成：上传参考素材 -> 提交文戏 -> 轮询 -> 下载回填
+// 生成：上传参考素材 -> 提交文戏/通用版 -> 轮询 -> 下载回填
 ipcMain.handle('zzai:generate', async (e, job) => {
   const send = (msg) => { try { e.sender.send('gen:progress', { nodeId: job.nodeId, msg }); } catch {} };
   const imageUrls = [];
@@ -320,7 +320,7 @@ ipcMain.handle('zzai:generate', async (e, job) => {
   }
   send('提交任务…');
   const body = {
-    model: 'minimax-h3-comfyui-wenxi',
+    model: job.model === 'max' ? 'minimax-h3-comfyui-max' : 'minimax-h3-comfyui-wenxi',
     prompt: job.prompt,
     seconds: String(job.seconds),
     metadata: { resolution: job.resolution, ratio: job.ratio },

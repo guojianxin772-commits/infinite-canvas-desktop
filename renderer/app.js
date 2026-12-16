@@ -7,7 +7,17 @@ let view = { x: 60, y: 40, k: 1 };
 let zTop = 1;
 const assetCache = {};
 const KIND_LABEL = { text: '文本', image: '图片', video: '视频', audio: '音频' };
-const RATES = { '480p': 0.002059, '704p': 0.00306, '768p': 0.003248, '928p': 0.003985, '1088p': 0.00459, '1440p': 0.00559, '2160p': 0.007113 };
+// 模型与预估单价（人民币/秒）。文戏 768p/1088p 为真真日志实测
+// （¥0.02415 / ¥0.0559），其余档位按标价比例推算；通用版一口价
+// $0.003/秒，按实测汇率系数约 ¥0.036/秒。预估仅供参考，实扣以
+// 任务 usage 为准。
+const MODELS = {
+  wenxi: { label: '真真 H3 文戏', minSec: 5, res: ['480p', '704p', '768p', '928p', '1088p', '1440p', '2160p'],
+    rates: { '480p': 0.0153, '704p': 0.0228, '768p': 0.0242, '928p': 0.0400, '1088p': 0.0559, '1440p': 0.0681, '2160p': 0.0866 } },
+  max: { label: '真真 H3 通用版', minSec: 3, res: ['480p', '608p', '768p', '896p', '1088p', '1280p', '1440p'],
+    rates: { '480p': 0.036, '608p': 0.036, '768p': 0.036, '896p': 0.036, '1088p': 0.036, '1280p': 0.036, '1440p': 0.036 } },
+};
+const modelOf = (n) => MODELS[n.model] || MODELS.wenxi;
 
 function toast(msg, ms = 4200) {
   const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden');
@@ -64,7 +74,7 @@ function newProject(name) {
   return p;
 }
 function addNode(p, kind, x, y, title) {
-  const n = { id: uid(), kind, x, y, title: title || KIND_LABEL[kind], body: '', prompt: '', rel: '', fileName: '', duration: 0, refOrder: [], seconds: 14, ratio: '16:9', resolution: '768p', status: '', taskId: '', history: [], currentId: '' };
+  const n = { id: uid(), kind, x, y, title: title || KIND_LABEL[kind], body: '', prompt: '', rel: '', fileName: '', duration: 0, refOrder: [], seconds: 14, ratio: '16:9', resolution: '768p', model: 'wenxi', status: '', taskId: '', history: [], currentId: '' };
   p.nodes.push(n); return n;
 }
 async function assetUrl(rel) {
@@ -516,7 +526,7 @@ function preflight(n, refs) {
   const audios = refs.filter(r => r.kind === 'audio' && r.rel);
   const prompt = n.prompt || '';
   if (!prompt.trim()) errs.push('提示词为空');
-  if (images.length > 9) errs.push(`参考图 ${images.length} 张，文戏最多 9 张`);
+  if (images.length > 9) errs.push(`参考图 ${images.length} 张，最多 9 张`);
   if (audios.length > 3) errs.push(`参考音频 ${audios.length} 条，最多 3 条`);
   const totalAudio = audios.reduce((s, a) => s + (a.duration || 0), 0);
   if (totalAudio > 15) errs.push(`参考音频合计 ${totalAudio.toFixed(1)} 秒，超过 15 秒上限，先裁短（每条约 7 秒）`);
@@ -568,16 +578,28 @@ async function renderGenerator() {
   }));
   const ta = $('#genPrompt');
   if (document.activeElement !== ta) ta.value = n.prompt || '';
+  const mdl = modelOf(n);
+  if (!mdl.res.includes(n.resolution)) n.resolution = '768p';
+  if ((n.seconds || 14) < mdl.minSec) n.seconds = mdl.minSec;
+  $('#genModel').value = MODELS[n.model] ? n.model : 'wenxi';
   $('#genRatio').value = n.ratio || '16:9';
-  $('#genRes').value = n.resolution || '768p';
-  $('#genSeconds').value = String(n.seconds || 14);
+  const resSel = $('#genRes');
+  const resHtml = mdl.res.map(r => `<option>${r}</option>`).join('');
+  if (resSel.innerHTML !== resHtml) resSel.innerHTML = resHtml;
+  resSel.value = n.resolution;
+  const secSel = $('#genSeconds');
+  const secHtml = Array.from({ length: 15 - mdl.minSec + 1 }, (_, i) => mdl.minSec + i)
+    .map(v => `<option value="${v}">${v} 秒</option>`).join('');
+  if (secSel.innerHTML !== secHtml) secSel.innerHTML = secHtml;
+  secSel.value = String(n.seconds || 14);
   const pf = preflight(n, refs);
   $('#preflight').innerHTML =
     pf.errs.map(e => `<div class="err">✕ ${esc(e)}</div>`).join('') +
     pf.warns.map(w => `<div class="warn">! ${esc(w)}</div>`).join('') +
     (!pf.errs.length ? `<div class="ok">✓ 绑定预检通过（图 ${pf.images.length} 张 · Audio ${pf.audios.length} 条${pf.totalAudio ? '合计 ' + pf.totalAudio.toFixed(1) + ' 秒' : ''}）</div>` : '');
-  const cost = (RATES[n.resolution] || 0.003248) * (n.seconds || 14) * 7.2;
-  $('#genCost').textContent = `预估约 ¥${cost.toFixed(2)}`;
+  const cost = (mdl.rates[n.resolution] ?? 0.036) * (n.seconds || 14);
+  $('#genCost').textContent = `预估约 ¥${cost.toFixed(2)}` +
+    (n.lastUsage?.amount != null ? ` · 上次实扣 ${n.lastUsage.amount} ${n.lastUsage.currency || ''}` : '');
   ensureHistory(n);
   $('#genHistory').textContent = `历史 ${n.history.length}版`;
   $('#genHistory').disabled = !n.history.length;
@@ -598,11 +620,11 @@ async function doGenerate() {
   try {
     const r = await window.api.generate({
       nodeId: n.id, projectId: proj.id, prompt: n.prompt, seconds: n.seconds,
-      ratio: n.ratio, resolution: n.resolution,
+      ratio: n.ratio, resolution: n.resolution, model: MODELS[n.model] ? n.model : 'wenxi',
       images: pf.images.map(x => x.rel), audios: pf.audios.map(x => x.rel),
       idempotencyKey: 'canvas-' + n.id + '-' + (++genSeq) + '-' + Date.now(),
     });
-    n.taskId = r.taskId; n.pendingTaskId = ''; n.status = '';
+    n.taskId = r.taskId; n.pendingTaskId = ''; n.status = ''; if (r.usage) n.lastUsage = r.usage;
     addHistory(n, r.rel, { seconds: n.seconds, taskId: r.taskId });
     delete assetCache[n.rel];
     const amt = r.usage?.amount;
@@ -624,9 +646,9 @@ async function doRequery() {
   try {
     const r = await window.api.requery({ nodeId: n.id, projectId: proj.id, taskId: n.pendingTaskId });
     if (r.done) {
-      n.taskId = r.taskId; n.pendingTaskId = ''; n.status = '';
+      n.taskId = r.taskId; n.pendingTaskId = ''; n.status = ''; if (r.usage) n.lastUsage = r.usage;
       addHistory(n, r.rel, { seconds: n.seconds, taskId: r.taskId });
-      toast('查询成功，成片已回填为新一版');
+      toast('查询成功，成片已回填为新一版' + (r.usage?.amount != null ? `，实际扣费 ${r.usage.amount} ${r.usage.currency || ''}` : ''));
     } else {
       n.status = '';
       toast('任务还在生成中（' + r.status + '），稍后再点重新查询', 7000);
@@ -790,8 +812,6 @@ function showMenu(x, y, items) {
 
 // ---- 顶栏/设置 ----
 function initChrome() {
-  const sec = $('#genSeconds');
-  for (let s = 5; s <= 15; s++) sec.innerHTML += `<option value="${s}">${s} 秒</option>`;
   $('#projectSel').addEventListener('change', (e) => {
     proj = data.projects.find(p => p.id === e.target.value);
     data.activeId = proj.id; selId = null; selIds = new Set(); save(); render();
@@ -831,6 +851,7 @@ function initChrome() {
   };
   $('#genPrompt').addEventListener('input', (e) => { const n = nodeById(selId); if (n) { n.prompt = e.target.value; save(); renderGenerator(); } });
   $('#genRatio').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.ratio = e.target.value; save(); } });
+  $('#genModel').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.model = e.target.value; save(); renderGenerator(); } });
   $('#genRes').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.resolution = e.target.value; save(); renderGenerator(); } });
   $('#genSeconds').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.seconds = +e.target.value; save(); renderGenerator(); } });
   $('#genBtn').onclick = doGenerate;
