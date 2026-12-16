@@ -90,6 +90,25 @@ function applyView() {
   $('#canvasWrap').style.backgroundSize = `${28 * view.k}px ${28 * view.k}px`;
   $('#zoomLabel').textContent = Math.round(view.k * 100) + '%';
   if (proj) proj.view = view;
+  positionGenerator();
+}
+// 生成器面板贴在选中视频节点正下方（像即梦），随平移/缩放/拖节点同步；
+// 节点靠近窗口底部时翻到节点上方，再不够就钳制在窗口内（顶栏下方）不溢出
+function positionGenerator() {
+  const gen = $('#generator');
+  if (!gen || gen.classList.contains('hidden') || !selId) return;
+  const el = document.querySelector(`.node[data-id="${selId}"]`);
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  const gw = gen.offsetWidth, gh = gen.offsetHeight;
+  const gap = 12, topLimit = 56; // 顶栏 48px + 8
+  let x = r.left + r.width / 2 - gw / 2;
+  x = Math.max(gap, Math.min(x, innerWidth - gw - gap));
+  let y = r.bottom + gap;
+  if (y + gh > innerHeight - gap) y = r.top - gh - gap; // 底部放不下，翻到节点上方
+  y = Math.max(topLimit, Math.min(y, innerHeight - gh - gap));
+  gen.style.left = x + 'px';
+  gen.style.top = y + 'px';
 }
 async function nodeEl(n) {
   const el = document.createElement('div');
@@ -123,7 +142,7 @@ async function nodeEl(n) {
       if (!dragging) { dragging = true; el.classList.add('dragging'); getSelection()?.removeAllRanges(); }
       ev.preventDefault();
       n.x = ox + (ev.clientX - sx) / view.k; n.y = oy + (ev.clientY - sy) / view.k;
-      el.style.left = n.x + 'px'; el.style.top = n.y + 'px'; renderEdges();
+      el.style.left = n.x + 'px'; el.style.top = n.y + 'px'; renderEdges(); positionGenerator();
     };
     const up = () => {
       removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
@@ -144,6 +163,8 @@ async function nodeEl(n) {
   });
   const ta = el.querySelector('textarea');
   if (ta) ta.addEventListener('input', () => { n.body = ta.value; save(); });
+  const img = el.querySelector('.card img');
+  if (img) img.addEventListener('load', positionGenerator); // 图片加载完节点高度变，面板重新贴位
   const media = el.querySelector('audio,video');
   if (media) media.addEventListener('loadedmetadata', () => {
     if (media.duration && isFinite(media.duration) && Math.abs((n.duration || 0) - media.duration) > 0.1) {
@@ -313,6 +334,7 @@ async function renderGenerator() {
   $('#genCost').textContent = `预估约 ¥${cost.toFixed(2)}`;
   $('#genBtn').disabled = pf.errs.length > 0 || n.generating;
   $('#genBtn').textContent = n.generating ? '生成中…' : '生成';
+  positionGenerator();
 }
 let genSeq = 0;
 async function doGenerate() {
@@ -405,6 +427,14 @@ function initCanvas() {
     if ((e.key === 'Delete' || e.key === 'Backspace') && selId &&
         !['TEXTAREA', 'INPUT', 'SELECT'].includes(document.activeElement.tagName)) deleteNode(selId);
   });
+  addEventListener('resize', positionGenerator);
+  // 面板自身高度变化（参考素材增减、预检行数、提示词框拉高）后重新贴位
+  let lastGenSize = '';
+  new ResizeObserver(() => {
+    const gen = $('#generator');
+    const size = gen.offsetWidth + 'x' + gen.offsetHeight;
+    if (size !== lastGenSize) { lastGenSize = size; positionGenerator(); }
+  }).observe($('#generator'));
 }
 function showMenu(x, y, items) {
   const m = $('#menu');

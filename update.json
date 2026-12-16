@@ -1,6 +1,6 @@
 {
-  "version": "1.0.1",
-  "notes": "画布内一键升级通道（引导版）：之后新版在画布里点检查更新即可升级，不用重装。含 v1.0.1 拖拽/新建画布修复。",
+  "version": "1.0.2",
+  "notes": "生成器面板贴到视频节点正下方，跟随节点移动/缩放；节点靠近窗口底部时自动翻到上方。",
   "files": [
     {
       "path": "main.js",
@@ -12,7 +12,7 @@
     },
     {
       "path": "package.json",
-      "sha256": "30082348b6528cae8cc2b2ca7666151d574098f946c5351b16bb539c5e5cb8f9"
+      "sha256": "f2f2379617a391313a6be5dda1dc15ab41e30111bce4ba5094bb513120832126"
     },
     {
       "path": "renderer/index.html",
@@ -20,11 +20,11 @@
     },
     {
       "path": "renderer/style.css",
-      "sha256": "2e5a6826708a8545adf674ae330b0e0c297a216cadbfe935bd0da31207c888eb"
+      "sha256": "8fd6f6d43fddee5475e80e7880f160b082aff7574162f9646637921ebe8f284c"
     },
     {
       "path": "renderer/app.js",
-      "sha256": "5e43eb5845f6a07b3de3a70d01d2533ce45a7c937dc26081c7f49b2bc7133ff1"
+      "sha256": "d023ef5827017b477f32772108814a0b053cdc0585c28cea972eb89bab150035"
     }
   ]
 }
