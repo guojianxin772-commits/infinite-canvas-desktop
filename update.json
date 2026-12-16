@@ -1,31 +1,31 @@
 {
-  "version": "1.0.5",
-  "commit": "1e87688ee92cd1de2c29118981a1a551d8819cd4",
-  "notes": "修复升级校验失败：文件按 commit 钉死下载、校验不对自动换源重试。含 v1.0.4 全部功能：所有节点可复制粘贴（Ctrl+C/V、Ctrl+D、框选组复制、右键复制/粘贴），平移改为空格+拖或中键拖。",
+  "version": "1.0.6",
+  "commit": "756303c30ef0073d1c7d2c9492d333fd17903c86",
+  "notes": "视频节点生成历史（抽卡对比）：每次生成不覆盖旧版，节点角标显示共几版；点「历史」看各版缩略图/时间/时长，点选切换当前版，勾选两版并排同步播放对比，每版可单独下载/删除。旧节点现有视频自动成为第1版。",
   "files": [
     {
       "path": "main.js",
-      "sha256": "233fb4e01b580c4c24abece621ad07da494d42f742b07cc24edd8ea1c4a93003"
+      "sha256": "f1bc0bf62c88d892b93487a555d7bcb2d0a09601f2d72b95d9e4de52e04392b1"
     },
     {
       "path": "preload.js",
-      "sha256": "28cb359a2de7086d5782d5cc26ee53d60eccc0160e05c664cc67ff77f495d529"
+      "sha256": "0dd714fcdd6bab9b496ed8a044563aa5463604d098c944476705c9910f93ac6f"
     },
     {
       "path": "package.json",
-      "sha256": "6e20c34eff613d1562069700e6707fd4dc93f98a18d275f290263ff9a724f978"
+      "sha256": "fb1f5a0b04c0c4784683809efab67f1b7b74861419cb5b6d3f17043a403e9885"
     },
     {
       "path": "renderer/index.html",
-      "sha256": "e47b9af31cb7a90f588b436380b478584615b3d4fd317a0853c569ea42c8d321"
+      "sha256": "1073a01accdd17c6a11ba6175e7fb9d11fa9c1c982527b7d60bac0ce8e82cfc6"
     },
     {
       "path": "renderer/style.css",
-      "sha256": "5b428fed7cc1f615a189d39b8c4eaad2f516516fed34de9ead34aeaa01212b5a"
+      "sha256": "df097aca2635f2c21281ecbc6898d19265525c06601a85cf817bd144ce443d62"
     },
     {
       "path": "renderer/app.js",
-      "sha256": "66481f9274936585c333a6b8633fbd00a40f811678ee53b9f57e070e34179fe8"
+      "sha256": "3cee9569ba7a40f7fb82836397352390ebf20302fbfa21abef5c43a8fd12aab1"
     }
   ]
 }
