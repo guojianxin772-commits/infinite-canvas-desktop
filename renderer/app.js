@@ -1,0 +1,537 @@
+const $ = (s) => document.querySelector(s);
+const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+let data = null, proj = null, selId = null, settings = { zzaiKeySet: false };
+let view = { x: 60, y: 40, k: 1 };
+let zTop = 1;
+const assetCache = {};
+const KIND_LABEL = { text: '文本', image: '图片', video: '视频', audio: '音频' };
+const RATES = { '480p': 0.002059, '704p': 0.00306, '768p': 0.003248, '928p': 0.003985, '1088p': 0.00459, '1440p': 0.00559, '2160p': 0.007113 };
+
+function toast(msg, ms = 4200) {
+  const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden');
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.add('hidden'), ms);
+}
+// Electron 不支持 window.prompt()（调用直接抛错），输入/确认一律走自绘弹窗
+function askText(title, initial = '') {
+  return new Promise((resolve) => {
+    const box = $('#askBox'), input = $('#askInput');
+    $('#askTitle').textContent = title;
+    input.value = initial; input.classList.remove('hidden');
+    box.classList.remove('hidden');
+    setTimeout(() => { input.focus(); input.select(); }, 0);
+    const done = (v) => { box.classList.add('hidden'); cleanup(); resolve(v); };
+    const ok = () => done(input.value.trim() || null);
+    const cancel = () => done(null);
+    const key = (e) => { if (e.key === 'Enter') ok(); else if (e.key === 'Escape') cancel(); };
+    function cleanup() {
+      $('#askOk').removeEventListener('click', ok);
+      $('#askCancel').removeEventListener('click', cancel);
+      input.removeEventListener('keydown', key);
+    }
+    $('#askOk').addEventListener('click', ok);
+    $('#askCancel').addEventListener('click', cancel);
+    input.addEventListener('keydown', key);
+  });
+}
+function askConfirm(text) {
+  return new Promise((resolve) => {
+    const box = $('#askBox');
+    $('#askTitle').textContent = text;
+    $('#askInput').classList.add('hidden');
+    box.classList.remove('hidden');
+    const done = (v) => { box.classList.add('hidden'); cleanup(); resolve(v); };
+    const ok = () => done(true), cancel = () => done(false);
+    function cleanup() {
+      $('#askOk').removeEventListener('click', ok);
+      $('#askCancel').removeEventListener('click', cancel);
+    }
+    $('#askOk').addEventListener('click', ok);
+    $('#askCancel').addEventListener('click', cancel);
+  });
+}
+let saveTimer = null;
+function save() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => window.api.saveData(data), 250);
+}
+function newProject(name) {
+  const p = { id: uid(), name: name || '我的第一条故事', nodes: [], edges: [], view: { x: 60, y: 40, k: 1 } };
+  const t = addNode(p, 'text', 80, 80, '故事一句话');
+  t.body = '在这里写故事和分镜。\n\n流程：首帧图 → 定版板 → 参考声，连到视频节点，提示词写好点生成。';
+  addNode(p, 'video', 520, 80, 'G01 生成段');
+  return p;
+}
+function addNode(p, kind, x, y, title) {
+  const n = { id: uid(), kind, x, y, title: title || KIND_LABEL[kind], body: '', prompt: '', rel: '', fileName: '', duration: 0, refOrder: [], seconds: 14, ratio: '16:9', resolution: '768p', status: '', taskId: '' };
+  p.nodes.push(n); return n;
+}
+async function assetUrl(rel) {
+  if (!rel) return '';
+  if (!assetCache[rel]) assetCache[rel] = 'file:///' + (await window.api.assetAbs(rel)).replace(/\\/g, '/');
+  return assetCache[rel];
+}
+const nodeById = (id) => proj.nodes.find(n => n.id === id);
+
+async function render() {
+  // 项目下拉
+  const sel = $('#projectSel');
+  sel.innerHTML = data.projects.map(p => `<option value="${p.id}" ${p.id === proj.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+  view = proj.view || view;
+  applyView();
+  const wrap = $('#nodes'); wrap.innerHTML = '';
+  for (const n of proj.nodes) wrap.appendChild(await nodeEl(n));
+  renderEdges();
+  renderGenerator();
+}
+function esc(s) { return String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+function applyView() {
+  $('#world').style.transform = `translate(${view.x}px,${view.y}px) scale(${view.k})`;
+  $('#canvasWrap').style.backgroundPosition = `${view.x}px ${view.y}px`;
+  $('#canvasWrap').style.backgroundSize = `${28 * view.k}px ${28 * view.k}px`;
+  $('#zoomLabel').textContent = Math.round(view.k * 100) + '%';
+  if (proj) proj.view = view;
+}
+async function nodeEl(n) {
+  const el = document.createElement('div');
+  el.className = 'node' + (n.id === selId ? ' sel' : '');
+  el.style.left = n.x + 'px'; el.style.top = n.y + 'px'; el.dataset.id = n.id;
+  let inner = '';
+  if (n.kind === 'text') inner = `<textarea placeholder="输入文本…">${esc(n.body)}</textarea>`;
+  else if (n.rel && n.kind === 'image') inner = `<img src="${await assetUrl(n.rel)}" draggable="false">`;
+  else if (n.rel && n.kind === 'video') inner = `<video src="${await assetUrl(n.rel)}" controls preload="metadata"></video>`;
+  else if (n.rel && n.kind === 'audio') inner = `<audio src="${await assetUrl(n.rel)}" controls preload="metadata"></audio>`;
+  else inner = `<div class="empty">把${KIND_LABEL[n.kind]}文件拖到这里<br>或拖进画布</div>`;
+  el.innerHTML = `
+    <div class="ntitle"><span>${{ text: 'T', image: '▦', video: '▶', audio: '∿' }[n.kind]}</span>
+      <span class="t" title="双击改名">${esc(n.title)}</span>
+      ${n.rel ? '<button class="dl">下载</button>' : ''}
+      <button class="del">删除</button></div>
+    <div class="card">${inner}${n.status ? `<div class="status">${esc(n.status)}</div>` : ''}</div>
+    <div class="port in">+</div><div class="port out">+</div>`;
+  // 拖动：整个节点都能拖（标题+卡片主体），只有输入框/按钮/端口/播放控件区不拖
+  el.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    select(n.id);
+    el.style.zIndex = ++zTop;
+    if (e.target.closest('button, textarea, input, select, .port')) return;
+    const media = e.target.closest('video, audio');
+    if (media && e.clientY > media.getBoundingClientRect().bottom - 44) return; // 播放控件区留给控件
+    const sx = e.clientX, sy = e.clientY, ox = n.x, oy = n.y;
+    let dragging = false;
+    const move = (ev) => {
+      if (!dragging && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 3) return;
+      if (!dragging) { dragging = true; el.classList.add('dragging'); getSelection()?.removeAllRanges(); }
+      ev.preventDefault();
+      n.x = ox + (ev.clientX - sx) / view.k; n.y = oy + (ev.clientY - sy) / view.k;
+      el.style.left = n.x + 'px'; el.style.top = n.y + 'px'; renderEdges();
+    };
+    const up = () => {
+      removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
+      el.classList.remove('dragging');
+      if (dragging) save();
+    };
+    addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+  });
+  el.querySelector('.t').addEventListener('dblclick', async () => {
+    const name = await askText('节点名称', n.title);
+    if (name) { n.title = name; save(); render(); }
+  });
+  el.querySelector('.del').addEventListener('click', () => deleteNode(n.id));
+  const dl = el.querySelector('.dl');
+  if (dl) dl.addEventListener('click', async () => {
+    const r = await window.api.saveAs({ rel: n.rel, title: n.title });
+    if (!r.canceled) toast('已保存到 ' + r.path);
+  });
+  const ta = el.querySelector('textarea');
+  if (ta) ta.addEventListener('input', () => { n.body = ta.value; save(); });
+  const media = el.querySelector('audio,video');
+  if (media) media.addEventListener('loadedmetadata', () => {
+    if (media.duration && isFinite(media.duration) && Math.abs((n.duration || 0) - media.duration) > 0.1) {
+      n.duration = media.duration; save(); renderGenerator();
+    }
+  });
+  // 端口拖连线
+  el.querySelector('.port.out').addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    const start = portPos(n, 'out');
+    const move = (ev) => drawTemp(start, screenToWorld(ev.clientX, ev.clientY));
+    const up = (ev) => {
+      removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
+      $('#edges').querySelector('.temp')?.remove();
+      const target = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('.node');
+      if (target && target.dataset.id !== n.id) {
+        const to = nodeById(target.dataset.id);
+        if (!proj.edges.some(ed => ed.from === n.id && ed.to === to.id)) {
+          proj.edges.push({ id: uid(), from: n.id, to: to.id });
+          if (to.kind === 'video' && !to.refOrder.includes(n.id)) to.refOrder.push(n.id);
+          save(); render();
+        }
+      }
+    };
+    addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+  });
+  // 拖文件到节点
+  el.addEventListener('dragover', (e) => e.preventDefault());
+  el.addEventListener('drop', async (e) => {
+    e.preventDefault(); e.stopPropagation();
+    const f = e.dataTransfer.files[0];
+    if (f) await importToNode(n, f);
+  });
+  return el;
+}
+function portPos(n, side) {
+  const el = document.querySelector(`.node[data-id="${n.id}"] .card`);
+  const h = el ? el.offsetHeight : 160;
+  return { x: n.x + (side === 'out' ? 320 : 0), y: n.y + 24 + h / 2 };
+}
+function edgePath(a, b) {
+  const d = Math.max(40, Math.abs(b.x - a.x) / 2);
+  return `M ${a.x + 5000} ${a.y + 5000} C ${a.x + d + 5000} ${a.y + 5000}, ${b.x - d + 5000} ${b.y + 5000}, ${b.x + 5000} ${b.y + 5000}`;
+}
+function renderEdges() {
+  const svg = $('#edges');
+  svg.innerHTML = proj.edges.map(ed => {
+    const a = nodeById(ed.from), b = nodeById(ed.to);
+    if (!a || !b) return '';
+    return `<path data-edge="${ed.id}" class="${ed.from === selId || ed.to === selId ? 'sel' : ''}" d="${edgePath(portPos(a, 'out'), portPos(b, 'in'))}"/>`;
+  }).join('');
+}
+function drawTemp(a, b) {
+  let p = $('#edges').querySelector('.temp');
+  if (!p) { p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); p.setAttribute('class', 'temp sel'); $('#edges').appendChild(p); }
+  p.setAttribute('d', edgePath(a, b));
+}
+function screenToWorld(cx, cy) {
+  const r = $('#canvasWrap').getBoundingClientRect();
+  return { x: (cx - r.left - view.x) / view.k, y: (cy - r.top - view.y) / view.k };
+}
+function select(id) {
+  if (selId === id) { renderGenerator(); return; }
+  selId = id;
+  document.querySelectorAll('.node').forEach(el => el.classList.toggle('sel', el.dataset.id === id));
+  renderEdges(); renderGenerator();
+}
+function deleteNode(id) {
+  proj.nodes = proj.nodes.filter(n => n.id !== id);
+  proj.edges = proj.edges.filter(e => e.from !== id && e.to !== id);
+  proj.nodes.forEach(n => n.refOrder = (n.refOrder || []).filter(x => x !== id));
+  if (selId === id) selId = null;
+  save(); render();
+}
+async function importToNode(n, file) {
+  const srcPath = window.api.getPathForFile(file);
+  if (!srcPath) { toast('拿不到文件路径，请从资源管理器拖文件进来。'); return; }
+  const r = await window.api.importAsset({ srcPath, projectId: proj.id, nodeId: n.id });
+  n.rel = r.rel; n.fileName = r.fileName; n.duration = 0;
+  if (n.title === KIND_LABEL[n.kind]) n.title = r.fileName.replace(/\.[^.]+$/, '');
+  delete assetCache[n.rel];
+  save(); render();
+}
+function kindOfFile(name) {
+  const e = name.split('.').pop().toLowerCase();
+  if (['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(e)) return 'image';
+  if (['mp4', 'mov', 'mkv', 'avi', 'webm'].includes(e)) return 'video';
+  if (['mp3', 'wav', 'flac', 'm4a'].includes(e)) return 'audio';
+  return 'text';
+}
+
+// ---- 生成器 ----
+function refsOf(videoNode) {
+  const incoming = proj.edges.filter(e => e.to === videoNode.id).map(e => e.from);
+  const order = (videoNode.refOrder || []).filter(id => incoming.includes(id));
+  incoming.forEach(id => { if (!order.includes(id)) order.push(id); });
+  videoNode.refOrder = order;
+  return order.map(nodeById).filter(Boolean);
+}
+function preflight(n, refs) {
+  const errs = [], warns = [];
+  const images = refs.filter(r => r.kind === 'image' && r.rel);
+  const audios = refs.filter(r => r.kind === 'audio' && r.rel);
+  const prompt = n.prompt || '';
+  if (!prompt.trim()) errs.push('提示词为空');
+  if (images.length > 9) errs.push(`参考图 ${images.length} 张，文戏最多 9 张`);
+  if (audios.length > 3) errs.push(`参考音频 ${audios.length} 条，最多 3 条`);
+  const totalAudio = audios.reduce((s, a) => s + (a.duration || 0), 0);
+  if (totalAudio > 15) errs.push(`参考音频合计 ${totalAudio.toFixed(1)} 秒，超过 15 秒上限，先裁短（每条约 7 秒）`);
+  else if (audios.length && audios.some(a => !a.duration)) warns.push('有参考音频时长还没读出来，合计秒数待确认');
+  // 定义行不许有 (Sx)：detailed_description 之前的部分
+  const head = prompt.split(/detailed_description/i)[0];
+  if (/\(S\d+\)/.test(head)) errs.push('定义行里出现了 (Sx)，会被解析成多余说话人，删掉，定义里用文字写 first/second speaker');
+  const sxs = [...prompt.matchAll(/\(S(\d+)\)/g)].map(m => +m[1]);
+  if (sxs.length) {
+    const firstSeen = [...new Set(sxs)];
+    const expect = firstSeen.map((_, i) => i + 1);
+    if (JSON.stringify(firstSeen) !== JSON.stringify(expect))
+      errs.push(`提示词 (Sx) 须从 S1 按说话顺序连续编号，现在首次出现顺序是 ${firstSeen.map(x => 'S' + x).join('、')}`);
+    if (audios.length && firstSeen.length !== audios.length)
+      warns.push(`说话人 ${firstSeen.length} 个、参考音频 ${audios.length} 条，对不上请核对挂声`);
+  }
+  const picNums = [...prompt.matchAll(/<Picture (\d+)>/g)].map(m => +m[1]);
+  if (picNums.length && Math.max(...picNums) > images.length)
+    errs.push(`提示词引用到 Picture ${Math.max(...picNums)}，但只挂了 ${images.length} 张图`);
+  const audNums = [...prompt.matchAll(/<Audio (\d+)>/g)].map(m => +m[1]);
+  if (audNums.length && Math.max(...audNums) > audios.length)
+    errs.push(`提示词引用到 Audio ${Math.max(...audNums)}，但只挂了 ${audios.length} 条音频`);
+  if (!settings.zzaiKeySet) errs.push('还没填真真 API Key，点右上角设置');
+  return { errs, warns, images, audios, totalAudio };
+}
+async function renderGenerator() {
+  const n = nodeById(selId);
+  const gen = $('#generator');
+  if (!n || n.kind !== 'video') { gen.classList.add('hidden'); return; }
+  gen.classList.remove('hidden');
+  const refs = refsOf(n);
+  let imgIdx = 0, audIdx = 0;
+  const chips = [];
+  for (const r of refs) {
+    let badge = KIND_LABEL[r.kind];
+    if (r.kind === 'image') badge = '图' + (++imgIdx);
+    if (r.kind === 'audio') badge = 'Audio' + (++audIdx);
+    const thumb = r.kind === 'image' && r.rel ? `<img src="${await assetUrl(r.rel)}">` : '';
+    const dur = r.kind === 'audio' && r.duration ? ` ${r.duration.toFixed(1)}s` : '';
+    chips.push(`<span class="ref"><span class="badge">${badge}</span>${thumb}${esc(r.title)}${dur}${r.rel ? '' : '（未传文件）'}
+      <button data-move="-1" data-id="${r.id}">←</button><button data-move="1" data-id="${r.id}">→</button></span>`);
+  }
+  $('#genRefs').innerHTML = chips.length ? chips.join('') : '<span style="color:#8a8a8a;font-size:12px">还没有参考素材：把首帧图、定版板、参考声连到这个视频节点（图1首帧、图2起定版板按说话顺序、Audio 按说话顺序）</span>';
+  $('#genRefs').querySelectorAll('button[data-move]').forEach(b => b.addEventListener('click', () => {
+    const i = n.refOrder.indexOf(b.dataset.id), j = i + (+b.dataset.move);
+    if (j < 0 || j >= n.refOrder.length) return;
+    [n.refOrder[i], n.refOrder[j]] = [n.refOrder[j], n.refOrder[i]];
+    save(); renderGenerator();
+  }));
+  const ta = $('#genPrompt');
+  if (document.activeElement !== ta) ta.value = n.prompt || '';
+  $('#genRatio').value = n.ratio || '16:9';
+  $('#genRes').value = n.resolution || '768p';
+  $('#genSeconds').value = String(n.seconds || 14);
+  const pf = preflight(n, refs);
+  $('#preflight').innerHTML =
+    pf.errs.map(e => `<div class="err">✕ ${esc(e)}</div>`).join('') +
+    pf.warns.map(w => `<div class="warn">! ${esc(w)}</div>`).join('') +
+    (!pf.errs.length ? `<div class="ok">✓ 绑定预检通过（图 ${pf.images.length} 张 · Audio ${pf.audios.length} 条${pf.totalAudio ? '合计 ' + pf.totalAudio.toFixed(1) + ' 秒' : ''}）</div>` : '');
+  const cost = (RATES[n.resolution] || 0.003248) * (n.seconds || 14) * 7.2;
+  $('#genCost').textContent = `预估约 ¥${cost.toFixed(2)}`;
+  $('#genBtn').disabled = pf.errs.length > 0 || n.generating;
+  $('#genBtn').textContent = n.generating ? '生成中…' : '生成';
+}
+let genSeq = 0;
+async function doGenerate() {
+  const n = nodeById(selId);
+  if (!n || n.generating) return;
+  const refs = refsOf(n);
+  const pf = preflight(n, refs);
+  if (pf.errs.length) { toast(pf.errs[0]); return; }
+  n.generating = true; n.status = '提交中…'; save(); render();
+  try {
+    const r = await window.api.generate({
+      nodeId: n.id, projectId: proj.id, prompt: n.prompt, seconds: n.seconds,
+      ratio: n.ratio, resolution: n.resolution,
+      images: pf.images.map(x => x.rel), audios: pf.audios.map(x => x.rel),
+      idempotencyKey: 'canvas-' + n.id + '-' + (++genSeq) + '-' + Date.now(),
+    });
+    n.rel = r.rel; n.taskId = r.taskId; n.status = '';
+    delete assetCache[n.rel];
+    const amt = r.usage?.amount;
+    toast('生成完成，成片已回填节点' + (amt != null ? `，实际扣费 ${amt} ${r.usage.currency || ''}` : ''));
+  } catch (e) {
+    n.status = '';
+    toast(e.message || String(e), 9000);
+  } finally {
+    n.generating = false; save(); render();
+  }
+}
+window.api.onProgress(({ nodeId, msg }) => {
+  const n = nodeById(nodeId);
+  if (n) { n.status = msg; $('#genStatus').textContent = msg; render(); }
+});
+
+// ---- 画布交互 ----
+function initCanvas() {
+  const wrap = $('#canvasWrap');
+  let pan = null;
+  wrap.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('.node') || e.target.closest('#zoomCtl')) return;
+    if (e.button !== 0) return;
+    selId = null;
+    document.querySelectorAll('.node.sel').forEach(el => el.classList.remove('sel'));
+    renderEdges(); renderGenerator();
+    pan = { sx: e.clientX, sy: e.clientY, ox: view.x, oy: view.y };
+    const move = (ev) => { if (!pan) return; view.x = pan.ox + ev.clientX - pan.sx; view.y = pan.oy + ev.clientY - pan.sy; applyView(); };
+    const up = () => { pan = null; removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); save(); };
+    addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+  });
+  wrap.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const r = wrap.getBoundingClientRect();
+    const mx = e.clientX - r.left, my = e.clientY - r.top;
+    const k2 = Math.min(2.5, Math.max(0.15, view.k * (e.deltaY < 0 ? 1.1 : 0.9)));
+    view.x = mx - (mx - view.x) * k2 / view.k;
+    view.y = my - (my - view.y) * k2 / view.k;
+    view.k = k2; applyView(); save();
+  }, { passive: false });
+  wrap.addEventListener('dblclick', (e) => {
+    if (e.target.closest('.node')) return;
+    const pos = screenToWorld(e.clientX, e.clientY);
+    showMenu(e.clientX, e.clientY, Object.keys(KIND_LABEL).map(k => ({
+      label: '新建' + KIND_LABEL[k] + '节点',
+      fn: () => { const n = addNode(proj, k, pos.x, pos.y); selId = n.id; save(); render(); },
+    })));
+  });
+  wrap.addEventListener('dragover', (e) => e.preventDefault());
+  wrap.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    const pos = screenToWorld(e.clientX, e.clientY);
+    let i = 0;
+    for (const f of e.dataTransfer.files) {
+      const n = addNode(proj, kindOfFile(f.name), pos.x + i * 340, pos.y);
+      await importToNode(n, f); i++;
+    }
+  });
+  document.querySelectorAll('#toolbar button').forEach(b => b.addEventListener('click', () => {
+    const c = screenToWorld(innerWidth / 2, innerHeight / 2);
+    const n = addNode(proj, b.dataset.add, c.x - 160 + Math.random() * 60, c.y - 80 + Math.random() * 60);
+    selId = n.id; save(); render();
+  }));
+  $('#zoomIn').onclick = () => { view.k = Math.min(2.5, view.k * 1.2); applyView(); save(); };
+  $('#zoomOut').onclick = () => { view.k = Math.max(0.15, view.k / 1.2); applyView(); save(); };
+  $('#zoomFit').onclick = () => {
+    if (!proj.nodes.length) return;
+    const xs = proj.nodes.map(n => n.x), ys = proj.nodes.map(n => n.y);
+    view.k = Math.min(1, (innerWidth - 160) / (Math.max(...xs) - Math.min(...xs) + 380));
+    view.x = 80 - Math.min(...xs) * view.k; view.y = 60 - Math.min(...ys) * view.k;
+    applyView(); save();
+  };
+  addEventListener('keydown', (e) => {
+    if ((e.key === 'Delete' || e.key === 'Backspace') && selId &&
+        !['TEXTAREA', 'INPUT', 'SELECT'].includes(document.activeElement.tagName)) deleteNode(selId);
+  });
+}
+function showMenu(x, y, items) {
+  const m = $('#menu');
+  m.innerHTML = '';
+  items.forEach(it => {
+    const b = document.createElement('button');
+    b.textContent = it.label;
+    b.onclick = () => { m.classList.add('hidden'); it.fn(); };
+    m.appendChild(b);
+  });
+  m.style.left = x + 'px'; m.style.top = y + 'px';
+  m.classList.remove('hidden');
+  setTimeout(() => addEventListener('pointerdown', function h(e) {
+    if (!m.contains(e.target)) { m.classList.add('hidden'); removeEventListener('pointerdown', h); }
+  }), 0);
+}
+
+// ---- 顶栏/设置 ----
+function initChrome() {
+  const sec = $('#genSeconds');
+  for (let s = 5; s <= 15; s++) sec.innerHTML += `<option value="${s}">${s} 秒</option>`;
+  $('#projectSel').addEventListener('change', (e) => {
+    proj = data.projects.find(p => p.id === e.target.value);
+    data.activeId = proj.id; selId = null; save(); render();
+  });
+  $('#newProject').onclick = async () => {
+    const name = await askText('新画布名称', '新故事');
+    if (!name) return;
+    proj = newProject(name); data.projects.push(proj); data.activeId = proj.id; selId = null; save(); render();
+  };
+  $('#renameProject').onclick = async () => {
+    const name = await askText('画布名称', proj.name);
+    if (name) { proj.name = name; save(); render(); }
+  };
+  $('#delProject').onclick = async () => {
+    if (data.projects.length <= 1) { toast('至少留一块画布'); return; }
+    if (!(await askConfirm(`删除画布「${proj.name}」？节点和连线一起删，素材文件保留在数据目录。`))) return;
+    data.projects = data.projects.filter(p => p.id !== proj.id);
+    proj = data.projects[0]; data.activeId = proj.id; selId = null; save(); render();
+  };
+  $('#settingsBtn').onclick = () => { $('#zzaiKey').value = ''; $('#autodlToken').value = ''; $('#settings').classList.remove('hidden'); };
+  $('#settingsCancel').onclick = () => $('#settings').classList.add('hidden');
+  $('#settingsSave').onclick = async () => {
+    settings = await window.api.saveSettings({ zzaiKey: $('#zzaiKey').value || undefined, autodlToken: $('#autodlToken').value || undefined });
+    $('#settings').classList.add('hidden');
+    toast('设置已保存');
+    renderGenerator(); refreshBalance();
+  };
+  $('#testBalance').onclick = async () => {
+    $('#balanceResult').textContent = '查询中…';
+    try {
+      // 先把输入框里的 Key 存上再测
+      if ($('#zzaiKey').value) settings = await window.api.saveSettings({ zzaiKey: $('#zzaiKey').value });
+      const b = await window.api.balance();
+      $('#balanceResult').textContent = `余额 ${b.amount} ${b.currency}${b.username ? '（' + b.username + '）' : ''}`;
+      $('#balanceLabel').textContent = `真真余额 ${b.amount} ${b.currency}`;
+    } catch (e) { $('#balanceResult').textContent = e.message; }
+  };
+  $('#genPrompt').addEventListener('input', (e) => { const n = nodeById(selId); if (n) { n.prompt = e.target.value; save(); renderGenerator(); } });
+  $('#genRatio').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.ratio = e.target.value; save(); } });
+  $('#genRes').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.resolution = e.target.value; save(); renderGenerator(); } });
+  $('#genSeconds').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.seconds = +e.target.value; save(); renderGenerator(); } });
+  $('#genBtn').onclick = doGenerate;
+}
+async function refreshBalance() {
+  if (!settings.zzaiKeySet) return;
+  try {
+    const b = await window.api.balance();
+    $('#balanceLabel').textContent = `真真余额 ${b.amount} ${b.currency}`;
+  } catch {}
+}
+(async function init() {
+  data = await window.api.loadData();
+  if (!data || !data.projects?.length) {
+    const p = newProject();
+    data = { projects: [p], activeId: p.id };
+    await window.api.saveData(data);
+  }
+  proj = data.projects.find(p => p.id === data.activeId) || data.projects[0];
+  proj.nodes.forEach(n => { n.generating = false; });
+  settings = await window.api.getSettings();
+  initCanvas(); initChrome(); initUpdate();
+  await render();
+  refreshBalance();
+})();
+
+// ---- 画布内一键升级 UI ----
+let pendingUpdate = null;
+async function initUpdate() {
+  const info = await window.api.updateInfo();
+  $('#versionLabel').textContent = 'v' + info.version;
+  $('#versionInfo').textContent = '当前 v' + info.version +
+    (info.previous ? `（上一版 v${info.previous}）` : '');
+  $('#rollbackBtn').disabled = !info.canRollback;
+  $('#rollbackBtn').onclick = async () => {
+    if (!(await askConfirm('恢复到上一版并重启？当前画布数据不受影响。'))) return;
+    const r = await window.api.rollbackUpdate();
+    if (r && r.status === 'error') toast(r.message, 7000);
+  };
+  if (info.bootError) toast(`v${info.bootErrorVersion} 启动失败，已自动恢复上一版。`, 10000);
+  const btn = $('#updateBtn');
+  btn.onclick = async () => {
+    if (pendingUpdate) { // 已下载好，等重启
+      btn.textContent = '重启中…';
+      await window.api.installUpdate();
+      return;
+    }
+    btn.textContent = '检查中…';
+    const r = await window.api.checkUpdate();
+    if (r.status === 'latest') { btn.textContent = '检查更新'; toast('已是最新版本 v' + r.version); return; }
+    if (r.status === 'error') { btn.textContent = '检查更新'; toast('检查更新失败：' + r.message, 8000); return; }
+    btn.textContent = '检查更新';
+    const ok = await askConfirm(`发现新版本 v${r.newVersion}${r.notes ? '：' + r.notes : ''}。现在下载并升级？下载校验通过后重启生效。`);
+    if (!ok) { btn.textContent = `升级到 v${r.newVersion}`; return; }
+    btn.textContent = '下载更新…';
+    const d = await window.api.downloadUpdate();
+    if (d.status === 'downloaded') {
+      pendingUpdate = d.newVersion;
+      btn.textContent = '重启生效';
+      toast(`新版本 v${d.newVersion} 已下载校验通过，点右上角「重启生效」完成升级。`, 12000);
+    } else if (d.status === 'latest') { btn.textContent = '检查更新'; toast('已是最新版本 v' + d.version); }
+    else { btn.textContent = '检查更新'; toast('升级失败：' + d.message, 10000); }
+  };
+  window.api.onUpdate((m) => {
+    if (m.status === 'available') {
+      btn.textContent = `升级到 v${m.newVersion}`;
+      toast(`发现新版本 v${m.newVersion}${m.notes ? '：' + m.notes : ''}，点右上角升级。`, 10000);
+    } else if (m.status === 'downloading') btn.textContent = `下载更新 ${m.percent}%`;
+  });
+}

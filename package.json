@@ -1,0 +1,46 @@
+{
+  "name": "canvas-desktop",
+  "version": "1.0.1",
+  "description": "无限画布桌面版：节点画布 + 真真AI H3文戏生成",
+  "main": "bootstrap.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis zip",
+    "pack": "electron-builder --win zip"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "productName": "无限画布",
+  "devDependencies": {
+    "electron": "^33.4.11",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.sev.canvas",
+    "productName": "无限画布",
+    "files": [
+      "bootstrap.js",
+      "main.js",
+      "preload.js",
+      "renderer/**",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "zip"
+      ],
+      "signAndEditExecutable": false
+    },
+    "portable": {
+      "artifactName": "无限画布-便携版.exe"
+    },
+    "artifactName": "${productName}-${os}.${ext}",
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "无限画布-安装版.exe"
+    }
+  }
+}

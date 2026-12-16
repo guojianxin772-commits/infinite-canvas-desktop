@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>无限画布</title>
+<link rel="stylesheet" href="style.css"></head>
+<body>
+<div id="topbar">
+  <span class="logo">无限画布</span>
+  <select id="projectSel"></select>
+  <button id="newProject">新建画布</button>
+  <button id="renameProject">重命名</button>
+  <button id="delProject">删除画布</button>
+  <span class="spacer"></span>
+  <span id="balanceLabel"></span>
+  <span id="versionLabel"></span>
+  <button id="updateBtn">检查更新</button>
+  <button id="settingsBtn">⚙ 设置</button>
+</div>
+<div id="toolbar">
+  <button data-add="text" title="文本">T<span>文本</span></button>
+  <button data-add="image" title="图片">▦<span>图片</span></button>
+  <button data-add="video" title="视频">▶<span>视频</span></button>
+  <button data-add="audio" title="音频">∿<span>音频</span></button>
+</div>
+<div id="canvasWrap">
+  <div id="world">
+    <svg id="edges"></svg>
+    <div id="nodes"></div>
+  </div>
+  <div id="hint">双击空白建节点 · 拖文件进来建节点 · 滚轮缩放 · 拖空白平移 · 从节点右侧圆点拖出连线</div>
+  <div id="zoomCtl"><button id="zoomOut">−</button><span id="zoomLabel">100%</span><button id="zoomIn">+</button><button id="zoomFit">适配</button></div>
+</div>
+<div id="generator" class="hidden">
+  <div id="genRefs"></div>
+  <textarea id="genPrompt" placeholder="提示词：图1首帧、图2起定版板按说话顺序；(S1)第一说话人、(S2)第二说话人，定义行不要写 (Sx)"></textarea>
+  <div id="preflight"></div>
+  <div id="genRow">
+    <span class="genLabel">真真 H3 文戏</span>
+    <select id="genRatio"><option>16:9</option><option>9:16</option><option>1:1</option><option>4:3</option><option>3:4</option></select>
+    <select id="genRes"><option>480p</option><option>704p</option><option selected>768p</option><option>928p</option><option>1088p</option><option>1440p</option><option>2160p</option></select>
+    <select id="genSeconds"></select>
+    <span id="genCost"></span>
+    <span class="spacer"></span>
+    <span id="genStatus"></span>
+    <button id="genBtn">生成</button>
+  </div>
+</div>
+<div id="menu" class="hidden"></div>
+<div id="settings" class="hidden">
+  <div class="panel">
+    <h3>设置</h3>
+    <label>真真 AI（ZZAI）API Key</label>
+    <input id="zzaiKey" type="password" placeholder="sk-…（留空不改）">
+    <div class="row"><button id="testBalance">测试余额</button><span id="balanceResult"></span></div>
+    <label>AutoDL Token（本版未接机器生成，仅留存）</label>
+    <input id="autodlToken" type="password" placeholder="本版不接机器生成">
+    <label>版本与升级</label>
+    <div class="row"><span id="versionInfo"></span><button id="rollbackBtn">恢复上一版</button></div>
+    <p class="note">画布内一键升级：顶栏「检查更新」从 GitHub 更新源拉新版代码，逐文件校验后重启生效，不用重装。升级出问题可用上面「恢复上一版」切回。Key 只存在你这台电脑的用户数据目录里，不上传、不回显。生成走真真文戏模型，参考音频合计须 ≤15 秒。</p>
+    <div class="row right"><button id="settingsCancel">取消</button><button id="settingsSave" class="primary">保存</button></div>
+  </div>
+</div>
+<div id="askBox" class="hidden"><div class="panel">
+  <h3 id="askTitle"></h3>
+  <input id="askInput">
+  <div class="row right"><button id="askCancel">取消</button><button id="askOk" class="primary">确定</button></div>
+</div></div>
+<div id="toast" class="hidden"></div>
+<script src="app.js"></script>
+</body></html>

@@ -1,0 +1,20 @@
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
+contextBridge.exposeInMainWorld('api', {
+  loadData: () => ipcRenderer.invoke('data:load'),
+  saveData: (d) => ipcRenderer.invoke('data:save', d),
+  getSettings: () => ipcRenderer.invoke('settings:get'),
+  saveSettings: (s) => ipcRenderer.invoke('settings:save', s),
+  balance: () => ipcRenderer.invoke('zzai:balance'),
+  importAsset: (a) => ipcRenderer.invoke('asset:import', a),
+  assetAbs: (rel) => ipcRenderer.invoke('asset:abs', rel),
+  saveAs: (a) => ipcRenderer.invoke('asset:saveAs', a),
+  generate: (job) => ipcRenderer.invoke('zzai:generate', job),
+  onProgress: (cb) => ipcRenderer.on('gen:progress', (_e, m) => cb(m)),
+  getPathForFile: (f) => { try { return webUtils.getPathForFile(f); } catch { return f.path || ''; } },
+  updateInfo: () => ipcRenderer.invoke('update:info'),
+  downloadUpdate: () => ipcRenderer.invoke('update:download'),
+  rollbackUpdate: () => ipcRenderer.invoke('update:rollback'),
+  checkUpdate: () => ipcRenderer.invoke('update:check'),
+  installUpdate: () => ipcRenderer.invoke('update:install'),
+  onUpdate: (cb) => ipcRenderer.on('update:status', (_e, m) => cb(m)),
+});

@@ -1,0 +1,30 @@
+{
+  "version": "1.0.1",
+  "notes": "画布内一键升级通道（引导版）：之后新版在画布里点检查更新即可升级，不用重装。含 v1.0.1 拖拽/新建画布修复。",
+  "files": [
+    {
+      "path": "main.js",
+      "sha256": "6a8a5d046d65e0b2140bf8e173b8bed6a03013911ca43c449a8428364d980648"
+    },
+    {
+      "path": "preload.js",
+      "sha256": "28cb359a2de7086d5782d5cc26ee53d60eccc0160e05c664cc67ff77f495d529"
+    },
+    {
+      "path": "package.json",
+      "sha256": "30082348b6528cae8cc2b2ca7666151d574098f946c5351b16bb539c5e5cb8f9"
+    },
+    {
+      "path": "renderer/index.html",
+      "sha256": "9c6ae19d691170ebcc51f37f353f7ee199ac2c8043108b385b6e2a283736f5a7"
+    },
+    {
+      "path": "renderer/style.css",
+      "sha256": "2e5a6826708a8545adf674ae330b0e0c297a216cadbfe935bd0da31207c888eb"
+    },
+    {
+      "path": "renderer/app.js",
+      "sha256": "5e43eb5845f6a07b3de3a70d01d2533ce45a7c937dc26081c7f49b2bc7133ff1"
+    }
+  ]
+}
