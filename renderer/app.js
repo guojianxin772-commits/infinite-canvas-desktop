@@ -64,7 +64,7 @@ function newProject(name) {
   return p;
 }
 function addNode(p, kind, x, y, title) {
-  const n = { id: uid(), kind, x, y, title: title || KIND_LABEL[kind], body: '', prompt: '', rel: '', fileName: '', duration: 0, refOrder: [], seconds: 14, ratio: '16:9', resolution: '768p', status: '', taskId: '' };
+  const n = { id: uid(), kind, x, y, title: title || KIND_LABEL[kind], body: '', prompt: '', rel: '', fileName: '', duration: 0, refOrder: [], seconds: 14, ratio: '16:9', resolution: '768p', status: '', taskId: '', history: [], currentId: '' };
   p.nodes.push(n); return n;
 }
 async function assetUrl(rel) {
@@ -73,6 +73,48 @@ async function assetUrl(rel) {
   return assetCache[rel];
 }
 const nodeById = (id) => proj.nodes.find(n => n.id === id);
+
+// ---- 生成历史（抽卡对比）----
+// n.history: [{id, rel, at, seconds, taskId}] 旧→新；n.currentId 指向当前版，
+// n.rel 始终镜像当前版文件（下载/播放走 rel）。旧数据无 history 时，
+// 现有 rel 自动成为第 1 版。
+function ensureHistory(n) {
+  if (!n || n.kind !== 'video') return n;
+  if (!Array.isArray(n.history)) n.history = [];
+  if (n.rel && !n.history.some(h => h.rel === n.rel))
+    n.history.push({ id: uid(), rel: n.rel, at: 0, seconds: n.seconds || 0, taskId: n.taskId || '' });
+  n.history.forEach((h, i) => { if (!h.ver) h.ver = i + 1; }); // 版本号稳定，删版不重排
+  if (!n.history.some(h => h.id === n.currentId)) {
+    const cur = n.history.find(h => h.rel === n.rel) || n.history[n.history.length - 1];
+    n.currentId = cur ? cur.id : '';
+  }
+  const cur = n.history.find(h => h.id === n.currentId);
+  n.rel = cur ? cur.rel : '';
+  return n;
+}
+function addHistory(n, rel, meta = {}) {
+  ensureHistory(n);
+  const entry = { id: uid(), ver: Math.max(0, ...n.history.map(h => h.ver || 0)) + 1, rel, at: Date.now(), seconds: meta.seconds || n.seconds || 0, taskId: meta.taskId || '' };
+  n.history.push(entry);
+  n.currentId = entry.id; n.rel = rel; n.duration = 0;
+  return entry;
+}
+function setCurrentVersion(n, entryId) {
+  const e = (n.history || []).find(h => h.id === entryId);
+  if (!e) return false;
+  n.currentId = e.id; n.rel = e.rel; n.duration = 0;
+  delete assetCache[e.rel];
+  return true;
+}
+// 某素材文件被多少处引用（副本节点与原节点共用文件，删版前先数引用）
+function relRefCount(rel) {
+  let c = 0;
+  for (const pr of data.projects) for (const n of pr.nodes) {
+    if (n.rel === rel) c++;
+    for (const h of (n.history || [])) if (h.rel === rel) c++;
+  }
+  return c;
+}
 
 async function render() {
   // 项目下拉
@@ -125,6 +167,7 @@ async function nodeEl(n) {
   el.innerHTML = `
     <div class="ntitle"><span>${{ text: 'T', image: '▦', video: '▶', audio: '∿' }[n.kind]}</span>
       <span class="t" title="双击改名">${esc(n.title)}</span>
+      ${n.kind === 'video' && (n.history || []).length ? `<button class="hist" title="生成历史：抽卡对比">历史 ${n.history.length}版</button>` : ''}
       ${n.rel ? '<button class="dl">下载</button>' : ''}
       <button class="del">删除</button></div>
     <div class="card">${inner}${n.status ? `<div class="status">${esc(n.status)}</div>` : ''}</div>
@@ -165,6 +208,8 @@ async function nodeEl(n) {
     if (name) { n.title = name; save(); render(); }
   });
   el.querySelector('.del').addEventListener('click', () => deleteNode(n.id));
+  const histBtn = el.querySelector('.hist');
+  if (histBtn) histBtn.addEventListener('click', () => openHistory(n.id));
   const dl = el.querySelector('.dl');
   if (dl) dl.addEventListener('click', async () => {
     const r = await window.api.saveAs({ rel: n.rel, title: n.title });
@@ -319,7 +364,9 @@ async function importToNode(n, file) {
   const srcPath = window.api.getPathForFile(file);
   if (!srcPath) { toast('拿不到文件路径，请从资源管理器拖文件进来。'); return; }
   const r = await window.api.importAsset({ srcPath, projectId: proj.id, nodeId: n.id });
-  n.rel = r.rel; n.fileName = r.fileName; n.duration = 0;
+  if (n.kind === 'video') addHistory(n, r.rel);
+  else { n.rel = r.rel; n.duration = 0; }
+  n.fileName = r.fileName;
   if (n.title === KIND_LABEL[n.kind]) n.title = r.fileName.replace(/\.[^.]+$/, '');
   delete assetCache[n.rel];
   save(); render();
@@ -330,6 +377,129 @@ function kindOfFile(name) {
   if (['mp4', 'mov', 'mkv', 'avi', 'webm'].includes(e)) return 'video';
   if (['mp3', 'wav', 'flac', 'm4a'].includes(e)) return 'audio';
   return 'text';
+}
+
+// ---- 生成历史面板 ----
+let histNodeId = null;
+let compareIds = []; // 勾选对比的版本 id，最多 2 个
+function fmtHistTime(at) {
+  if (!at) return '旧版（时间未知）';
+  const d = new Date(at), pad = (x) => String(x).padStart(2, '0');
+  return `${d.getMonth() + 1}月${d.getDate()}日 ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+async function openHistory(nodeId) {
+  const n = nodeById(nodeId);
+  if (!n || n.kind !== 'video') return;
+  ensureHistory(n);
+  histNodeId = nodeId; compareIds = [];
+  $('#historyPanel').classList.remove('hidden');
+  await renderHistory();
+}
+function closeHistory() {
+  histNodeId = null; compareIds = [];
+  $('#historyPanel').classList.add('hidden');
+  $('#histCompare').innerHTML = '';
+  $('#histCompare').classList.add('hidden');
+}
+async function renderHistory() {
+  const n = nodeById(histNodeId);
+  if (!n) { closeHistory(); return; }
+  ensureHistory(n);
+  $('#histTitle').textContent = `生成历史 · ${n.title}（共 ${n.history.length} 版）`;
+  const strip = $('#histStrip');
+  strip.innerHTML = '';
+  if (!n.history.length) {
+    strip.innerHTML = '<div class="histEmpty">还没有生成记录，生成一次后每一版都会留在这里对比。</div>';
+    return;
+  }
+  // 新版在前，方便抽卡看最新
+  const entries = n.history.map((h, i) => ({ h, ver: h.ver || i + 1 })).reverse();
+  for (const { h, ver } of entries) {
+    const isCur = h.id === n.currentId;
+    const card = document.createElement('div');
+    card.className = 'histCard' + (isCur ? ' cur' : '');
+    card.dataset.hid = h.id;
+    const url = await assetUrl(h.rel);
+    card.innerHTML = `
+      <video src="${url}#t=0.1" preload="metadata" muted playsinline title="点选切换为当前版"></video>
+      <div class="histMeta"><b>第${ver}版</b>${isCur ? '<span class="curBadge">当前版</span>' : ''}
+        <span>${fmtHistTime(h.at)}</span><span class="histDur">${h.seconds ? h.seconds + '秒' : ''}</span></div>
+      <div class="histOps">
+        <label><input type="checkbox" class="cmp" ${compareIds.includes(h.id) ? 'checked' : ''}> 对比</label>
+        <button class="hDl">下载</button>
+        <button class="hDel">删除</button>
+      </div>`;
+    const vid = card.querySelector('video');
+    vid.addEventListener('loadedmetadata', () => {
+      if (vid.duration && isFinite(vid.duration))
+        card.querySelector('.histDur').textContent = vid.duration.toFixed(1) + '秒';
+    });
+    vid.addEventListener('click', async () => {
+      if (setCurrentVersion(n, h.id)) {
+        save(); await render(); await renderHistory();
+        toast(`已切换到第${ver}版，节点上播放的就是这一版`);
+      }
+    });
+    card.querySelector('.cmp').addEventListener('change', async (e) => {
+      if (e.target.checked) {
+        compareIds.push(h.id);
+        if (compareIds.length > 2) compareIds.shift(); // 最多两版，顶掉最早勾的
+      } else compareIds = compareIds.filter(x => x !== h.id);
+      await renderHistory();
+    });
+    card.querySelector('.hDl').addEventListener('click', async () => {
+      const r = await window.api.saveAs({ rel: h.rel, title: `${n.title}-第${ver}版` });
+      if (!r.canceled) toast('已保存到 ' + r.path);
+    });
+    card.querySelector('.hDel').addEventListener('click', async () => {
+      if (!(await askConfirm(`删除第${ver}版？文件一并删除，不能恢复。`))) return;
+      const wasCurrent = h.id === n.currentId;
+      n.history = n.history.filter(x => x.id !== h.id);
+      compareIds = compareIds.filter(x => x !== h.id);
+      if (wasCurrent) { // 删当前版自动切到最近一版
+        const last = n.history[n.history.length - 1];
+        n.currentId = last ? last.id : '';
+        n.rel = last ? last.rel : '';
+        n.duration = 0;
+      }
+      save();
+      // 文件没人引用了才真删（副本节点可能共用同一文件）
+      if (relRefCount(h.rel) === 0) {
+        try { await window.api.deleteAsset(h.rel); delete assetCache[h.rel]; }
+        catch (err) { toast('版本已移除，但文件删除失败：' + (err.message || err), 8000); }
+      }
+      await render(); await renderHistory();
+      toast(`第${ver}版已删除${wasCurrent && n.history.length ? '，已切到最近一版' : ''}`);
+    });
+    strip.appendChild(card);
+  }
+  await renderCompare(n);
+}
+async function renderCompare(n) {
+  const box = $('#histCompare');
+  const picked = compareIds.map(id => {
+    const i = n.history.findIndex(h => h.id === id);
+    return i >= 0 ? { h: n.history[i], ver: n.history[i].ver || i + 1 } : null;
+  }).filter(Boolean);
+  if (picked.length !== 2) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+  box.classList.remove('hidden');
+  box.innerHTML = `
+    <div class="cmpHead"><b>并排对比</b>
+      <button id="cmpPlay">▶ 同步播放</button>
+      <button id="cmpPause">⏸ 同步暂停</button>
+      <button id="cmpRestart">↺ 从头同步播</button></div>
+    <div class="cmpGrid">${picked.map(({ ver }) =>
+      `<figure><video controls preload="metadata" playsinline></video><figcaption>第${ver}版</figcaption></figure>`).join('')}
+    </div>`;
+  const vids = [...box.querySelectorAll('video')];
+  for (let i = 0; i < 2; i++) vids[i].src = await assetUrl(picked[i].h.rel);
+  const syncPlay = (restart) => vids.forEach(v => {
+    if (restart || v.ended) v.currentTime = 0;
+    v.play().catch(() => {});
+  });
+  box.querySelector('#cmpPlay').onclick = () => syncPlay(false);
+  box.querySelector('#cmpRestart').onclick = () => syncPlay(true);
+  box.querySelector('#cmpPause').onclick = () => vids.forEach(v => v.pause());
 }
 
 // ---- 生成器 ----
@@ -408,6 +578,9 @@ async function renderGenerator() {
     (!pf.errs.length ? `<div class="ok">✓ 绑定预检通过（图 ${pf.images.length} 张 · Audio ${pf.audios.length} 条${pf.totalAudio ? '合计 ' + pf.totalAudio.toFixed(1) + ' 秒' : ''}）</div>` : '');
   const cost = (RATES[n.resolution] || 0.003248) * (n.seconds || 14) * 7.2;
   $('#genCost').textContent = `预估约 ¥${cost.toFixed(2)}`;
+  ensureHistory(n);
+  $('#genHistory').textContent = `历史 ${n.history.length}版`;
+  $('#genHistory').disabled = !n.history.length;
   $('#genBtn').disabled = pf.errs.length > 0 || n.generating;
   $('#genBtn').textContent = n.generating ? '生成中…' : '生成';
   positionGenerator();
@@ -427,10 +600,11 @@ async function doGenerate() {
       images: pf.images.map(x => x.rel), audios: pf.audios.map(x => x.rel),
       idempotencyKey: 'canvas-' + n.id + '-' + (++genSeq) + '-' + Date.now(),
     });
-    n.rel = r.rel; n.taskId = r.taskId; n.status = '';
+    n.taskId = r.taskId; n.status = '';
+    addHistory(n, r.rel, { seconds: n.seconds, taskId: r.taskId });
     delete assetCache[n.rel];
     const amt = r.usage?.amount;
-    toast('生成完成，成片已回填节点' + (amt != null ? `，实际扣费 ${amt} ${r.usage.currency || ''}` : ''));
+    toast(`生成完成，已存为第 ${n.history[n.history.length - 1].ver} 版（点节点「历史」可对比旧版）` + (amt != null ? `，实际扣费 ${amt} ${r.usage.currency || ''}` : ''));
   } catch (e) {
     n.status = '';
     toast(e.message || String(e), 9000);
@@ -637,6 +811,9 @@ function initChrome() {
   $('#genRes').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.resolution = e.target.value; save(); renderGenerator(); } });
   $('#genSeconds').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.seconds = +e.target.value; save(); renderGenerator(); } });
   $('#genBtn').onclick = doGenerate;
+  $('#genHistory').onclick = () => { if (selId) openHistory(selId); };
+  $('#histClose').onclick = closeHistory;
+  $('#historyPanel').addEventListener('pointerdown', (e) => { if (e.target.id === 'historyPanel') closeHistory(); });
 }
 async function refreshBalance() {
   if (!settings.zzaiKeySet) return;
@@ -653,7 +830,7 @@ async function refreshBalance() {
     await window.api.saveData(data);
   }
   proj = data.projects.find(p => p.id === data.activeId) || data.projects[0];
-  proj.nodes.forEach(n => { n.generating = false; });
+  data.projects.forEach(pr => pr.nodes.forEach(n => { n.generating = false; ensureHistory(n); }));
   settings = await window.api.getSettings();
   initCanvas(); initChrome(); initUpdate();
   await render();

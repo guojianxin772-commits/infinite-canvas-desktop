@@ -295,6 +295,14 @@ ipcMain.handle('asset:saveAs', async (_e, { rel, title }) => {
   fs.copyFileSync(src, r.filePath);
   return { path: r.filePath };
 });
+// 删除历史版本文件：只允许删 assets 目录内的文件，防路径穿越
+ipcMain.handle('asset:delete', (_e, rel) => {
+  const root = path.resolve(assetsDir());
+  const target = path.resolve(root, String(rel || ''));
+  if (!target.startsWith(root + path.sep)) throw new Error('不允许删除素材目录外的文件');
+  try { fs.unlinkSync(target); return { deleted: true }; }
+  catch (e) { if (e.code === 'ENOENT') return { deleted: false }; throw e; }
+});
 ipcMain.handle('shell:openExternal', (_e, url) => shell.openExternal(url));
 
 // 生成：上传参考素材 -> 提交文戏 -> 轮询 -> 下载回填

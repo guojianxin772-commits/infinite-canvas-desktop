@@ -83,3 +83,27 @@ select,input,textarea{background:#1a1a1a;color:#f2f2f2;border:1px solid #333;bor
 #askBox .row.right{justify-content:flex-end}
 
 #selBox{position:absolute;border:1px solid #2ea8ff;background:rgba(46,168,255,.12);z-index:25;pointer-events:none}
+
+/* 生成历史面板（抽卡对比） */
+.node .ntitle button.hist{color:#7fd0ff;border-color:#2a4a63}
+#historyPanel{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:65;display:flex;align-items:center;justify-content:center}
+#historyPanel .panel{background:#232323;border:1px solid #333;border-radius:16px;padding:18px;width:min(1080px,94vw);max-height:92vh;overflow-y:auto;display:flex;flex-direction:column;gap:12px}
+.histHead{display:flex;align-items:center;gap:10px}
+.histHead h3{font-size:15px}
+.histTip{color:#8a8a8a;font-size:12px}
+#histStrip{display:flex;gap:12px;overflow-x:auto;padding-bottom:6px}
+.histEmpty{color:#8a8a8a;font-size:13px;padding:24px 4px}
+.histCard{flex:0 0 240px;background:#1a1a1a;border:1px solid #333;border-radius:12px;overflow:hidden}
+.histCard.cur{border-color:#2ea8ff;box-shadow:0 0 0 1px #2ea8ff}
+.histCard video{width:100%;aspect-ratio:16/9;object-fit:contain;background:#000;display:block;cursor:pointer}
+.histMeta{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 10px 2px;font-size:12px;color:#bfbfbf}
+.curBadge{background:#2ea8ff;color:#fff;border-radius:4px;padding:0 6px;font-weight:700}
+.histOps{display:flex;gap:8px;align-items:center;padding:8px 10px 10px;font-size:12px}
+.histOps label{cursor:pointer;color:#bfbfbf}
+.histOps button{padding:2px 10px;font-size:12px}
+#histCompare{background:#1a1a1a;border:1px solid #333;border-radius:12px;padding:12px}
+.cmpHead{display:flex;gap:8px;align-items:center;margin-bottom:10px;font-size:13px}
+.cmpGrid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.cmpGrid figure{margin:0}
+.cmpGrid video{width:100%;aspect-ratio:16/9;object-fit:contain;background:#000;border-radius:8px;display:block}
+.cmpGrid figcaption{text-align:center;color:#bfbfbf;font-size:12px;padding-top:6px}
