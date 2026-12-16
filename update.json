@@ -1,10 +1,10 @@
 {
-  "version": "1.0.4",
-  "notes": "所有节点可复制粘贴：Ctrl+C/V、Ctrl+D复制一份、框选多节点组复制（保留组内连线）、右键菜单复制/粘贴到这里。平移改为空格+拖或中键拖。",
+  "version": "1.0.5",
+  "notes": "修复升级校验失败：文件按 commit 钉死下载、校验不对自动换源重试。含 v1.0.4 全部功能：所有节点可复制粘贴（Ctrl+C/V、Ctrl+D、框选组复制、右键复制/粘贴），平移改为空格+拖或中键拖。",
   "files": [
     {
       "path": "main.js",
-      "sha256": "169070c0670bf9168c10cdfc43c9291d5b4b383dfcf4ed24b3591aa929110631"
+      "sha256": "233fb4e01b580c4c24abece621ad07da494d42f742b07cc24edd8ea1c4a93003"
     },
     {
       "path": "preload.js",
@@ -12,7 +12,7 @@
     },
     {
       "path": "package.json",
-      "sha256": "a29aa85bb1159164255d1fa550f2fdc7a06547d8b46c599303caffbd3fdb3479"
+      "sha256": "6e20c34eff613d1562069700e6707fd4dc93f98a18d275f290263ff9a724f978"
     },
     {
       "path": "renderer/index.html",

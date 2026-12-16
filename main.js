@@ -113,13 +113,25 @@ function createWindow() {
 // -> 写版本指针 app-version.json -> 重启后 bootstrap 加载新版代码。
 // 校验/下载任一失败不写指针，当前版不受影响。设置里可「恢复上一版」。
 // 更新源：GitHub raw 为主，jsDelivr 镜像兜底（国内直连 raw 慢/不通时自动切换）
+const UPDATE_REPO = 'guojianxin772-commits/infinite-canvas-desktop';
+// 清单从 main 拉（带 cache-bust）；文件按清单里的 commit 钉死下载，
+// commit 地址不可变，杜绝 CDN 逐文件缓存滞后导致清单与文件版本错位。
 const UPDATE_BASES = process.env.CANVAS_UPDATE_BASE
-  ? [process.env.CANVAS_UPDATE_BASE.replace(/\/?$/, '/')]
+  ? process.env.CANVAS_UPDATE_BASE.split(',').map(u => u.trim().replace(/\/?$/, '/')).filter(Boolean)
   : [
-      'https://raw.githubusercontent.com/guojianxin772-commits/infinite-canvas-desktop/main/',
-      'https://cdn.jsdelivr.net/gh/guojianxin772-commits/infinite-canvas-desktop@main/',
+      `https://raw.githubusercontent.com/${UPDATE_REPO}/main/`,
+      `https://cdn.jsdelivr.net/gh/${UPDATE_REPO}@main/`,
     ];
 let updateBase = UPDATE_BASES[0];
+function fileBasesFor(m) {
+  if (process.env.CANVAS_UPDATE_BASE) return UPDATE_BASES;
+  const c = String(m.commit || '').trim();
+  if (/^[0-9a-f]{40}$/i.test(c)) return [
+    `https://raw.githubusercontent.com/${UPDATE_REPO}/${c}/`,
+    `https://cdn.jsdelivr.net/gh/${UPDATE_REPO}@${c}/`,
+  ];
+  return UPDATE_BASES; // 旧清单无 commit：退回 main 分支地址
+}
 const pointerFile = () => path.join(dataDir(), 'app-version.json');
 function readPointer() { try { return JSON.parse(fs.readFileSync(pointerFile(), 'utf8')); } catch { return {}; } }
 function writePointer(p) {
@@ -188,12 +200,21 @@ async function downloadUpdate() {
       if (!ALLOWED_FILE.test(f.path) || f.path.includes('..'))
         throw new Error(`更新清单里有不允许的文件路径：${f.path}`);
       sendUpdate('downloading', { newVersion: m.version, percent: Math.round(i / m.files.length * 100), file: f.path });
-      const r = await fetchUpdate(updateBase + f.path.split('/').map(encodeURIComponent).join('/') + '?t=' + Date.now());
-      if (!r.ok) throw new Error(`下载 ${f.path} 失败 HTTP ${r.status}`);
-      const buf = Buffer.from(await r.arrayBuffer());
-      const sha = crypto.createHash('sha256').update(buf).digest('hex');
-      if (sha !== String(f.sha256).toLowerCase())
-        throw new Error(`${f.path} 校验不通过（sha256 对不上），已放弃升级，当前版不受影响。`);
+      // 逐源尝试：某源下载失败或 sha256 不对（如 CDN 缓存滞后）自动换下一源重试，
+      // 全部源都失败才放弃升级。
+      let buf = null, lastErr = null;
+      for (const base of fileBasesFor(m)) {
+        try {
+          const r = await fetchUpdate(base + f.path.split('/').map(encodeURIComponent).join('/') + '?t=' + Date.now());
+          if (!r.ok) throw new Error(`下载 ${f.path} 失败 HTTP ${r.status}`);
+          const b = Buffer.from(await r.arrayBuffer());
+          const sha = crypto.createHash('sha256').update(b).digest('hex');
+          if (sha !== String(f.sha256).toLowerCase())
+            throw new Error(`${f.path} 校验不通过（sha256 对不上）`);
+          buf = b; break;
+        } catch (e) { lastErr = e; }
+      }
+      if (!buf) throw new Error(`${lastErr?.message || ('下载 ' + f.path + ' 失败')}，已放弃升级，当前版不受影响。`);
       const dest = path.join(tmpDir, f.path);
       fs.mkdirSync(path.dirname(dest), { recursive: true });
       fs.writeFileSync(dest, buf);
