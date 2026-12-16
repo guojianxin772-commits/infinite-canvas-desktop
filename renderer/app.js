@@ -583,6 +583,8 @@ async function renderGenerator() {
   $('#genHistory').disabled = !n.history.length;
   $('#genBtn').disabled = pf.errs.length > 0 || n.generating;
   $('#genBtn').textContent = n.generating ? '生成中…' : '生成';
+  $('#genStatus').textContent = n.generating ? (n.status || '生成中…') : '';
+  const rq = $('#genRequery'); if (rq) rq.style.display = (!n.generating && n.pendingTaskId) ? '' : 'none';
   positionGenerator();
 }
 let genSeq = 0;
@@ -600,21 +602,42 @@ async function doGenerate() {
       images: pf.images.map(x => x.rel), audios: pf.audios.map(x => x.rel),
       idempotencyKey: 'canvas-' + n.id + '-' + (++genSeq) + '-' + Date.now(),
     });
-    n.taskId = r.taskId; n.status = '';
+    n.taskId = r.taskId; n.pendingTaskId = ''; n.status = '';
     addHistory(n, r.rel, { seconds: n.seconds, taskId: r.taskId });
     delete assetCache[n.rel];
     const amt = r.usage?.amount;
     toast(`生成完成，已存为第 ${n.history[n.history.length - 1].ver} 版（点节点「历史」可对比旧版）` + (amt != null ? `，实际扣费 ${amt} ${r.usage.currency || ''}` : ''));
   } catch (e) {
     n.status = '';
+    const mTask = /任务号\s*([A-Za-z0-9_-]+)/.exec(e.message || '');
+    if (mTask && /15 分钟|超时/.test(e.message)) n.pendingTaskId = mTask[1];
     toast(e.message || String(e), 9000);
   } finally {
     n.generating = false; save(); render();
   }
 }
+
+async function doRequery() {
+  const n = nodeById(selId);
+  if (!n || !n.pendingTaskId || n.generating) return;
+  n.generating = true; n.status = '重新查询中…'; save(); render();
+  try {
+    const r = await window.api.requery({ nodeId: n.id, projectId: proj.id, taskId: n.pendingTaskId });
+    if (r.done) {
+      n.taskId = r.taskId; n.pendingTaskId = ''; n.status = '';
+      addHistory(n, r.rel, { seconds: n.seconds, taskId: r.taskId });
+      toast('查询成功，成片已回填为新一版');
+    } else {
+      n.status = '';
+      toast('任务还在生成中（' + r.status + '），稍后再点重新查询', 7000);
+    }
+  } catch (e) { n.status = ''; toast(e.message || String(e), 9000); }
+  finally { n.generating = false; n.status = ''; save(); render(); }
+}
+
 window.api.onProgress(({ nodeId, msg }) => {
   const n = nodeById(nodeId);
-  if (n) { n.status = msg; $('#genStatus').textContent = msg; render(); }
+  if (n && n.generating) { n.status = msg; if (nodeById(selId) === n) $('#genStatus').textContent = msg; render(); }
 });
 
 // ---- 画布交互 ----
@@ -811,6 +834,7 @@ function initChrome() {
   $('#genRes').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.resolution = e.target.value; save(); renderGenerator(); } });
   $('#genSeconds').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.seconds = +e.target.value; save(); renderGenerator(); } });
   $('#genBtn').onclick = doGenerate;
+  const rqBtn = $('#genRequery'); if (rqBtn) rqBtn.onclick = doRequery;
   $('#genHistory').onclick = () => { if (selId) openHistory(selId); };
   $('#histClose').onclick = closeHistory;
   $('#historyPanel').addEventListener('pointerdown', (e) => { if (e.target.id === 'historyPanel') closeHistory(); });
@@ -830,7 +854,7 @@ async function refreshBalance() {
     await window.api.saveData(data);
   }
   proj = data.projects.find(p => p.id === data.activeId) || data.projects[0];
-  data.projects.forEach(pr => pr.nodes.forEach(n => { n.generating = false; ensureHistory(n); }));
+  data.projects.forEach(pr => pr.nodes.forEach(n => { n.generating = false; n.status = ''; ensureHistory(n); }));
   settings = await window.api.getSettings();
   initCanvas(); initChrome(); initUpdate();
   await render();

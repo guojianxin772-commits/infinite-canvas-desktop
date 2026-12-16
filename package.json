@@ -1,6 +1,6 @@
 {
   "name": "canvas-desktop",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "无限画布桌面版：节点画布 + 真真AI H3文戏生成",
   "main": "bootstrap.js",
   "scripts": {

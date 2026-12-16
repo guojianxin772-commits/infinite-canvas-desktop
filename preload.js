@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('api', {
   assetAbs: (rel) => ipcRenderer.invoke('asset:abs', rel),
   saveAs: (a) => ipcRenderer.invoke('asset:saveAs', a),
   deleteAsset: (rel) => ipcRenderer.invoke('asset:delete', rel),
+  requery: (job) => ipcRenderer.invoke('zzai:requery', job),
   generate: (job) => ipcRenderer.invoke('zzai:generate', job),
   onProgress: (cb) => ipcRenderer.on('gen:progress', (_e, m) => cb(m)),
   getPathForFile: (f) => { try { return webUtils.getPathForFile(f); } catch { return f.path || ''; } },

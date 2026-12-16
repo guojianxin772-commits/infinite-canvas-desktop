@@ -335,7 +335,8 @@ ipcMain.handle('zzai:generate', async (e, job) => {
   const taskId = sub.id || sub.data?.id || sub.task_id || sub.data?.task_id;
   if (!taskId) throw new Error('提交后没拿到任务号：' + JSON.stringify(sub).slice(0, 300));
   send(`已提交，任务号 ${taskId}，生成中…`);
-  const deadline = Date.now() + 30 * 60 * 1000;
+  const startedAt = Date.now();
+  const deadline = startedAt + 15 * 60 * 1000;
   while (Date.now() < deadline) {
     await new Promise(r => setTimeout(r, 5000));
     const q = await zzaiFetch('/v1/video/generations/' + encodeURIComponent(taskId), {}, 60000);
@@ -359,7 +360,31 @@ ipcMain.handle('zzai:generate', async (e, job) => {
       const msg = d.error?.message || d.fail_reason || d.message || JSON.stringify(d).slice(0, 500);
       throw new Error('ZZAI 生成失败：' + msg);
     }
-    send(`生成中（${d.status || '排队'}${d.progress != null ? ' ' + d.progress + '%' : ''}）…`);
+    const el = Math.floor((Date.now() - startedAt) / 1000);
+    send(`生成中… 已用 ${Math.floor(el / 60)}分${String(el % 60).padStart(2, '0')}秒`);
   }
-  throw new Error('生成超过 30 分钟未完成，任务号 ' + taskId + '，可去真真控制台看进度。');
+  const err = new Error('生成超过 15 分钟未完成（任务号 ' + taskId + '），可点「重新查询」再查一次。'); err.taskId = taskId; throw err;
+});
+
+// 重新查询超时任务：查一次状态，成功则下载回填
+ipcMain.handle('zzai:requery', async (_e, job) => {
+  const q = await zzaiFetch('/v1/video/generations/' + encodeURIComponent(job.taskId), {}, 60000);
+  const d = q.data || q;
+  const status = String(d.status || '').toUpperCase();
+  if (status === 'SUCCESS' || status === 'COMPLETED' || status === 'SUCCEEDED') {
+    const url = d.result_url || d.metadata?.url || d.url;
+    if (!url) throw new Error('任务完成但没返回成片直链');
+    const r = await fetch(url);
+    if (!r.ok) throw new Error('成片下载失败 HTTP ' + r.status);
+    const buf = Buffer.from(await r.arrayBuffer());
+    const dir = path.join(assetsDir(), job.projectId);
+    fs.mkdirSync(dir, { recursive: true });
+    const name = job.nodeId + '-output-' + Date.now() + '.mp4';
+    fs.writeFileSync(path.join(dir, name), buf);
+    return { done: true, taskId: job.taskId, rel: path.join(job.projectId, name), usage: d.usage || q.usage || null };
+  }
+  if (status === 'FAILED' || status === 'FAILURE' || status === 'ERROR') {
+    throw new Error('ZZAI 生成失败：' + (d.error?.message || d.fail_reason || d.message || status));
+  }
+  return { done: false, status: d.status || 'IN_PROGRESS' };
 });

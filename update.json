@@ -1,23 +1,23 @@
 {
-  "version": "1.0.6",
-  "commit": "756303c30ef0073d1c7d2c9492d333fd17903c86",
-  "notes": "视频节点生成历史（抽卡对比）：每次生成不覆盖旧版，节点角标显示共几版；点「历史」看各版缩略图/时间/时长，点选切换当前版，勾选两版并排同步播放对比，每版可单独下载/删除。旧节点现有视频自动成为第1版。",
+  "version": "1.0.7",
+  "commit": "",
+  "notes": "修复生成进度卡在50%不消失：成片回填后状态文案自动清除；进度改显示已用时长不假报百分比；超时15分钟给重新查询入口；残留状态重启自愈。",
   "files": [
     {
       "path": "main.js",
-      "sha256": "f1bc0bf62c88d892b93487a555d7bcb2d0a09601f2d72b95d9e4de52e04392b1"
+      "sha256": "bf8e7b37787cff55335c291fd553caa92518e74b1d8db74b021d1c176d825674"
     },
     {
       "path": "preload.js",
-      "sha256": "0dd714fcdd6bab9b496ed8a044563aa5463604d098c944476705c9910f93ac6f"
+      "sha256": "fc978aa05fc064fd1f7ddec35ffbf13b6e51d690ea8180339b030837801e3bb9"
     },
     {
       "path": "package.json",
-      "sha256": "fb1f5a0b04c0c4784683809efab67f1b7b74861419cb5b6d3f17043a403e9885"
+      "sha256": "6252b72c0239ceb001f7a91c330d4429a1c62d529c5f752f17907c70cf64e99d"
     },
     {
       "path": "renderer/index.html",
-      "sha256": "1073a01accdd17c6a11ba6175e7fb9d11fa9c1c982527b7d60bac0ce8e82cfc6"
+      "sha256": "41a12ee74cbfe7a093189204e284584d8b78de6def6091cd9d8f8b9a8d1a2955"
     },
     {
       "path": "renderer/style.css",
@@ -25,7 +25,7 @@
     },
     {
       "path": "renderer/app.js",
-      "sha256": "3cee9569ba7a40f7fb82836397352390ebf20302fbfa21abef5c43a8fd12aab1"
+      "sha256": "ed4a80c2fe23e8dc834b88375404b698423442e4f3a49def8d37204fefebfaa9"
     }
   ]
 }
