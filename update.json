@@ -1,6 +1,6 @@
 {
   "version": "1.0.9",
-  "commit": "91d616d4033c23154ff043560f0b5df05daacffa",
+  "commit": "6888779c00a5e750f2d637a205f5fdd552b08745",
   "notes": "修 fetch failed：真真请求改走系统代理（Electron net.fetch），网络抖动自动重试（上传/轮询/查余额2次、提交带幂等键重试1次不重复扣费），错误文案人话化。",
   "files": [
     {
