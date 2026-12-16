@@ -1,6 +1,8 @@
 const $ = (s) => document.querySelector(s);
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 let data = null, proj = null, selId = null, settings = { zzaiKeySet: false };
+let selIds = new Set(); // 多选集合，selId 为主选中（生成器跟它）
+let clipboard = null, pasteSeq = 0; // 画布内部剪贴板 {nodes, edges}
 let view = { x: 60, y: 40, k: 1 };
 let zTop = 1;
 const assetCache = {};
@@ -112,7 +114,7 @@ function positionGenerator() {
 }
 async function nodeEl(n) {
   const el = document.createElement('div');
-  el.className = 'node' + (n.id === selId ? ' sel' : '');
+  el.className = 'node' + (selIds.has(n.id) ? ' sel' : '');
   el.style.left = n.x + 'px'; el.style.top = n.y + 'px'; el.dataset.id = n.id;
   let inner = '';
   if (n.kind === 'text') inner = `<textarea placeholder="输入文本…">${esc(n.body)}</textarea>`;
@@ -130,19 +132,26 @@ async function nodeEl(n) {
   // 拖动：整个节点都能拖（标题+卡片主体），只有输入框/按钮/端口/播放控件区不拖
   el.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
-    select(n.id);
+    if (e.shiftKey) { toggleSelect(n.id); return; } // Shift 加选/减选，不拖动
+    if (!selIds.has(n.id)) select(n.id); else { selId = n.id; renderGenerator(); }
     el.style.zIndex = ++zTop;
     if (e.target.closest('button, textarea, input, select, .port')) return;
     const media = e.target.closest('video, audio');
     if (media && e.clientY > media.getBoundingClientRect().bottom - 44) return; // 播放控件区留给控件
-    const sx = e.clientX, sy = e.clientY, ox = n.x, oy = n.y;
+    const sx = e.clientX, sy = e.clientY;
+    const group = proj.nodes.filter(x => selIds.has(x.id)).map(x => ({ x, ox: x.x, oy: x.y }));
     let dragging = false;
     const move = (ev) => {
       if (!dragging && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 3) return;
       if (!dragging) { dragging = true; el.classList.add('dragging'); getSelection()?.removeAllRanges(); }
       ev.preventDefault();
-      n.x = ox + (ev.clientX - sx) / view.k; n.y = oy + (ev.clientY - sy) / view.k;
-      el.style.left = n.x + 'px'; el.style.top = n.y + 'px'; renderEdges(); positionGenerator();
+      const dx = (ev.clientX - sx) / view.k, dy = (ev.clientY - sy) / view.k;
+      for (const g of group) {
+        g.x.x = g.ox + dx; g.x.y = g.oy + dy;
+        const gel = document.querySelector(`.node[data-id="${g.x.id}"]`);
+        if (gel) { gel.style.left = g.x.x + 'px'; gel.style.top = g.x.y + 'px'; }
+      }
+      renderEdges(); positionGenerator();
     };
     const up = () => {
       removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
@@ -227,7 +236,7 @@ function renderEdges() {
     }
     // 选中节点关联连线高亮；正在生成的视频节点入边加速+更亮（数据流入）
     g.setAttribute('class',
-      (ed.from === selId || ed.to === selId ? 'sel' : '') + (b.generating ? ' gen' : ''));
+      (selIds.has(ed.from) || selIds.has(ed.to) ? 'sel' : '') + (b.generating ? ' gen' : ''));
     const d = edgePath(portPos(a, 'out'), portPos(b, 'in'));
     g.querySelector('.edge-glow').setAttribute('d', d);
     g.querySelector('.edge-flow').setAttribute('d', d);
@@ -243,19 +252,69 @@ function screenToWorld(cx, cy) {
   const r = $('#canvasWrap').getBoundingClientRect();
   return { x: (cx - r.left - view.x) / view.k, y: (cy - r.top - view.y) / view.k };
 }
-function select(id) {
-  if (selId === id) { renderGenerator(); return; }
-  selId = id;
-  document.querySelectorAll('.node').forEach(el => el.classList.toggle('sel', el.dataset.id === id));
+function refreshSelClasses() {
+  document.querySelectorAll('.node').forEach(el => el.classList.toggle('sel', selIds.has(el.dataset.id)));
   renderEdges(); renderGenerator();
 }
-function deleteNode(id) {
-  proj.nodes = proj.nodes.filter(n => n.id !== id);
-  proj.edges = proj.edges.filter(e => e.from !== id && e.to !== id);
-  proj.nodes.forEach(n => n.refOrder = (n.refOrder || []).filter(x => x !== id));
-  if (selId === id) selId = null;
+function select(id) {
+  selId = id; selIds = new Set(id ? [id] : []);
+  refreshSelClasses();
+}
+function toggleSelect(id) {
+  if (selIds.has(id)) { selIds.delete(id); if (selId === id) selId = [...selIds].pop() || null; }
+  else { selIds.add(id); selId = id; }
+  refreshSelClasses();
+}
+function deleteNode(id) { deleteNodes(new Set([id])); }
+function deleteNodes(ids) {
+  proj.nodes = proj.nodes.filter(n => !ids.has(n.id));
+  proj.edges = proj.edges.filter(e => !ids.has(e.from) && !ids.has(e.to));
+  proj.nodes.forEach(n => n.refOrder = (n.refOrder || []).filter(x => !ids.has(x)));
+  ids.forEach(id => selIds.delete(id));
+  if (!selIds.has(selId)) selId = [...selIds].pop() || null;
   save(); render();
 }
+// ---- 复制粘贴（画布内部剪贴板）----
+// 媒体节点复制引用同一本地素材文件（rel 不变），不重复占盘；生成状态不带过去
+function copySelection() {
+  const nodes = proj.nodes.filter(n => selIds.has(n.id));
+  if (!nodes.length) return false;
+  const ids = new Set(nodes.map(n => n.id));
+  clipboard = {
+    nodes: nodes.map(n => JSON.parse(JSON.stringify(n))),
+    edges: proj.edges.filter(e => ids.has(e.from) && ids.has(e.to)).map(e => ({ ...e })),
+  };
+  pasteSeq = 0;
+  toast(`已复制 ${nodes.length} 个节点`);
+  return true;
+}
+function pasteClipboard(at) {
+  if (!clipboard || !clipboard.nodes.length) { toast('剪贴板是空的，先选中节点 Ctrl+C 复制'); return; }
+  pasteSeq++;
+  const minX = Math.min(...clipboard.nodes.map(n => n.x));
+  const minY = Math.min(...clipboard.nodes.map(n => n.y));
+  const dx = at ? at.x - minX : 40 * pasteSeq;
+  const dy = at ? at.y - minY : 40 * pasteSeq;
+  const idMap = new Map();
+  const newNodes = clipboard.nodes.map(n => {
+    const c = JSON.parse(JSON.stringify(n));
+    c.id = uid(); idMap.set(n.id, c.id);
+    c.x = n.x + dx; c.y = n.y + dy;
+    c.title = /副本$/.test(c.title) ? c.title : c.title + ' 副本';
+    c.generating = false; c.status = ''; c.taskId = '';
+    return c;
+  });
+  // refOrder 只保留组内引用并换新 id，组外连线不带
+  newNodes.forEach(c => c.refOrder = (c.refOrder || []).filter(id => idMap.has(id)).map(id => idMap.get(id)));
+  proj.nodes.push(...newNodes);
+  for (const e of clipboard.edges)
+    proj.edges.push({ id: uid(), from: idMap.get(e.from), to: idMap.get(e.to) });
+  selIds = new Set(newNodes.map(n => n.id));
+  selId = newNodes[newNodes.length - 1].id;
+  save(); render();
+  toast(`已粘贴 ${newNodes.length} 个节点`);
+}
+function duplicateSelection() { if (copySelection()) pasteClipboard(); }
 async function importToNode(n, file) {
   const srcPath = window.api.getPathForFile(file);
   if (!srcPath) { toast('拿不到文件路径，请从资源管理器拖文件进来。'); return; }
@@ -387,17 +446,71 @@ window.api.onProgress(({ nodeId, msg }) => {
 // ---- 画布交互 ----
 function initCanvas() {
   const wrap = $('#canvasWrap');
-  let pan = null;
+  let spaceDown = false;
+  addEventListener('keydown', (e) => { if (e.code === 'Space' && !isEditable(e.target)) spaceDown = true; });
+  addEventListener('keyup', (e) => { if (e.code === 'Space') spaceDown = false; });
   wrap.addEventListener('pointerdown', (e) => {
     if (e.target.closest('.node') || e.target.closest('#zoomCtl')) return;
+    if (e.button === 1 || (e.button === 0 && spaceDown)) { // 中键/空格+拖 = 平移
+      e.preventDefault();
+      const pan = { sx: e.clientX, sy: e.clientY, ox: view.x, oy: view.y };
+      const move = (ev) => { view.x = pan.ox + ev.clientX - pan.sx; view.y = pan.oy + ev.clientY - pan.sy; applyView(); };
+      const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); save(); };
+      addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+      return;
+    }
     if (e.button !== 0) return;
-    selId = null;
-    document.querySelectorAll('.node.sel').forEach(el => el.classList.remove('sel'));
-    renderEdges(); renderGenerator();
-    pan = { sx: e.clientX, sy: e.clientY, ox: view.x, oy: view.y };
-    const move = (ev) => { if (!pan) return; view.x = pan.ox + ev.clientX - pan.sx; view.y = pan.oy + ev.clientY - pan.sy; applyView(); };
-    const up = () => { pan = null; removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); save(); };
+    // 空白左键拖 = 框选；Shift 框选为加选。没拖动（点击空白）= 取消选中
+    const sx = e.clientX, sy = e.clientY, additive = e.shiftKey;
+    const base = additive ? new Set(selIds) : new Set();
+    const box = document.createElement('div'); box.id = 'selBox'; wrap.appendChild(box);
+    let moved = false;
+    const move = (ev) => {
+      if (Math.hypot(ev.clientX - sx, ev.clientY - sy) > 3) moved = true;
+      if (!moved) return;
+      const x1 = Math.min(sx, ev.clientX), y1 = Math.min(sy, ev.clientY);
+      const x2 = Math.max(sx, ev.clientX), y2 = Math.max(sy, ev.clientY);
+      const wr = wrap.getBoundingClientRect();
+      Object.assign(box.style, { left: x1 - wr.left + 'px', top: y1 - wr.top + 'px', width: x2 - x1 + 'px', height: y2 - y1 + 'px' });
+      selIds = new Set(base);
+      document.querySelectorAll('.node').forEach(el => {
+        const r = el.getBoundingClientRect();
+        if (r.left < x2 && r.right > x1 && r.top < y2 && r.bottom > y1) selIds.add(el.dataset.id);
+      });
+      selId = [...selIds].pop() || null;
+      refreshSelClasses();
+    };
+    const up = () => {
+      box.remove();
+      removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
+      if (!moved && !additive) select(null);
+      else if (moved) toast(`已选中 ${selIds.size} 个节点，Ctrl+C 复制 / Ctrl+D 复制一份`);
+    };
     addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+  });
+  // 右键菜单：节点上复制/复制一份/删除；空白处粘贴到鼠标位置+新建
+  wrap.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    const nodeElHit = e.target.closest('.node');
+    const pos = screenToWorld(e.clientX, e.clientY);
+    if (nodeElHit) {
+      const id = nodeElHit.dataset.id;
+      if (!selIds.has(id)) select(id);
+      const count = selIds.size;
+      showMenu(e.clientX, e.clientY, [
+        { label: `复制${count > 1 ? `（${count} 个节点）` : ''}  Ctrl+C`, fn: copySelection },
+        { label: '复制一份  Ctrl+D', fn: duplicateSelection },
+        { label: `删除${count > 1 ? `（${count} 个）` : ''}`, fn: () => deleteNodes(new Set(selIds)) },
+      ]);
+    } else {
+      showMenu(e.clientX, e.clientY, [
+        { label: '粘贴到这里  Ctrl+V', fn: () => pasteClipboard(pos), disabled: !clipboard },
+        ...Object.keys(KIND_LABEL).map(k => ({
+          label: '新建' + KIND_LABEL[k] + '节点',
+          fn: () => { const n = addNode(proj, k, pos.x, pos.y); select(n.id); save(); render(); },
+        })),
+      ]);
+    }
   });
   wrap.addEventListener('wheel', (e) => {
     e.preventDefault();
@@ -413,7 +526,7 @@ function initCanvas() {
     const pos = screenToWorld(e.clientX, e.clientY);
     showMenu(e.clientX, e.clientY, Object.keys(KIND_LABEL).map(k => ({
       label: '新建' + KIND_LABEL[k] + '节点',
-      fn: () => { const n = addNode(proj, k, pos.x, pos.y); selId = n.id; save(); render(); },
+      fn: () => { const n = addNode(proj, k, pos.x, pos.y); select(n.id); save(); render(); },
     })));
   });
   wrap.addEventListener('dragover', (e) => e.preventDefault());
@@ -429,7 +542,7 @@ function initCanvas() {
   document.querySelectorAll('#toolbar button').forEach(b => b.addEventListener('click', () => {
     const c = screenToWorld(innerWidth / 2, innerHeight / 2);
     const n = addNode(proj, b.dataset.add, c.x - 160 + Math.random() * 60, c.y - 80 + Math.random() * 60);
-    selId = n.id; save(); render();
+    select(n.id); save(); render();
   }));
   $('#zoomIn').onclick = () => { view.k = Math.min(2.5, view.k * 1.2); applyView(); save(); };
   $('#zoomOut').onclick = () => { view.k = Math.max(0.15, view.k / 1.2); applyView(); save(); };
@@ -441,8 +554,13 @@ function initCanvas() {
     applyView(); save();
   };
   addEventListener('keydown', (e) => {
-    if ((e.key === 'Delete' || e.key === 'Backspace') && selId &&
-        !['TEXTAREA', 'INPUT', 'SELECT'].includes(document.activeElement.tagName)) deleteNode(selId);
+    if (isEditable(e.target) || isEditable(document.activeElement)) return; // 输入框内走系统剪贴板，不劫持
+    const mod = e.ctrlKey || e.metaKey, key = e.key.toLowerCase();
+    if (mod && key === 'c' && selIds.size) { e.preventDefault(); copySelection(); }
+    else if (mod && key === 'v') { e.preventDefault(); pasteClipboard(); }
+    else if (mod && key === 'd' && selIds.size) { e.preventDefault(); duplicateSelection(); }
+    else if (mod && key === 'a') { e.preventDefault(); selIds = new Set(proj.nodes.map(n => n.id)); selId = proj.nodes[proj.nodes.length - 1]?.id || null; refreshSelClasses(); }
+    else if ((e.key === 'Delete' || e.key === 'Backspace') && selIds.size) deleteNodes(new Set(selIds));
   });
   addEventListener('resize', positionGenerator);
   // 面板自身高度变化（参考素材增减、预检行数、提示词框拉高）后重新贴位
@@ -453,12 +571,16 @@ function initCanvas() {
     if (size !== lastGenSize) { lastGenSize = size; positionGenerator(); }
   }).observe($('#generator'));
 }
+function isEditable(el) {
+  return !!el && (['TEXTAREA', 'INPUT', 'SELECT'].includes(el.tagName) || el.isContentEditable);
+}
 function showMenu(x, y, items) {
   const m = $('#menu');
   m.innerHTML = '';
   items.forEach(it => {
     const b = document.createElement('button');
     b.textContent = it.label;
+    b.disabled = !!it.disabled;
     b.onclick = () => { m.classList.add('hidden'); it.fn(); };
     m.appendChild(b);
   });
@@ -475,12 +597,12 @@ function initChrome() {
   for (let s = 5; s <= 15; s++) sec.innerHTML += `<option value="${s}">${s} 秒</option>`;
   $('#projectSel').addEventListener('change', (e) => {
     proj = data.projects.find(p => p.id === e.target.value);
-    data.activeId = proj.id; selId = null; save(); render();
+    data.activeId = proj.id; selId = null; selIds = new Set(); save(); render();
   });
   $('#newProject').onclick = async () => {
     const name = await askText('新画布名称', '新故事');
     if (!name) return;
-    proj = newProject(name); data.projects.push(proj); data.activeId = proj.id; selId = null; save(); render();
+    proj = newProject(name); data.projects.push(proj); data.activeId = proj.id; selId = null; selIds = new Set(); save(); render();
   };
   $('#renameProject').onclick = async () => {
     const name = await askText('画布名称', proj.name);
@@ -490,7 +612,7 @@ function initChrome() {
     if (data.projects.length <= 1) { toast('至少留一块画布'); return; }
     if (!(await askConfirm(`删除画布「${proj.name}」？节点和连线一起删，素材文件保留在数据目录。`))) return;
     data.projects = data.projects.filter(p => p.id !== proj.id);
-    proj = data.projects[0]; data.activeId = proj.id; selId = null; save(); render();
+    proj = data.projects[0]; data.activeId = proj.id; selId = null; selIds = new Set(); save(); render();
   };
   $('#settingsBtn').onclick = () => { $('#zzaiKey').value = ''; $('#autodlToken').value = ''; $('#settings').classList.remove('hidden'); };
   $('#settingsCancel').onclick = () => $('#settings').classList.add('hidden');

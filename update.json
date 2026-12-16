@@ -1,6 +1,6 @@
 {
-  "version": "1.0.3",
-  "notes": "节点连线带动态效果：流动虚线+柔和发光，选中连线高亮加速，生成中入边加速流动。",
+  "version": "1.0.4",
+  "notes": "所有节点可复制粘贴：Ctrl+C/V、Ctrl+D复制一份、框选多节点组复制（保留组内连线）、右键菜单复制/粘贴到这里。平移改为空格+拖或中键拖。",
   "files": [
     {
       "path": "main.js",
@@ -12,19 +12,19 @@
     },
     {
       "path": "package.json",
-      "sha256": "c15ded078042ee689ccb25614a8dd34f1073f6a94bab036cf3b30183e1a0d61f"
+      "sha256": "a29aa85bb1159164255d1fa550f2fdc7a06547d8b46c599303caffbd3fdb3479"
     },
     {
       "path": "renderer/index.html",
-      "sha256": "9c6ae19d691170ebcc51f37f353f7ee199ac2c8043108b385b6e2a283736f5a7"
+      "sha256": "e47b9af31cb7a90f588b436380b478584615b3d4fd317a0853c569ea42c8d321"
     },
     {
       "path": "renderer/style.css",
-      "sha256": "bc12ee37adb287a334f121a15eaac8f15e34e016175279176d92e225941cce0d"
+      "sha256": "5b428fed7cc1f615a189d39b8c4eaad2f516516fed34de9ead34aeaa01212b5a"
     },
     {
       "path": "renderer/app.js",
-      "sha256": "657433feb7b7d7d5cdc2f3513169d48699937e9b340e6c2cdbb73b503cf88e7b"
+      "sha256": "66481f9274936585c333a6b8633fbd00a40f811678ee53b9f57e070e34179fe8"
     }
   ]
 }
