@@ -1,11 +1,11 @@
 {
-  "version": "1.0.8",
+  "version": "1.0.9",
   "commit": "91d616d4033c23154ff043560f0b5df05daacffa",
-  "notes": "新增真真 H3 通用版模型（生成器可切换文戏/通用版，通用版一口价约¥0.036/秒、最高1440p，挂图挂声同文戏）；预估价按真真日志实测修正（文戏1088p 12秒约¥0.67）；生成完成显示实际扣费。",
+  "notes": "修 fetch failed：真真请求改走系统代理（Electron net.fetch），网络抖动自动重试（上传/轮询/查余额2次、提交带幂等键重试1次不重复扣费），错误文案人话化。",
   "files": [
     {
       "path": "main.js",
-      "sha256": "5d87bdb6a6fae2f688ba080f9cd2238252addf5e72ca42308320e06d1d664605"
+      "sha256": "54ddc3a03fd6007a2657dcf917f3cb1f2712a342325c0f00711b92504b2eab64"
     },
     {
       "path": "preload.js",
@@ -13,7 +13,7 @@
     },
     {
       "path": "package.json",
-      "sha256": "074936910a7697ffb87eef26b1a50d4a723864160ef36b952cb4b4685ea1104a"
+      "sha256": "3217c915d5223026949e1f455caae96e48748621b1ce2bd814404de0be1a0879"
     },
     {
       "path": "renderer/index.html",

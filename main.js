@@ -3,7 +3,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const path = require('path');
 
-const ZZAI = 'https://api.seedance.nz';
+const ZZAI = process.env.CANVAS_ZZAI_BASE || 'https://api.seedance.nz';
 let win = null;
 const dataDir = () => app.getPath('userData');
 const dataFile = () => path.join(dataDir(), 'data.json');
@@ -38,28 +38,55 @@ function dec(v) {
 }
 const getKey = () => dec(loadKeys().zzai || '');
 
-async function zzaiFetch(p, opts = {}, timeoutMs = 90000) {
+const doFetch = (url, opts) => ((net && net.fetch) ? net.fetch(url, opts) : fetch(url, opts));
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+function netErrText(e) {
+  const code = e?.cause?.code || e?.code || '';
+  return `连不上真真（网络/代理问题${code ? '，' + code : ''}）。检查网络或代理是否开着，稍后再试；任务没有提交成功，不会扣费。`;
+}
+async function zzaiFetch(p, opts = {}, timeoutMs = 90000, retries = 0, onRetry = null) {
   const key = getKey();
   if (!key) throw new Error('还没填 ZZAI API Key，去右上角「设置」里填。');
-  const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), timeoutMs);
-  try {
-    const r = await fetch(ZZAI + p, {
-      ...opts,
-      signal: ctrl.signal,
-      headers: { Authorization: 'Bearer ' + key, 'User-Agent': 'canvas-desktop/1.0', ...(opts.headers || {}) },
-    });
-    const text = await r.text();
-    let j = null; try { j = JSON.parse(text); } catch {}
-    if (!r.ok) {
-      const msg = (j && (j.error?.message || j.message || j.detail || j.error)) || text.slice(0, 500);
-      throw new Error(`ZZAI 接口报错（HTTP ${r.status}）：${typeof msg === 'string' ? msg : JSON.stringify(msg)}`);
-    }
-    return j;
-  } catch (e) {
-    if (e.name === 'AbortError') throw new Error(`连 ZZAI 超时（${timeoutMs / 1000} 秒没响应），稍后再试。`);
-    throw e;
-  } finally { clearTimeout(t); }
+  let lastErr = null;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    if (attempt > 0) { if (onRetry) onRetry(attempt); await sleep(attempt === 1 ? 2000 : 5000); }
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const body = opts.bodyFactory ? opts.bodyFactory() : opts.body;
+      const r = await doFetch(ZZAI + p, {
+        method: opts.method || 'GET', body,
+        signal: ctrl.signal,
+        headers: { Authorization: 'Bearer ' + key, 'User-Agent': 'canvas-desktop/' + currentVersion(), ...(opts.headers || {}) },
+      });
+      const text = await r.text();
+      let j = null; try { j = JSON.parse(text); } catch {}
+      if (!r.ok) {
+        const msg = (j && (j.error?.message || j.message || j.detail || j.error)) || text.slice(0, 500);
+        const err = new Error(`真真接口报错（HTTP ${r.status}）：${typeof msg === 'string' ? msg : JSON.stringify(msg)}`);
+        err.noRetry = true; throw err;
+      }
+      return j;
+    } catch (e) {
+      if (e.noRetry) throw e;
+      lastErr = e.name === 'AbortError'
+        ? new Error(`连真真超时（${timeoutMs / 1000} 秒没响应），已重试 ${attempt} 次，稍后再试。`)
+        : new Error(netErrText(e) + (attempt ? `（已重试 ${attempt} 次）` : ''));
+    } finally { clearTimeout(t); }
+  }
+  throw lastErr;
+}
+async function downloadClip(url, onRetry = null) {
+  let lastErr = null;
+  for (let attempt = 0; attempt <= 2; attempt++) {
+    if (attempt > 0) { if (onRetry) onRetry(attempt); await sleep(attempt === 1 ? 2000 : 5000); }
+    try {
+      const r = await doFetch(url);
+      if (!r.ok) throw new Error('成片下载失败 HTTP ' + r.status);
+      return Buffer.from(await r.arrayBuffer());
+    } catch (e) { lastErr = new Error('成片已生成但下载失败（网络问题），可点「重新查询」再下：' + e.message); }
+  }
+  throw lastErr;
 }
 
 async function uploadFile(absPath, label) {
@@ -77,9 +104,7 @@ async function uploadFile(absPath, label) {
       mime = 'image/jpeg';
     }
   }
-  const form = new FormData();
-  form.append('file', new Blob([buf], { type: mime }), name);
-  const j = await zzaiFetch('/v1/files/upload', { method: 'POST', body: form }, 120000);
+  const j = await zzaiFetch('/v1/files/upload', { method: 'POST', bodyFactory: () => { const f = new FormData(); f.append('file', new Blob([buf], { type: mime }), name); return f; } }, 120000, 2);
   if (!j || !j.url) throw new Error(`${label} 上传失败：ZZAI 没返回直链（${JSON.stringify(j).slice(0, 300)}）`);
   return j.url;
 }
@@ -102,6 +127,10 @@ function createWindow() {
       await new Promise(r => setTimeout(r, 2500));
       const img = await win.webContents.capturePage();
       fs.writeFileSync(process.env.CANVAS_SMOKE, img.toPNG());
+      if (process.env.CANVAS_TEST_BALANCE) {
+        const r = await win.webContents.executeJavaScript(`(async()=>{ await window.api.saveSettings({zzaiKey:'sk-test'}); try { return 'BAL_OK '+JSON.stringify(await window.api.balance()); } catch(e){ return 'BAL_ERR '+e.message; } })()`);
+        console.log('TEST_RESULT:', r);
+      }
       const txt = await win.webContents.executeJavaScript('document.body.innerText.slice(0,500)');
       console.log('SMOKE_TEXT:', txt.replace(/\n/g, ' | '));
       app.quit();
@@ -274,7 +303,7 @@ ipcMain.handle('settings:save', (_e, s) => {
   return { zzaiKeySet: !!k.zzai, autodlTokenSet: !!k.autodl };
 });
 ipcMain.handle('zzai:balance', async () => {
-  const j = await zzaiFetch('/api/usage/wallet/');
+  const j = await zzaiFetch('/api/usage/wallet/', {}, 30000, 2);
   const d = j.data || j;
   return { amount: d.amount, currency: d.display_type || 'CNY', username: d.username || '' };
 });
@@ -331,7 +360,7 @@ ipcMain.handle('zzai:generate', async (e, job) => {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Idempotency-Key': job.idempotencyKey },
     body: JSON.stringify(body),
-  });
+  }, 90000, 1, () => send('网络抖动，正在重试提交（带幂等键，不会重复扣费）…'));
   const taskId = sub.id || sub.data?.id || sub.task_id || sub.data?.task_id;
   if (!taskId) throw new Error('提交后没拿到任务号：' + JSON.stringify(sub).slice(0, 300));
   send(`已提交，任务号 ${taskId}，生成中…`);
@@ -339,16 +368,14 @@ ipcMain.handle('zzai:generate', async (e, job) => {
   const deadline = startedAt + 15 * 60 * 1000;
   while (Date.now() < deadline) {
     await new Promise(r => setTimeout(r, 5000));
-    const q = await zzaiFetch('/v1/video/generations/' + encodeURIComponent(taskId), {}, 60000);
+    const q = await zzaiFetch('/v1/video/generations/' + encodeURIComponent(taskId), {}, 60000, 2);
     const d = q.data || q;
     const status = String(d.status || '').toUpperCase();
     if (status === 'SUCCESS' || status === 'COMPLETED' || status === 'SUCCEEDED') {
       const url = d.result_url || d.metadata?.url || d.url;
       if (!url) throw new Error('任务完成但没返回成片直链：' + JSON.stringify(d).slice(0, 300));
       send('下载成片…');
-      const r = await fetch(url);
-      if (!r.ok) throw new Error('成片下载失败 HTTP ' + r.status);
-      const buf = Buffer.from(await r.arrayBuffer());
+      const buf = await downloadClip(url, () => send('下载抖动，正在重试…'));
       const dir = path.join(assetsDir(), job.projectId);
       fs.mkdirSync(dir, { recursive: true });
       const name = job.nodeId + '-output-' + Date.now() + '.mp4';
@@ -368,15 +395,13 @@ ipcMain.handle('zzai:generate', async (e, job) => {
 
 // 重新查询超时任务：查一次状态，成功则下载回填
 ipcMain.handle('zzai:requery', async (_e, job) => {
-  const q = await zzaiFetch('/v1/video/generations/' + encodeURIComponent(job.taskId), {}, 60000);
+  const q = await zzaiFetch('/v1/video/generations/' + encodeURIComponent(job.taskId), {}, 60000, 2);
   const d = q.data || q;
   const status = String(d.status || '').toUpperCase();
   if (status === 'SUCCESS' || status === 'COMPLETED' || status === 'SUCCEEDED') {
     const url = d.result_url || d.metadata?.url || d.url;
     if (!url) throw new Error('任务完成但没返回成片直链');
-    const r = await fetch(url);
-    if (!r.ok) throw new Error('成片下载失败 HTTP ' + r.status);
-    const buf = Buffer.from(await r.arrayBuffer());
+    const buf = await downloadClip(url);
     const dir = path.join(assetsDir(), job.projectId);
     fs.mkdirSync(dir, { recursive: true });
     const name = job.nodeId + '-output-' + Date.now() + '.mp4';
