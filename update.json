@@ -1,6 +1,6 @@
 {
-  "version": "1.0.2",
-  "notes": "生成器面板贴到视频节点正下方，跟随节点移动/缩放；节点靠近窗口底部时自动翻到上方。",
+  "version": "1.0.3",
+  "notes": "节点连线带动态效果：流动虚线+柔和发光，选中连线高亮加速，生成中入边加速流动。",
   "files": [
     {
       "path": "main.js",
@@ -12,7 +12,7 @@
     },
     {
       "path": "package.json",
-      "sha256": "f2f2379617a391313a6be5dda1dc15ab41e30111bce4ba5094bb513120832126"
+      "sha256": "c15ded078042ee689ccb25614a8dd34f1073f6a94bab036cf3b30183e1a0d61f"
     },
     {
       "path": "renderer/index.html",
@@ -20,11 +20,11 @@
     },
     {
       "path": "renderer/style.css",
-      "sha256": "8fd6f6d43fddee5475e80e7880f160b082aff7574162f9646637921ebe8f284c"
+      "sha256": "bc12ee37adb287a334f121a15eaac8f15e34e016175279176d92e225941cce0d"
     },
     {
       "path": "renderer/app.js",
-      "sha256": "d023ef5827017b477f32772108814a0b053cdc0585c28cea972eb89bab150035"
+      "sha256": "657433feb7b7d7d5cdc2f3513169d48699937e9b340e6c2cdbb73b503cf88e7b"
     }
   ]
 }

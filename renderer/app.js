@@ -210,12 +210,29 @@ function edgePath(a, b) {
   return `M ${a.x + 5000} ${a.y + 5000} C ${a.x + d + 5000} ${a.y + 5000}, ${b.x - d + 5000} ${b.y + 5000}, ${b.x + 5000} ${b.y + 5000}`;
 }
 function renderEdges() {
+  // 每条连线 = 发光底层 + 流动虚线层（CSS 动画，方向上游→下游）。
+  // 复用已有 DOM 只更新 d/class，拖动/进度刷新时不销毁重建，动画不重启、多连线不卡。
   const svg = $('#edges');
-  svg.innerHTML = proj.edges.map(ed => {
+  const seen = new Set();
+  for (const ed of proj.edges) {
     const a = nodeById(ed.from), b = nodeById(ed.to);
-    if (!a || !b) return '';
-    return `<path data-edge="${ed.id}" class="${ed.from === selId || ed.to === selId ? 'sel' : ''}" d="${edgePath(portPos(a, 'out'), portPos(b, 'in'))}"/>`;
-  }).join('');
+    if (!a || !b) continue;
+    seen.add(ed.id);
+    let g = svg.querySelector(`g[data-edge="${ed.id}"]`);
+    if (!g) {
+      g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      g.dataset.edge = ed.id;
+      g.innerHTML = '<path class="edge-glow"/><path class="edge-flow"/>';
+      svg.appendChild(g);
+    }
+    // 选中节点关联连线高亮；正在生成的视频节点入边加速+更亮（数据流入）
+    g.setAttribute('class',
+      (ed.from === selId || ed.to === selId ? 'sel' : '') + (b.generating ? ' gen' : ''));
+    const d = edgePath(portPos(a, 'out'), portPos(b, 'in'));
+    g.querySelector('.edge-glow').setAttribute('d', d);
+    g.querySelector('.edge-flow').setAttribute('d', d);
+  }
+  svg.querySelectorAll('g[data-edge]').forEach(g => { if (!seen.has(g.dataset.edge)) g.remove(); });
 }
 function drawTemp(a, b) {
   let p = $('#edges').querySelector('.temp');
