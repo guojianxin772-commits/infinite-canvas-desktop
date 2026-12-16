@@ -134,8 +134,18 @@ function cmpVer(a, b) {
 function sendUpdate(status, extra = {}) {
   try { win?.webContents.send('update:status', { status, version: currentVersion(), ...extra }); } catch {}
 }
+async function fetchUpdate(url) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 20000);
+  try {
+    return await fetch(url, { signal: ctrl.signal, headers: { 'User-Agent': 'canvas-desktop/' + currentVersion() } });
+  } catch (e) {
+    if (e.name === 'AbortError') throw new Error('连更新源超时（20 秒没响应），检查网络后重试。');
+    throw e;
+  } finally { clearTimeout(t); }
+}
 async function fetchManifest() {
-  const r = await fetch(UPDATE_BASE + 'update.json?t=' + Date.now(), { headers: { 'User-Agent': 'canvas-desktop/' + currentVersion() } });
+  const r = await fetchUpdate(UPDATE_BASE + 'update.json?t=' + Date.now());
   if (!r.ok) throw new Error('拉更新清单失败 HTTP ' + r.status);
   const m = await r.json();
   if (!m.version || !Array.isArray(m.files) || !m.files.length) throw new Error('更新清单格式不对（缺 version/files）');
@@ -164,8 +174,7 @@ async function downloadUpdate() {
       if (!ALLOWED_FILE.test(f.path) || f.path.includes('..'))
         throw new Error(`更新清单里有不允许的文件路径：${f.path}`);
       sendUpdate('downloading', { newVersion: m.version, percent: Math.round(i / m.files.length * 100), file: f.path });
-      const r = await fetch(UPDATE_BASE + f.path.split('/').map(encodeURIComponent).join('/') + '?t=' + Date.now(),
-        { headers: { 'User-Agent': 'canvas-desktop/' + currentVersion() } });
+      const r = await fetchUpdate(UPDATE_BASE + f.path.split('/').map(encodeURIComponent).join('/') + '?t=' + Date.now());
       if (!r.ok) throw new Error(`下载 ${f.path} 失败 HTTP ${r.status}`);
       const buf = Buffer.from(await r.arrayBuffer());
       const sha = crypto.createHash('sha256').update(buf).digest('hex');
