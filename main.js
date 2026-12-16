@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, safeStorage, nativeImage, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, safeStorage, nativeImage, shell, net } = require('electron');
 const fs = require('fs');
 const crypto = require('crypto');
 const path = require('path');
@@ -112,8 +112,14 @@ function createWindow() {
 // 检查 update.json -> 逐文件下载到 userData/versions/<版本>/ -> sha256 校验
 // -> 写版本指针 app-version.json -> 重启后 bootstrap 加载新版代码。
 // 校验/下载任一失败不写指针，当前版不受影响。设置里可「恢复上一版」。
-const UPDATE_BASE = (process.env.CANVAS_UPDATE_BASE ||
-  'https://raw.githubusercontent.com/guojianxin772-commits/infinite-canvas-desktop/main/').replace(/\/?$/, '/');
+// 更新源：GitHub raw 为主，jsDelivr 镜像兜底（国内直连 raw 慢/不通时自动切换）
+const UPDATE_BASES = process.env.CANVAS_UPDATE_BASE
+  ? [process.env.CANVAS_UPDATE_BASE.replace(/\/?$/, '/')]
+  : [
+      'https://raw.githubusercontent.com/guojianxin772-commits/infinite-canvas-desktop/main/',
+      'https://cdn.jsdelivr.net/gh/guojianxin772-commits/infinite-canvas-desktop@main/',
+    ];
+let updateBase = UPDATE_BASES[0];
 const pointerFile = () => path.join(dataDir(), 'app-version.json');
 function readPointer() { try { return JSON.parse(fs.readFileSync(pointerFile(), 'utf8')); } catch { return {}; } }
 function writePointer(p) {
@@ -138,18 +144,26 @@ async function fetchUpdate(url) {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), 20000);
   try {
-    return await fetch(url, { signal: ctrl.signal, headers: { 'User-Agent': 'canvas-desktop/' + currentVersion() } });
+    const doFetch = (net && net.fetch) ? net.fetch.bind(net) : fetch;
+    return await doFetch(url, { signal: ctrl.signal, headers: { 'User-Agent': 'canvas-desktop/' + currentVersion() } });
   } catch (e) {
     if (e.name === 'AbortError') throw new Error('连更新源超时（20 秒没响应），检查网络后重试。');
     throw e;
   } finally { clearTimeout(t); }
 }
 async function fetchManifest() {
-  const r = await fetchUpdate(UPDATE_BASE + 'update.json?t=' + Date.now());
-  if (!r.ok) throw new Error('拉更新清单失败 HTTP ' + r.status);
-  const m = await r.json();
-  if (!m.version || !Array.isArray(m.files) || !m.files.length) throw new Error('更新清单格式不对（缺 version/files）');
-  return m;
+  let lastErr = null;
+  for (const base of UPDATE_BASES) {
+    try {
+      const r = await fetchUpdate(base + 'update.json?t=' + Date.now());
+      if (!r.ok) throw new Error('拉更新清单失败 HTTP ' + r.status);
+      const m = await r.json();
+      if (!m.version || !Array.isArray(m.files) || !m.files.length) throw new Error('更新清单格式不对（缺 version/files）');
+      updateBase = base;
+      return m;
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr || new Error('拉更新清单失败');
 }
 async function checkUpdate() {
   try {
@@ -174,7 +188,7 @@ async function downloadUpdate() {
       if (!ALLOWED_FILE.test(f.path) || f.path.includes('..'))
         throw new Error(`更新清单里有不允许的文件路径：${f.path}`);
       sendUpdate('downloading', { newVersion: m.version, percent: Math.round(i / m.files.length * 100), file: f.path });
-      const r = await fetchUpdate(UPDATE_BASE + f.path.split('/').map(encodeURIComponent).join('/') + '?t=' + Date.now());
+      const r = await fetchUpdate(updateBase + f.path.split('/').map(encodeURIComponent).join('/') + '?t=' + Date.now());
       if (!r.ok) throw new Error(`下载 ${f.path} 失败 HTTP ${r.status}`);
       const buf = Buffer.from(await r.arrayBuffer());
       const sha = crypto.createHash('sha256').update(buf).digest('hex');

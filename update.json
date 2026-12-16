@@ -4,7 +4,7 @@
   "files": [
     {
       "path": "main.js",
-      "sha256": "357fe8c7044b44277f0be63a8b2a80c14997801c8928bddc67900720e5411ba5"
+      "sha256": "169070c0670bf9168c10cdfc43c9291d5b4b383dfcf4ed24b3591aa929110631"
     },
     {
       "path": "preload.js",
