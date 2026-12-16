@@ -37,6 +37,11 @@ function dec(v) {
   return '';
 }
 const getKey = () => dec(loadKeys().zzai || '');
+// 下载自动编号：全局递增、持久保存（userData/download-counter.json），重启不重置、不重号
+const counterFile = () => path.join(dataDir(), 'download-counter.json');
+function loadCounter() { try { const n = JSON.parse(fs.readFileSync(counterFile(), 'utf8')).next; return Number.isInteger(n) && n > 0 ? n : 1; } catch { return 1; } }
+function saveCounter(next) { fs.mkdirSync(dataDir(), { recursive: true }); const tmp = counterFile() + '.tmp'; fs.writeFileSync(tmp, JSON.stringify({ next })); fs.renameSync(tmp, counterFile()); }
+const padNo = (n) => String(n).padStart(3, '0');
 
 const doFetch = (url, opts) => ((net && net.fetch) ? net.fetch(url, opts) : fetch(url, opts));
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
@@ -319,11 +324,22 @@ ipcMain.handle('asset:abs', (_e, rel) => path.join(assetsDir(), rel));
 ipcMain.handle('asset:saveAs', async (_e, { rel, title }) => {
   const src = path.join(assetsDir(), rel);
   const ext = path.extname(src) || '.mp4';
-  const r = await dialog.showSaveDialog(win, { defaultPath: (title || '成片') + ext });
-  if (r.canceled || !r.filePath) return { canceled: true };
-  fs.copyFileSync(src, r.filePath);
-  return { path: r.filePath };
+  const no = loadCounter();
+  const r = await dialog.showSaveDialog(win, { defaultPath: `${title || '成片'}-${padNo(no)}${ext}` });
+  if (r.canceled || !r.filePath) return { canceled: true }; // 取消不消耗编号
+  let dest = r.filePath, used = no;
+  // 同名不覆盖：目标已存在就顺延编号改名，直到不重名
+  while (fs.existsSync(dest)) {
+    used++;
+    const d = path.dirname(r.filePath), b = path.basename(r.filePath, path.extname(r.filePath));
+    dest = path.join(d, `${b.replace(/-\d{3,}$/, '')}-${padNo(used)}${path.extname(r.filePath)}`);
+  }
+  fs.copyFileSync(src, dest);
+  saveCounter(used + 1);
+  return { path: dest, no: used };
 });
+ipcMain.handle('download:counter', () => ({ next: loadCounter() }));
+ipcMain.handle('download:resetCounter', () => { saveCounter(1); return { next: 1 }; });
 // 删除历史版本文件：只允许删 assets 目录内的文件，防路径穿越
 ipcMain.handle('asset:delete', (_e, rel) => {
   const root = path.resolve(assetsDir());

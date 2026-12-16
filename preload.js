@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld('api', {
   assetAbs: (rel) => ipcRenderer.invoke('asset:abs', rel),
   saveAs: (a) => ipcRenderer.invoke('asset:saveAs', a),
   deleteAsset: (rel) => ipcRenderer.invoke('asset:delete', rel),
+  downloadCounter: () => ipcRenderer.invoke('download:counter'),
+  resetDownloadCounter: () => ipcRenderer.invoke('download:resetCounter'),
   requery: (job) => ipcRenderer.invoke('zzai:requery', job),
   generate: (job) => ipcRenderer.invoke('zzai:generate', job),
   onProgress: (cb) => ipcRenderer.on('gen:progress', (_e, m) => cb(m)),

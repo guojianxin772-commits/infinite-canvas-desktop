@@ -831,7 +831,14 @@ function initChrome() {
     data.projects = data.projects.filter(p => p.id !== proj.id);
     proj = data.projects[0]; data.activeId = proj.id; selId = null; selIds = new Set(); save(); render();
   };
-  $('#settingsBtn').onclick = () => { $('#zzaiKey').value = ''; $('#autodlToken').value = ''; $('#settings').classList.remove('hidden'); };
+  $('#settingsBtn').onclick = async () => { $('#zzaiKey').value = ''; $('#autodlToken').value = ''; $('#settings').classList.remove('hidden');
+    try { const c = await window.api.downloadCounter(); $('#dlCounterInfo').textContent = '下一次下载编号：' + String(c.next).padStart(3, '0'); } catch {} };
+  $('#dlCounterReset').onclick = async () => {
+    if (!(await askConfirm('把下载编号重置为 001？之后下载可能与旧文件同名（同名时会自动顺延，不覆盖）。'))) return;
+    const c = await window.api.resetDownloadCounter();
+    $('#dlCounterInfo').textContent = '下一次下载编号：' + String(c.next).padStart(3, '0');
+    toast('下载编号已重置为 001');
+  };
   $('#settingsCancel').onclick = () => $('#settings').classList.add('hidden');
   $('#settingsSave').onclick = async () => {
     settings = await window.api.saveSettings({ zzaiKey: $('#zzaiKey').value || undefined, autodlToken: $('#autodlToken').value || undefined });

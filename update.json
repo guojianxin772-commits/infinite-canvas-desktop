@@ -1,23 +1,23 @@
 {
-  "version": "1.0.9",
+  "version": "1.1.0",
   "commit": "6888779c00a5e750f2d637a205f5fdd552b08745",
-  "notes": "修 fetch failed：真真请求改走系统代理（Electron net.fetch），网络抖动自动重试（上传/轮询/查余额2次、提交带幂等键重试1次不重复扣费），错误文案人话化。",
+  "notes": "下载自动编号：视频/图片/音频下载文件名自动带全局递增编号（节点名-第X版-001.mp4），重启不重置、同名不覆盖，设置里可看当前编号并重置。",
   "files": [
     {
       "path": "main.js",
-      "sha256": "54ddc3a03fd6007a2657dcf917f3cb1f2712a342325c0f00711b92504b2eab64"
+      "sha256": "cbeea5bfe08a1acaf5b33a1eac4a1d4e99ab398d9bfe6163e68dd6fbf2e7c7c2"
     },
     {
       "path": "preload.js",
-      "sha256": "fc978aa05fc064fd1f7ddec35ffbf13b6e51d690ea8180339b030837801e3bb9"
+      "sha256": "8e1dfd8e3ce198b82d86170c7c15b80f92377e3f67974838803f0f18f088e878"
     },
     {
       "path": "package.json",
-      "sha256": "3217c915d5223026949e1f455caae96e48748621b1ce2bd814404de0be1a0879"
+      "sha256": "01981ebee24491b4ae8103a646cb6576fe9ad73ff3638d3ab07e11527818f35d"
     },
     {
       "path": "renderer/index.html",
-      "sha256": "f8f085848345a4565495d5a96949bacb57ecc98ce8745b2747340c7999903eec"
+      "sha256": "4e40e2b612ba89c5435a22f890ae0780723c4e8fd99bdf1b9b6d03363fe36277"
     },
     {
       "path": "renderer/style.css",
@@ -25,7 +25,7 @@
     },
     {
       "path": "renderer/app.js",
-      "sha256": "1f44c2fc0efd4ce1c3cdef25f187e35dccd1f4f0d2c9eb76202fc79818da987e"
+      "sha256": "f789d161358e26f5eac8f20c8ed33305c23bf7009ca07b85a4eb45b919bcdb82"
     }
   ]
 }
