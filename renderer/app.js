@@ -91,7 +91,7 @@ const nodeById = (id) => proj.nodes.find(n => n.id === id);
 // n.rel 始终镜像当前版文件（下载/播放走 rel）。旧数据无 history 时，
 // 现有 rel 自动成为第 1 版。
 function ensureHistory(n) {
-  if (!n || n.kind !== 'video') return n;
+  if (!n || !['video','image','audio'].includes(n.kind)) return n;
   if (!Array.isArray(n.history)) n.history = [];
   if (n.rel && !n.history.some(h => h.rel === n.rel))
     n.history.push({ id: uid(), rel: n.rel, at: 0, seconds: n.seconds || 0, taskId: n.taskId || '' });
@@ -179,7 +179,7 @@ async function nodeEl(n) {
   el.innerHTML = `
     <div class="ntitle"><span>${{ text: 'T', image: '▦', video: '▶', audio: '∿' }[n.kind]}</span>
       <span class="t" title="双击改名">${esc(n.title)}</span>
-      ${n.kind === 'video' && (n.history || []).length ? `<button class="hist" title="生成历史：抽卡对比">历史 ${n.history.length}版</button>` : ''}
+      ${['video','image','audio'].includes(n.kind) && (n.history || []).length ? `<button class="hist" title="生成历史：抽卡对比">历史 ${n.history.length}版</button>` : ''}
       ${n.rel ? '<button class="dl">下载</button>' : ''}
       <button class="del">删除</button></div>
     <div class="card">${inner}${n.status ? `<div class="status">${esc(n.status)}</div>` : ''}</div>
@@ -382,7 +382,7 @@ async function importToNode(n, file) {
   const srcPath = window.api.getPathForFile(file);
   if (!srcPath) { toast('拿不到文件路径，请从资源管理器拖文件进来。'); return; }
   const r = await window.api.importAsset({ srcPath, projectId: proj.id, nodeId: n.id });
-  if (n.kind === 'video') addHistory(n, r.rel);
+  if (['video','image','audio'].includes(n.kind)) addHistory(n, r.rel);
   else { n.rel = r.rel; n.duration = 0; }
   n.fileName = r.fileName;
   if (n.title === KIND_LABEL[n.kind]) n.title = r.fileName.replace(/\.[^.]+$/, '');
@@ -407,7 +407,7 @@ function fmtHistTime(at) {
 }
 async function openHistory(nodeId) {
   const n = nodeById(nodeId);
-  if (!n || n.kind !== 'video') return;
+  if (!n || !['video','image','audio'].includes(n.kind)) return;
   ensureHistory(n);
   histNodeId = nodeId; compareIds = [];
   $('#historyPanel').classList.remove('hidden');
@@ -438,8 +438,11 @@ async function renderHistory() {
     card.className = 'histCard' + (isCur ? ' cur' : '');
     card.dataset.hid = h.id;
     const url = await assetUrl(h.rel);
+    const mediaHtml = n.kind === 'image' ? `<img src="${url}" title="点选切换为当前版" style="width:100%;aspect-ratio:16/9;object-fit:cover;cursor:pointer">`
+      : n.kind === 'audio' ? `<audio src="${url}" controls preload="metadata" style="width:100%"></audio><button class="hPick">设为当前版</button>`
+      : `<video src="${url}#t=0.1" preload="metadata" muted playsinline title="点选切换为当前版"></video>`;
     card.innerHTML = `
-      <video src="${url}#t=0.1" preload="metadata" muted playsinline title="点选切换为当前版"></video>
+      ${mediaHtml}
       <div class="histMeta"><b>第${ver}版${h.label ? ' · ' + esc(h.label) : ''}</b>${isCur ? '<span class="curBadge">当前版</span>' : ''}
         <span>${fmtHistTime(h.at)}</span><span class="histDur">${h.seconds ? h.seconds + '秒' : ''}</span></div>
       <div class="histOps">
@@ -447,12 +450,13 @@ async function renderHistory() {
         <button class="hDl">下载</button>
         <button class="hDel">删除</button>
       </div>`;
-    const vid = card.querySelector('video');
-    vid.addEventListener('loadedmetadata', () => {
+    const vid = card.querySelector('video, audio');
+    if (vid) vid.addEventListener('loadedmetadata', () => {
       if (vid.duration && isFinite(vid.duration))
         card.querySelector('.histDur').textContent = vid.duration.toFixed(1) + '秒';
     });
-    vid.addEventListener('click', async () => {
+    const pickEl = card.querySelector('video, img, .hPick');
+    pickEl.addEventListener('click', async () => {
       if (setCurrentVersion(n, h.id)) {
         save(); await render(); await renderHistory();
         toast(`已切换到第${ver}版，节点上播放的就是这一版`);
@@ -501,23 +505,25 @@ async function renderCompare(n) {
   }).filter(Boolean);
   if (picked.length !== 2) { box.classList.add('hidden'); box.innerHTML = ''; return; }
   box.classList.remove('hidden');
+  const tag = n.kind === 'image' ? 'img' : n.kind === 'audio' ? 'audio' : 'video';
   box.innerHTML = `
     <div class="cmpHead"><b>并排对比</b>
-      <button id="cmpPlay">▶ 同步播放</button>
-      <button id="cmpPause">⏸ 同步暂停</button>
-      <button id="cmpRestart">↺ 从头同步播</button></div>
-    <div class="cmpGrid">${picked.map(({ ver }) =>
-      `<figure><video controls preload="metadata" playsinline></video><figcaption>第${ver}版${picked.find(p=>p.ver===ver)?.h.label ? ' · '+esc(picked.find(p=>p.ver===ver).h.label) : ''}</figcaption></figure>`).join('')}
+      ${n.kind === 'image' ? '' : '<button id="cmpPlay">▶ 同步播放</button><button id="cmpPause">⏸ 同步暂停</button><button id="cmpRestart">↺ 从头同步播</button>'}</div>
+    <div class="cmpGrid">${picked.map(({ ver, h }) =>
+      `<figure><${tag} ${n.kind === 'image' ? 'style="width:100%"' : 'controls preload="metadata" playsinline'}></${tag}><figcaption>第${ver}版${h.label ? ' · ' + esc(h.label) : ''}</figcaption></figure>`).join('')}
     </div>`;
-  const vids = [...box.querySelectorAll('video')];
-  for (let i = 0; i < 2; i++) vids[i].src = await assetUrl(picked[i].h.rel);
+  const vids = [...box.querySelectorAll('video, audio')];
+  const medias = [...box.querySelectorAll(tag)];
+  for (let i = 0; i < 2; i++) medias[i].src = await assetUrl(picked[i].h.rel);
   const syncPlay = (restart) => vids.forEach(v => {
     if (restart || v.ended) v.currentTime = 0;
     v.play().catch(() => {});
   });
-  box.querySelector('#cmpPlay').onclick = () => syncPlay(false);
-  box.querySelector('#cmpRestart').onclick = () => syncPlay(true);
-  box.querySelector('#cmpPause').onclick = () => vids.forEach(v => v.pause());
+  if (box.querySelector('#cmpPlay')) {
+    box.querySelector('#cmpPlay').onclick = () => syncPlay(false);
+    box.querySelector('#cmpRestart').onclick = () => syncPlay(true);
+    box.querySelector('#cmpPause').onclick = () => vids.forEach(v => v.pause());
+  }
 }
 
 // ---- 生成器 ----
@@ -564,8 +570,12 @@ function preflight(n, refs) {
 async function renderGenerator() {
   const n = nodeById(selId);
   const gen = $('#generator');
-  if (!n || n.kind !== 'video') { gen.classList.add('hidden'); return; }
+  if (!n || !['video', 'image'].includes(n.kind)) { gen.classList.add('hidden'); return; }
+  if (n.kind === 'image') return renderImageGenerator(n);
   gen.classList.remove('hidden');
+  $('#genImgRow').classList.add('hidden');
+  $('#genRow').classList.remove('hidden');
+  $('#genPrompt').placeholder = '提示词：图1首帧、图2起定版板按说话顺序；(S1)第一说话人、(S2)第二说话人，定义行不要写 (Sx)';
   const refs = refsOf(n);
   let imgIdx = 0, audIdx = 0;
   const chips = [];
@@ -634,6 +644,86 @@ async function renderGenerator() {
   const rq = $('#genRequery'); if (rq) rq.style.display = (!n.generating && n.pendingTaskId) ? '' : 'none';
   positionGenerator();
 }
+
+// ---- 图片节点生成器（机器 Qwen 文生图/参考编辑/扩图）----
+async function renderImageGenerator(n) {
+  const gen = $('#generator');
+  gen.classList.remove('hidden');
+  const refs = refsOf(n).filter(r => r.kind === 'image');
+  const refImgs = refs.filter(r => r.rel);
+  $('#genRefs').innerHTML = refs.length
+    ? refs.map((r, i) => `<span class="ref"><span class="badge">参考${i + 1}</span>${r.rel ? '' : '（未传文件）'}${esc(r.title)}</span>`).join('')
+    : '<span style="color:#8a8a8a;font-size:12px">文生图不用参考图；参考编辑/扩图把图片连到这个节点（或用本节点现有图扩图）</span>';
+  const ta = $('#genPrompt');
+  if (document.activeElement !== ta) ta.value = n.prompt || '';
+  ta.placeholder = '生图提示词：画面内容、构图、光线、质感…';
+  $('#genImgRow').classList.remove('hidden');
+  $('#genRow').classList.add('hidden');
+  $('#genMachine').classList.add('hidden');
+  const mode = n.imgMode || (refImgs.length ? 'edit' : 't2i');
+  $('#genImgMode').value = mode;
+  $('#genImgRatio').value = n.ratio || '16:9';
+  $('#genImgSize').value = n.imgSize || '1536';
+  const errs = [];
+  if (!(n.prompt || '').trim()) errs.push('提示词为空');
+  if (!settings.autodlTokenSet) errs.push('还没填 AutoDL Token，点右上角设置');
+  if (mode === 'edit' && !refImgs.length) errs.push('参考编辑要先把参考图连到这个节点');
+  if (mode === 'outpaint' && !refImgs.length && !n.rel) errs.push('扩图要有原图：连一张图进来，或本节点先有图');
+  $('#preflight').innerHTML = errs.map(e => `<div class="err">✕ ${esc(e)}</div>`).join('') +
+    (!errs.length ? `<div class="ok">✓ 机器 Qwen ${mode === 't2i' ? '文生图' : mode === 'edit' ? '参考图编辑（' + refImgs.length + ' 张参考）' : '扩图（垫边+编辑补边）'} · 机器 ${machineLabel()}</div>` : '');
+  ensureHistory(n);
+  $('#genImgHistory').textContent = `历史 ${n.history.length}版`;
+  $('#genImgHistory').disabled = !n.history.length;
+  const blocked = !(machineState.status === 'running' && machineState.comfyReady);
+  $('#genImgBtn').disabled = errs.length > 0 || n.generating || blocked;
+  $('#genImgBtn').textContent = n.generating ? '生成中…' : blocked ? (machineState.status === 'running' ? '等 ComfyUI 就绪' : '先开机') : '生成图片';
+  $('#genImgStatus').textContent = n.generating ? (n.status || '生成中…') : '';
+  positionGenerator();
+}
+// 扩图垫边：原图居中贴到目标比例画布，空边灰色，交给 Qwen 编辑补内容
+async function padImageForOutpaint(rel, ratio) {
+  const url = await assetUrl(rel);
+  const img = new Image();
+  await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = url; });
+  const [a, b] = String(ratio || '16:9').split(':').map(Number);
+  const target = a / b, cur = img.naturalWidth / img.naturalHeight;
+  let W = img.naturalWidth, H = img.naturalHeight;
+  if (cur < target) W = Math.round(H * target); else H = Math.round(W / target);
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#808080'; ctx.fillRect(0, 0, W, H);
+  ctx.drawImage(img, Math.round((W - img.naturalWidth) / 2), Math.round((H - img.naturalHeight) / 2));
+  return c.toDataURL('image/png');
+}
+async function doImageGenerate() {
+  const n = nodeById(selId);
+  if (!n || n.kind !== 'image' || n.generating) return;
+  const mode = n.imgMode || 't2i';
+  n.generating = true; n.status = '提交中…'; save(); render();
+  try {
+    let images = refsOf(n).filter(r => r.kind === 'image' && r.rel).map(r => r.rel);
+    let prompt = n.prompt;
+    if (mode === 't2i') images = [];
+    if (mode === 'outpaint') {
+      const srcRel = images[0] || n.rel;
+      const dataUrl = await padImageForOutpaint(srcRel, n.ratio || '16:9');
+      const saved = await window.api.saveDataUrl({ dataUrl, projectId: proj.id, nodeId: n.id, suffix: '-pad' });
+      images = [saved.rel];
+      prompt = 'Extend this image to fill the whole frame: seamlessly continue the scene into the grey border areas, same style, lighting and perspective, no grey bars left. ' + (n.prompt || '');
+    }
+    const r = await window.api.autodlImageGenerate({ nodeId: n.id, projectId: proj.id, prompt, ratio: n.ratio || '16:9', size: n.imgSize || '1536', mode, images });
+    n.taskId = r.taskId; n.status = ''; if (r.usage) n.lastUsage = r.usage;
+    addHistory(n, r.rel, { taskId: r.taskId, label: mode === 'outpaint' ? '扩图' : mode === 'edit' ? '参考编辑' : '文生图' });
+    recordLedger(n, 'success', r.usage, r.taskId, '', { model: 'autodl-qwen', estimate: 0, resolution: (n.imgSize || '1536') + 'px' });
+    delete assetCache[n.rel];
+    toast(`图片已生成，存为第 ${n.history[n.history.length - 1].ver} 版（历史里可对比）`);
+  } catch (e) {
+    n.status = '';
+    recordLedger(n, 'failed', null, '', e.message, { model: 'autodl-qwen', estimate: 0 });
+    toast(e.message || String(e), 9000);
+  } finally { n.generating = false; save(); render(); }
+}
+
 let genSeq = 0;
 function estCost(n) {
   const mdl = modelOf(n);
@@ -645,10 +735,10 @@ function recordLedger(n, status, usage, taskId, errMsg, opts = {}) {
   if (!Array.isArray(data.ledger)) data.ledger = [];
   data.ledger.push({
     id: uid(), at: Date.now(), projectId: proj.id, projectName: proj.name,
-    nodeId: n.id, nodeTitle: opts.nodeTitle || n.title, model: MODELS[n.model] ? n.model : 'wenxi',
+    nodeId: n.id, nodeTitle: opts.nodeTitle || n.title, model: opts.model || (MODELS[n.model] ? n.model : 'wenxi'),
     seconds: n.seconds || 0, resolution: opts.resolution || n.resolution || '', status,
     amount: usage?.amount != null ? +usage.amount : (status === 'success' ? null : 0),
-    currency: usage?.currency || '元', estimate: +estCost(n).toFixed(3),
+    currency: usage?.currency || '元', estimate: opts.estimate != null ? opts.estimate : +estCost(n).toFixed(3),
     taskId: taskId || '', error: errMsg ? String(errMsg).slice(0, 200) : '',
   });
 }
@@ -721,7 +811,7 @@ async function doRequery() {
 
 window.api.onProgress(({ nodeId, msg }) => {
   const n = nodeById(nodeId);
-  if (n && n.generating) { n.status = msg; if (nodeById(selId) === n) $('#genStatus').textContent = msg; render(); }
+  if (n && n.generating) { n.status = msg; if (nodeById(selId) === n) { $('#genStatus').textContent = msg; const s = $('#genImgStatus'); if (s) s.textContent = msg; } render(); }
 });
 
 // ---- 全套包导入 + 批量队列 ----
@@ -1795,6 +1885,11 @@ function initChrome() {
   $('#genRes').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.resolution = e.target.value; save(); renderGenerator(); } });
   $('#genSeconds').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.seconds = +e.target.value; save(); renderGenerator(); } });
   $('#genBtn').onclick = doGenerate;
+  $('#genImgBtn').onclick = doImageGenerate;
+  $('#genImgHistory').onclick = () => { if (selId) openHistory(selId); };
+  $('#genImgMode').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.imgMode = e.target.value; save(); renderGenerator(); } });
+  $('#genImgRatio').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.ratio = e.target.value; save(); } });
+  $('#genImgSize').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.imgSize = e.target.value; save(); } });
   const rqBtn = $('#genRequery'); if (rqBtn) rqBtn.onclick = doRequery;
   $('#genHistory').onclick = () => { if (selId) openHistory(selId); };
   $('#histClose').onclick = closeHistory;

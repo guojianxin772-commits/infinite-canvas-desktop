@@ -186,6 +186,11 @@ function createWindow() {
         const img2 = await win.webContents.capturePage();
         fs.writeFileSync(process.env.CANVAS_SMOKE.replace(/\.png$/, '-autodl.png'), img2.toPNG());
       }
+      if (process.env.CANVAS_TEST_SCRIPT) {
+        const script = fs.readFileSync(process.env.CANVAS_TEST_SCRIPT, 'utf8');
+        const r = await win.webContents.executeJavaScript(script);
+        console.log('TEST_SCRIPT_RESULT:\n' + r);
+      }
       const txt = await win.webContents.executeJavaScript('document.body.innerText.slice(0,500)');
       console.log('SMOKE_TEXT:', txt.replace(/\n/g, ' | '));
       app.quit();
@@ -863,7 +868,7 @@ async function comfyQueueInfo() {
   const q = await comfyJson('/queue', {}, 15000);
   return { running: (q.queue_running || []).length, pending: (q.queue_pending || []).length };
 }
-async function comfyWaitResult(promptId, send, startedAt, timeoutMs = 30 * 60 * 1000, label = '机器生成中') {
+async function comfyWaitResult(promptId, send, startedAt, timeoutMs = 30 * 60 * 1000, label = '机器生成中', extRe = /\.(mp4|webm|mov|mkv)$/i, kindLabel = '视频') {
   const deadline = startedAt + timeoutMs;
   while (Date.now() < deadline) {
     await sleep(5000);
@@ -877,12 +882,12 @@ async function comfyWaitResult(promptId, send, startedAt, timeoutMs = 30 * 60 * 
       }
       if (status.completed || status.status_str === 'success') {
         for (const out of Object.values(entry.outputs || {})) {
-          for (const key of ['videos', 'gifs', 'images']) {
-            const f = (out[key] || []).find(x => /\.(mp4|webm|mov|mkv)$/i.test(x.filename || ''));
+          for (const key of ['videos', 'gifs', 'images', 'audio', 'audios', 'files']) {
+            const f = (out[key] || []).find(x => extRe.test(x.filename || ''));
             if (f) return f;
           }
         }
-        throw new Error('机器任务完成但输出里没找到视频文件：' + JSON.stringify(entry.outputs || {}).slice(0, 400));
+        throw new Error('机器任务完成但输出里没找到' + kindLabel + '文件：' + JSON.stringify(entry.outputs || {}).slice(0, 400));
       }
     }
     const el = Math.floor((Date.now() - startedAt) / 1000);
@@ -904,6 +909,101 @@ async function comfyDownloadOutput(file, projectId, nodeId, suffix = '') {
   fs.writeFileSync(path.join(dir, name), buf);
   return path.join(projectId, name);
 }
+
+// ---- 机器生图（Qwen-Image）/ Fish 配音：共用工作流提交 ----
+// 盘点实证工作流名（2026-12-14）：A01 文生图-Qwen2512 / B03 编辑-Qwen2511单双三图编辑V2 /
+// N02 单人声音克隆FishAudioS2pro。盘点清单里没有专用扩图(outpaint)工作流，
+// 扩图由前端垫边到目标比例 + Qwen 编辑补边实现（见 renderer padImageForOutpaint）。
+const IMAGE_T2I_WORKFLOWS = ['A图像-Qwen生成/A01-文生图-Qwen2512高清放大.json','A图像类/A01-文生图-Qwen2512高清放大.json','A图像-Qwen生成/A10-文生图-Qwen-Nunchaku加速.json'];
+const IMAGE_EDIT_WORKFLOWS = ['B图像-Qwen编辑/B03-编辑-Qwen2511单双三图编辑V2.json','B图像-Qwen编辑/B02-编辑-Qwen2511单双三图编辑.json','B图像-Qwen编辑/B20-Qwen-Image-2.1-Turbo高速编辑版.json','B图像-Qwen编辑/B01-编辑-Qwen编辑合集.json'];
+const FISH_WORKFLOWS = ['N声音生成-音乐生成-声音克隆/N02-单人声音克隆FishAudioS2pro.json','N声音类/N02-单人声音克隆FishAudioS2pro.json'];
+async function requireMachineReady() {
+  const view = await refreshMachine();
+  if (view.status !== 'running') throw new Error(`机器没开机（当前状态 ${view.status}）。点顶栏「开机」后再生成——画布不会自动开机计费。`);
+  if (!view.comfyReady) throw new Error('机器运行中但 ComfyUI 还没就绪，等一两分钟再点生成。');
+  return view;
+}
+async function runMachineWorkflow({ candidates, inject, send, label, extRe, kindLabel, projectId, nodeId, suffix }) {
+  const startedAt = Date.now();
+  const q0 = await comfyQueueInfo().catch(() => ({ running: 0, pending: 0 }));
+  if (q0.running || q0.pending) send(`队列里已有 ${q0.running} 发在跑、${q0.pending} 发排队，本发排在后面（不清队列）…`);
+  let wf = null, wfName = '';
+  for (const name of candidates) { wf = await fetchWorkflowByName(name); if (wf) { wfName = name; break; } }
+  if (!wf) throw new Error('机器上没找到工作流（试过 ' + candidates.join('、') + '），确认 ZEALMAN 面板里还在。');
+  send(`${label}：用工作流 ${wfName.split('/').pop()}…`);
+  const classes = [...(wf.nodes || []).map(n => n.type), 'LoadImage', 'LoadAudio'];
+  const objectInfo = await fetchObjectInfo(classes);
+  const { prompt, warnings } = convertWorkflow(wf, objectInfo);
+  const inj = inject(prompt);
+  if (process.env.CANVAS_DEBUG_PROMPT) fs.writeFileSync(process.env.CANVAS_DEBUG_PROMPT.replace(/(\.json)?$/, suffix + '.json'), JSON.stringify({ prompt, warnings, inj, wfName }, null, 2));
+  send(`${label}：提交到机器队列…`);
+  const sub = await comfyJson('/prompt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, client_id: 'canvas-desktop' }) }, 60000);
+  const promptId = sub.prompt_id;
+  if (!promptId) throw new Error('提交后没拿到任务号：' + JSON.stringify(sub).slice(0, 400));
+  const file = await comfyWaitResult(promptId, send, startedAt, 30 * 60 * 1000, label + '中', extRe, kindLabel);
+  send(`${label}完成，下载中…`);
+  const rel = await comfyDownloadOutput(file, projectId, nodeId, suffix);
+  const sec = (Date.now() - startedAt) / 1000;
+  return { taskId: promptId, rel, workflow: wfName, usage: { amount: +(sec / 3600 * AUTODL_RATE).toFixed(3), currency: '元（机器时长约，整机开机费另计）' } };
+}
+function imageDims(ratio, size) {
+  const long = size === '2048' ? 2048 : size === '1024' ? 1024 : 1536;
+  const [a, b] = String(ratio || '16:9').split(':').map(Number);
+  if (!a || !b) return { width: long, height: Math.round(long * 9 / 16) };
+  if (a >= b) return { width: long, height: Math.round(long * b / a / 16) * 16 };
+  return { width: Math.round(long * a / b / 16) * 16, height: long };
+}
+// 通用注入：正向提示词写进文本编码节点（跳过 negative），参考图换 LoadImage，
+// 尺寸写 EmptyLatent/Qwen 类节点的 width/height，seed 随机。
+function injectImage(prompt, { promptText, imageNames, ratio, size }) {
+  const dims = imageDims(ratio, size);
+  let textHit = 0, imgHit = 0, sizeHit = 0;
+  const loaders = Object.values(prompt).filter(n => /LoadImage/i.test(n.class_type || ''));
+  loaders.forEach((n, i) => { if (imageNames[i]) { n.inputs.image = imageNames[i]; imgHit++; } });
+  if (imageNames.length && !loaders.length) throw new Error('生图工作流里没找到 LoadImage 节点，参考图注入不了，已停提交。真机验收时把工作流名发我对节点。');
+  for (const node of Object.values(prompt)) {
+    const ct = node.class_type || '', inp = node.inputs || {};
+    const isText = /CLIPTextEncode|TextEncode|Prompt/i.test(ct);
+    for (const k of ['text', 'prompt', 'positive', 'instruction']) {
+      if (typeof inp[k] === 'string' && (isText || k !== 'text')) {
+        if (/negative/i.test(ct) || /negative/i.test(k)) continue;
+        if (!textHit || (inp[k].length > 0 && textHit === 1 && /qwen/i.test(ct))) { inp[k] = promptText; textHit++; }
+      }
+    }
+    if (/EmptyLatent|EmptySD3Latent|Qwen|Latent/i.test(ct)) {
+      if (typeof inp.width === 'number') { inp.width = dims.width; sizeHit++; }
+      if (typeof inp.height === 'number') { inp.height = dims.height; sizeHit++; }
+    }
+    if (typeof inp.seed === 'number') inp.seed = Math.floor(Math.random() * 2 ** 31);
+    if (typeof inp.noise_seed === 'number') inp.noise_seed = Math.floor(Math.random() * 2 ** 31);
+  }
+  if (!textHit) throw new Error('生图工作流里没找到提示词文本节点，注入不了，已停提交。真机验收时把工作流名发我对节点。');
+  return { dims, textHit, imgHit, sizeHit };
+}
+ipcMain.handle('autodl:imageGenerate', async (e, job) => {
+  const send = (msg) => { try { e.sender.send('gen:progress', { nodeId: job.nodeId, msg }); } catch {} };
+  await requireMachineReady();
+  const imageNames = [];
+  for (let i = 0; i < (job.images || []).length; i++) { send(`上传参考图${i + 1}到机器…`); imageNames.push(await comfyUpload(path.join(assetsDir(), job.images[i]), `参考图${i + 1}`)); }
+  const edit = imageNames.length > 0;
+  return runMachineWorkflow({
+    candidates: edit ? IMAGE_EDIT_WORKFLOWS : IMAGE_T2I_WORKFLOWS,
+    inject: (p) => injectImage(p, { promptText: job.prompt, imageNames, ratio: job.ratio, size: job.size }),
+    send, label: job.mode === 'outpaint' ? '机器扩图' : edit ? '机器参考图编辑' : '机器文生图',
+    extRe: /\.(png|jpg|jpeg|webp)$/i, kindLabel: '图片', projectId: job.projectId, nodeId: job.nodeId, suffix: '-img',
+  });
+});
+// 前端垫边图/九宫格导出等 dataURL 落盘为素材
+ipcMain.handle('asset:saveDataUrl', async (_e, { dataUrl, projectId, nodeId, suffix }) => {
+  const m = /^data:image\/(png|jpeg);base64,(.+)$/.exec(dataUrl || '');
+  if (!m) throw new Error('图片数据格式不对');
+  const dir = path.join(assetsDir(), projectId || '_misc');
+  fs.mkdirSync(dir, { recursive: true });
+  const name = (nodeId || 'img') + (suffix || '') + '-' + Date.now() + '.' + (m[1] === 'jpeg' ? 'jpg' : 'png');
+  fs.writeFileSync(path.join(dir, name), Buffer.from(m[2], 'base64'));
+  return { rel: path.join(projectId || '_misc', name) };
+});
+
 ipcMain.handle('autodl:generate', async (e, job) => {
   const send = (msg) => { try { e.sender.send('gen:progress', { nodeId: job.nodeId, msg }); } catch {} };
   const view = await refreshMachine();

@@ -1,31 +1,31 @@
 {
-  "version": "1.6.1",
+  "version": "1.7.0",
   "commit": "0edbffd2c1382febc535e55a7b72d48619bf3df0",
-  "notes": "修导入素材不自动填占位：拖文件进画布按文件名归一化匹配占位（忽略raw/boards/voice目录前缀、大小写、扩展名），音频按人名别名匹配且7秒版优先，同人物多段参考声一并填；顶栏新增「填入占位」把游离素材节点归位到占位；填完报填了几个还缺几个。",
+  "notes": "图片节点生成器：机器 Qwen 文生图/参考图编辑/扩图（盘点无专用扩图工作流，扩图用垫边到目标比例+Qwen编辑补边），提示词/比例/长边尺寸可选，生成回填图片历史版本可对比；机器没开机提示先开机不自动开机，账本记机器时长。",
   "files": [
     {
       "path": "main.js",
-      "sha256": "063e6186d20cf46158d91becbb4d70abb882a820f70a39b78df2fc13d8dc3abd"
+      "sha256": "47fcaaa88494aa5c82e6c2b8bda4b9e92c46df4354d6c0addcfd7f90b3b7d0f5"
     },
     {
       "path": "preload.js",
-      "sha256": "ddd12f24ca6e85f8861eab2c462f0d6308daf118662f5a088201c02a6d5140ba"
+      "sha256": "8a9d64ca918093984bf064fc9bb2a691e810fcb267d555eb54c0a9fbf4c756f7"
     },
     {
       "path": "package.json",
-      "sha256": "d8b9176df9d209b362f9b3ee33d40fef49acd6ba625922cbe087034b82463ab3"
+      "sha256": "7fbdc3cd0904d8d5aec010a6a90001209ecf17bd5e1d4c1ec304ed3c240ad9dd"
     },
     {
       "path": "renderer/index.html",
-      "sha256": "30f1c86887eb0868517882e315fb813a4c29f798e6b24c4dbec2f23d35ba41f8"
+      "sha256": "82a364005047da1a58dd8249d6cd6357eb4d026bd0977baa40a7fa7e951433cd"
     },
     {
       "path": "renderer/style.css",
-      "sha256": "fd8372d99a58bf86a1acc95259a806bdf86880647daf2b68c2267a6ab33fabe5"
+      "sha256": "17caf24e29cb9662c8318592ffcfd4c1507047ef220d0fd29c4db6367a22e81f"
     },
     {
       "path": "renderer/app.js",
-      "sha256": "193ed5bf9ff774f44e26dec478c35f45f0c26372e4d63e5c49a3ae5523d87189"
+      "sha256": "50a272cb9e2556b53b54769f05f3c58353a1dceacee6e34d99199a7662e2c23b"
     }
   ]
 }

@@ -60,7 +60,8 @@ select,input,textarea{background:#1a1a1a;color:#f2f2f2;border:1px solid #333;bor
 #genPrompt{width:100%;min-height:110px;resize:vertical}
 #preflight{font-size:12px;margin:6px 0}
 #preflight .err{color:#ff6b6b}#preflight .warn{color:#ffc93d}#preflight .ok{color:#7dd87d}
-#genRow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#genRow,#genImgRow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#genImgRow.hidden,#genRow.hidden{display:none}
 .genLabel{color:#bfbfbf;font-size:13px}
 #genCost{color:#ffc93d;font-size:13px}
 #genStatus{color:#9a9a9a;font-size:12px;max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
