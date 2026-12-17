@@ -1,11 +1,11 @@
 {
-  "version": "1.12.1",
-  "commit": "fdaf5e58510414d27865aebb2f2ef38c598f9e69",
-  "notes": "时间线音乐默认音量提高到80%：新项目/未调过的总音量默认80%，每段音量档位默认同步80%；已保存调过的值不覆盖，旧项目套模板留下的60%档位再点一键套配乐模板升到80%、调过的其它档位保留。抽空/台词压低不变，台词压低仍相对压到基准35%；预览与导出混音同口径。",
+  "version": "1.13.0",
+  "commit": "5cfb3e2e89bf49fd383c88fc65edf66f79728621",
+  "notes": "时间线音乐过渡平滑：段间音量 smoothstep 平滑过渡、音乐不断流；抽空渐弱到留底8%不归零（不再突然断），恢复渐强、砸满快速推起、压低/抬高/淡入都平滑；黑屏结尾2秒淡出。音乐轨新增过渡时长滑杆0.3–3秒默认1.2秒。预览拼播与导出混音MP4同一条曲线。",
   "files": [
     {
       "path": "main.js",
-      "sha256": "a70af55eebc698f8d3e1465c3c9bba2ebe1e6df71849783b6be8108b6c3a2d06"
+      "sha256": "2a2c36aba6a98d2390cec4cb6c11bc651a8cad4f58f3a4cfc845992796434126"
     },
     {
       "path": "preload.js",
@@ -13,11 +13,11 @@
     },
     {
       "path": "package.json",
-      "sha256": "407958f3131c784e3b8a9a168fcc832c87797d2b995edb5f10fde6a73844d410"
+      "sha256": "3b87fdca7c37a2ea40750fbf31516c1be2bc53d5500d869c5b803256260414cd"
     },
     {
       "path": "renderer/index.html",
-      "sha256": "d58cffd40b7f853306ccf73563b50cf3f161104a467d337ccf75a770abaeb777"
+      "sha256": "6a505cf0dedc8b4eef9814851efb1ea6db462bb7003b40ba1c1f7b8ba384c56f"
     },
     {
       "path": "renderer/style.css",
@@ -25,7 +25,7 @@
     },
     {
       "path": "renderer/app.js",
-      "sha256": "d790938d17d8ec7c141da8f9293ba61e6c725c76939a1a26d9b5459d04c174d7"
+      "sha256": "c479cd8f080b42fe1ce9c470541f6087dc22f8aafa30bab825727edf526aa4da"
     }
   ]
 }
