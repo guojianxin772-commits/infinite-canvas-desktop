@@ -1,7 +1,7 @@
 {
-  "version": "1.6.0",
-  "commit": "0fde5212de37e839bf72e206ca2b39b6cfe3302d",
-  "notes": "机器H3生成后超清放大：生成器/批量可选关/1080p/1440p，SeedVR2工作流放大，超清版进历史可与原版对比，失败保留原版，账本记超清时长。",
+  "version": "1.6.1",
+  "commit": "",
+  "notes": "修导入素材不自动填占位：拖文件进画布按文件名归一化匹配占位（忽略raw/boards/voice目录前缀、大小写、扩展名），音频按人名别名匹配且7秒版优先，同人物多段参考声一并填；顶栏新增「填入占位」把游离素材节点归位到占位；填完报填了几个还缺几个。",
   "files": [
     {
       "path": "main.js",
@@ -13,11 +13,11 @@
     },
     {
       "path": "package.json",
-      "sha256": "8c32141ac665e3e7b995f252343e6ef821b6025a0c26eac8c8c18e6dc4273a56"
+      "sha256": "d8b9176df9d209b362f9b3ee33d40fef49acd6ba625922cbe087034b82463ab3"
     },
     {
       "path": "renderer/index.html",
-      "sha256": "9f3b376edd490cb62ae30f117ebb3ecf5b84945468106429e3aff8f905cea6ef"
+      "sha256": "30f1c86887eb0868517882e315fb813a4c29f798e6b24c4dbec2f23d35ba41f8"
     },
     {
       "path": "renderer/style.css",
@@ -25,7 +25,7 @@
     },
     {
       "path": "renderer/app.js",
-      "sha256": "b88578baa45ce36b6361fe7dbd0e2910eaea8510527a5b6e214ad8ccbe05f06d"
+      "sha256": "193ed5bf9ff774f44e26dec478c35f45f0c26372e4d63e5c49a3ae5523d87189"
     }
   ]
 }

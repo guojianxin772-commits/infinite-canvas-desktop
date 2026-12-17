@@ -753,8 +753,10 @@ function parsePack(text) {
       const raw = im[2].trim();
       if (/无板/.test(raw)) { notes.push(`图${im[1]}「${raw}」无板未挂，提示词 Picture 编号需核对`); continue; }
       // 素材名取开头编号 token（F01/B1/B1y/H1…），没有编号就用整段名
-      const tok = /^([A-Za-z]+\d+[a-z]?)/.exec(raw);
-      images.push({ slot: +im[1], token: tok ? tok[1] : raw.replace(/[（(].*$/, '').trim(), label: raw.replace(/[（(].*$/, '').trim() });
+      const clean = raw.replace(/[（(].*$/, '').trim();
+      const base = clean.split(/[\\/]/).pop().replace(/\.[^.]+$/, '');
+      const tok = /^([A-Za-z]+\d+[a-z]?)/.exec(base);
+      images.push({ slot: +im[1], token: base || clean, code: tok ? tok[1] : '', label: clean });
     }
     images.sort((a, b) => a.slot - b.slot);
     // 说话人：X说话人N
@@ -777,15 +779,57 @@ function parsePack(text) {
   const ratio = /竖屏|9:16/.test(text.slice(0, 600)) ? '9:16' : '16:9';
   return { segs, endCard, ratio };
 }
-const fileStem = (name) => name.replace(/\.[^.]+$/, '');
-function matchFileFor(token, files, kind) {
-  const cand = files.filter(f => kindOfFile(f.name) === kind);
-  const stem = (f) => fileStem(f.name);
-  // 精确 token（B1 不许匹配 B1y：token 后须是结尾或分隔符）
-  let hit = cand.find(f => new RegExp('^' + token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '($|[-_\\s])', 'i').test(stem(f)));
-  if (hit) return hit;
-  hit = cand.find(f => stem(f).includes(token));
-  return hit || null;
+const fileStem = (name) => String(name || '').replace(/\.[^.]+$/, '');
+// 归一化：去目录前缀（raw/ boards/ voice/）、去扩展名、转小写
+const normStem = (name) => fileStem(String(name || '').split(/[\\/]/).pop()).trim().toLowerCase();
+const codeOf = (stem) => { const m = /^([a-z]+\d+[a-z]?)(?=$|[-_\s])/.exec(stem); return m ? m[1] : ''; };
+// 占位键的全部可匹配形态：importKey/标题/别名 的 basename + 编号后的人名后缀（B1-xiaoqi→xiaoqi）
+function keyStemsOf(keys) {
+  const out = new Set();
+  for (const k of keys || []) {
+    if (!k) continue;
+    const st = normStem(k);
+    if (st) out.add(st);
+    const suf = /^[a-z]+\d+[a-z]?[-_](.+)$/.exec(st);
+    if (suf) out.add(suf[1]);
+    const cn = /^[\u4e00-\u9fa5]+/.exec(String(k));
+    if (cn) out.add(cn[0]);
+  }
+  return [...out];
+}
+// 占位 vs 文件名打分：精确100 / 同编号90 / 别名或中文名85 / 前缀80 / 包含60
+function matchScore(keys, fileName) {
+  const fs = normStem(fileName);
+  if (!fs) return 0;
+  let best = 0;
+  for (const ks of keyStemsOf(keys)) {
+    if (fs === ks) best = Math.max(best, 100);
+    else if (codeOf(ks) && codeOf(fs) === codeOf(ks)) best = Math.max(best, 90);
+    else if (/^[\u4e00-\u9fa5]+$/.test(ks) && fs.includes(ks)) best = Math.max(best, 85);
+    else if (ks.length >= 3 && new RegExp('^' + ks.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '($|[-_\\s])').test(fs)) best = Math.max(best, 85);
+    else if (ks.length >= 3 && (fs.startsWith(ks) || ks.startsWith(fs))) best = Math.max(best, 80);
+    else if (ks.length >= 3 && (fs.includes(ks) || ks.includes(fs))) best = Math.max(best, 60);
+  }
+  return best;
+}
+const nodeKeys = (n) => [n.importKey, n.title, ...(n.importAliases || [])];
+function matchFileFor(token, files, kind, aliases) {
+  const cand = files.filter(f => kindOfFile(f.name) === kind)
+    .map(f => ({ f, sc: matchScore([token, ...(aliases || [])], f.name) + (kind === 'audio' && /7s/i.test(f.name) ? 5 : 0) }))
+    .filter(x => x.sc >= 60)
+    .sort((a, b) => b.sc - a.sc);
+  return cand.length ? cand[0].f : null;
+}
+// 常见称呼→拼音别名（音频占位是中文名、文件是拼音名时兜底）
+const NAME_ALIAS = { '奶奶': 'nainai', '爷爷': 'yeye', '邻居': 'linju', '邻居伯伯': 'linju', '妈妈': 'mama', '爸爸': 'baba', '女儿': 'nver', '儿子': 'erzi', '老陈': 'laochen', '阿魏': 'awei' };
+function aliasesForName(name, learned) {
+  const out = [];
+  const cn = /^[\u4e00-\u9fa5]+/.exec(String(name || ''));
+  if (cn) {
+    if (learned && learned[cn[0]]) out.push(learned[cn[0]]);
+    for (const [k, v] of Object.entries(NAME_ALIAS)) if (cn[0].startsWith(k) || k.startsWith(cn[0])) out.push(v);
+  }
+  return [...new Set(out)];
 }
 async function importPack(file, mediaFiles, pos) {
   const text = await file.text();
@@ -797,15 +841,23 @@ async function importPack(file, mediaFiles, pos) {
   if (proj.nodes.length && !pos) baseY = Math.max(...proj.nodes.map(n => n.y)) + 520;
   // 共享素材（定版板/参考声）跨段复用同一节点；画布上已有的同名素材也复用
   const shared = new Map();
+  // 学别名：段内第一块定版板后缀（B1-xiaoqi→xiaoqi）对应说话人1的中文名
+  const learned = {};
+  for (const sg of segs) {
+    const board = sg.images.map(im => normStem(im.label)).find(st => /^[a-z]+\d+[a-z]?[-_]/.test(st) && !/^f\d/.test(st));
+    const sp1 = sg.audios[0] && /^[\u4e00-\u9fa5]+/.exec(sg.audios[0].name);
+    if (board && sp1) learned[sp1[0]] = board.replace(/^[a-z]+\d+[a-z]?[-_]/, '');
+  }
   const findExisting = (key, kind) => proj.nodes.find(n => n.kind === kind && n.rel &&
     (n.importKey === key || fileStem(n.fileName || '') === key || n.title === key));
-  async function refNode(kind, key, title, matchToken, x, y) {
+  async function refNode(kind, key, title, matchToken, x, y, aliases) {
     if (shared.has(kind + ':' + key)) return shared.get(kind + ':' + key);
     let n = findExisting(key, kind);
     if (!n) {
       n = addNode(proj, kind, x, y, title);
       n.importKey = key;
-      const f = matchFileFor(matchToken, mediaFiles, kind);
+      if (aliases && aliases.length) n.importAliases = aliases;
+      const f = matchFileFor(matchToken, mediaFiles, kind, aliases);
       if (f) { used.add(f); await importToNode(n, f); n.title = title; }
     }
     shared.set(kind + ':' + key, n);
@@ -818,13 +870,13 @@ async function importPack(file, mediaFiles, pos) {
     const refs = [];
     let rx = baseX;
     for (const im of s.images) {
-      const title = im.token === im.label ? im.token : `${im.token} ${im.label.replace(im.token, '').trim()}`.trim();
+      const title = im.token;
       const n = await refNode('image', im.token, title || im.token, im.token, rx, rowY);
       if (!refs.includes(n)) refs.push(n);
       rx += 360;
     }
     for (const au of s.audios) {
-      const n = await refNode('audio', au.name, au.name + ' 参考声', au.name, rx, rowY);
+      const n = await refNode('audio', au.name, au.name + ' 参考声', au.name, rx, rowY, aliasesForName(au.name, learned));
       if (!refs.includes(n)) refs.push(n);
       rx += 360;
     }
@@ -862,18 +914,61 @@ async function handleCanvasDrop(files, pos) {
     const r = await importPack(md, media, pos);
     r.used.forEach(f => used.add(f));
   }
-  let i = 0;
-  for (const f of media) {
+  let i = 0, filled = 0;
+  // 音频 7 秒版优先：同名原版+7秒版一起拖入时先填 7 秒版
+  const ordered = [...media].sort((a, b) => (/7s/i.test(b.name) ? 1 : 0) - (/7s/i.test(a.name) ? 1 : 0));
+  for (const f of ordered) {
     if (used.has(f)) continue;
     const kind = kindOfFile(f.name);
-    // 占位填充：无文件且 importKey/标题与文件名匹配的节点
-    const ph = proj.nodes.find(n => !n.rel && n.kind === kind && n.importKey &&
-      (matchFileFor(n.importKey, [f], kind) === f));
-    if (ph) { const t = ph.title; await importToNode(ph, f); ph.title = t; continue; }
+    // 占位填充：同分最高的一批占位全填（同人物多段参考声共用一个文件）
+    const scored = proj.nodes.filter(n => !n.rel && n.kind === kind && (n.importKey || n.importAliases))
+      .map(n => ({ n, sc: matchScore(nodeKeys(n), f.name) })).filter(x => x.sc >= 60);
+    if (scored.length) {
+      const top = Math.max(...scored.map(x => x.sc));
+      for (const { n } of scored.filter(x => x.sc === top)) {
+        const t = n.title; await importToNode(n, f); n.title = t; filled++;
+      }
+      continue;
+    }
     const n = addNode(proj, kind, pos.x + i * 340, pos.y + (mds.length ? 520 : 0));
     await importToNode(n, f); i++;
   }
   save(); await render();
+  const missing = proj.nodes.filter(n => !n.rel && n.importKey && (n.kind === 'image' || n.kind === 'audio'));
+  if (filled || missing.length)
+    toast(`素材填入占位 ${filled} 个` + (missing.length ? `；还缺 ${missing.length} 个（${[...new Set(missing.map(n => n.title))].join('、')}）` : '；占位全填满'), 9000);
+  await fillPlaceholdersFromOrphans(false);
+}
+// 游离素材节点（有文件、无连线）归位到同名占位：内容移入占位，删游离节点
+async function fillPlaceholdersFromOrphans(manual) {
+  const connected = new Set(proj.edges.flatMap(e => [e.from, e.to]));
+  const orphans = proj.nodes.filter(n => n.rel && (n.kind === 'image' || n.kind === 'audio') && !connected.has(n.id));
+  const pairs = [];
+  for (const o of orphans) {
+    const scored = proj.nodes.filter(n => !n.rel && n.kind === o.kind && (n.importKey || n.importAliases))
+      .map(n => ({ n, sc: Math.max(matchScore(nodeKeys(n), o.fileName || o.title), matchScore(nodeKeys(n), o.title)) }))
+      .filter(x => x.sc >= 60);
+    if (scored.length) {
+      const top = Math.max(...scored.map(x => x.sc));
+      pairs.push({ o, targets: scored.filter(x => x.sc === top).map(x => x.n) });
+    }
+  }
+  if (!pairs.length) { if (manual) toast('没有可归位的游离素材（先拖素材文件进画布，或占位已填满）'); return 0; }
+  const desc = pairs.map(({ o, targets }) => `「${o.title}」→ ${targets.map(t => '「' + t.title + '」').join('、')}`).join('；');
+  if (!(await askConfirm(`发现 ${pairs.length} 个游离素材可填入占位：${desc}。填入后删除游离节点，确定？`))) return 0;
+  let filled = 0;
+  for (const { o, targets } of pairs) {
+    for (const t of targets) {
+      if (t.rel) continue;
+      t.rel = o.rel; t.fileName = o.fileName; t.duration = o.duration || 0; filled++;
+      delete assetCache[t.rel];
+    }
+    proj.nodes = proj.nodes.filter(n => n.id !== o.id);
+  }
+  save(); await render();
+  const missing = proj.nodes.filter(n => !n.rel && n.importKey && (n.kind === 'image' || n.kind === 'audio'));
+  toast(`游离素材归位完成：填入占位 ${filled} 个` + (missing.length ? `；还缺 ${missing.length} 个（${[...new Set(missing.map(n => n.title))].join('、')}）` : '；占位全填满'), 9000);
+  return filled;
 }
 
 // ---- 批量队列 ----
@@ -1009,6 +1104,8 @@ function initBatch() {
   };
   $('#batchStop').onclick = () => { batch.stop = true; toast('当前段跑完后停止，后面的不跑'); };
   $('#importPackBtn').onclick = () => $('#importPackFiles').click();
+  const fillBtn = $('#fillPlaceholdersBtn');
+  if (fillBtn) fillBtn.onclick = () => fillPlaceholdersFromOrphans(true);
   $('#importPackFiles').addEventListener('change', async (e) => {
     const files = [...e.target.files];
     e.target.value = '';
