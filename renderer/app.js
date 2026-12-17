@@ -1877,6 +1877,16 @@ function renderTimeline() {
   $('#tlYellowSize').value = st.yellowSize; $('#tlYellowSizeVal').textContent = st.yellowSize;
   $('#tlTransition').value = trCfg.type; $('#tlTransDur').value = trCfg.dur;
   $('#tlTransDurVal').textContent = (+trCfg.dur).toFixed(1) + '秒';
+  $('#tlAmbOn').checked = !!cfg.ambOn;
+  $('#tlAmbName').textContent = cfg.ambRel ? '已选：' + (cfg.ambName || cfg.ambRel) : '还没选：拖环境音文件进来，或从音频节点选';
+  const ambPct = Math.round((cfg.ambVol != null ? cfg.ambVol : 0.12) * 100);
+  $('#tlAmbVol').value = ambPct; $('#tlAmbVolVal').textContent = ambPct + '%';
+  const ambSel = $('#tlAmbNode');
+  ambSel.innerHTML = '<option value="">从音频节点选…</option>' + audNodes.map(n => `<option value="${n.id}">${esc(n.title)}</option>`).join('');
+  const pub = cfg.publish || {};
+  if (document.activeElement !== $('#tlPubTitle')) $('#tlPubTitle').value = pub.title || '';
+  if (document.activeElement !== $('#tlPubTopics')) $('#tlPubTopics').value = pub.topics || '';
+  if (document.activeElement !== $('#tlPubBody')) $('#tlPubBody').value = pub.body || '';
   const nodes = timelineNodes();
   const box = $('#tlRows');
   box.innerHTML = '';
@@ -1995,6 +2005,13 @@ async function tlPlayFrom(startId) {
   tl.playing = true;
   await tlMusicStart(tl.list[tl.idx]);
   clearInterval(tl.subTimer); tl.subTimer = setInterval(tlOverlayTick, 120);
+  const cfgA = timelineCfg(), amb = $('#tlAmb');
+  if (cfgA.ambOn && cfgA.ambRel && amb) {
+    const url = await assetUrl(cfgA.ambRel);
+    if (amb.dataset.rel !== cfgA.ambRel) { amb.src = url; amb.dataset.rel = cfgA.ambRel; }
+    amb.volume = cfgA.ambVol != null ? cfgA.ambVol : 0.12;
+    amb.play().catch(() => {});
+  }
   await tlPlayCurrent();
 }
 async function tlPlayCurrent() {
@@ -2028,7 +2045,7 @@ async function tlPlayCurrent() {
 function tlStop() {
   tl.playing = false; tl.idx = -1;
   clearTimeout(tl.timer); clearInterval(tl.subTimer);
-  $('#tlSubtitle')?.classList.add('hidden'); $('#tlYellow')?.classList.add('hidden');
+  $('#tlSubtitle')?.classList.add('hidden'); $('#tlYellow')?.classList.add('hidden'); $('#tlAmb')?.pause();
   tlMusicStop();
   const video = $('#tlVideo');
   if (video) { video.pause(); }
@@ -2139,7 +2156,8 @@ function initTimeline() {
     const cfg = timelineCfg();
     const nodes = timelineNodes().filter(tlIncluded);
     if (!nodes.length) { toast('没有可导出的段（先生成并勾选）'); return; }
-    if (!(await askConfirm('导出前核对字幕（错别字回时间线逐句改）：\n' +
+    const stC = subStyleOf(), trC = transOf();
+    if (!(await askConfirm(`一键成片开关：字幕${stC.on ? '开' : '关'} · 黄字${stC.yellowOn ? '开' : '关'} · 转场${TRANSITIONS[trC.type]} · 音乐${cfg.musicRel ? '开' : '无'} · 环境音${cfg.ambOn && cfg.ambRel ? '开' : '关'}。不合适的先取消去关掉。\n导出前核对字幕（错别字回时间线逐句改）：\n` +
       nodes.map(n => `${n.title}：${subsOf(n).join(' / ') || '（无字幕）'}${n.yellowCard ? '；黄字：' + n.yellowCard : ''}`).join('\n')))) return;
     btn.disabled = true; const old = btn.textContent; btn.textContent = '成片导出中…';
     try {
@@ -2156,13 +2174,65 @@ function initTimeline() {
         musicVol: cfg.musicVol != null ? cfg.musicVol : DEFAULT_MUSIC_VOL,
         endSeconds: +cfg.endSeconds || 7, endLine1: cfg.endLine1 || '', endLine2: cfg.endLine2 || '',
         transition: tlTransition(), subStyle: subStyleOf(), segTransition: transOf(),
-        ambRel: cfg.ambRel || '', ambVol: cfg.ambVol != null ? cfg.ambVol : 0.12,
+        ambRel: cfg.ambOn ? (cfg.ambRel || '') : '', ambVol: cfg.ambVol != null ? cfg.ambVol : 0.12,
       });
       if (!r.canceled) toast(label + '已导出到 ' + r.path);
     } catch (err) {
       toast('导出失败：' + (err.message || err), 9000);
     } finally { btn.disabled = false; btn.textContent = old; }
   }
+  // 环境音轨：独立开关，默认关；选了文件自动开，可随时关掉不用
+  async function tlSetAmbFile(file) {
+    if (!file) return;
+    const srcPath = window.api.getPathForFile(file);
+    if (!srcPath) { toast('拿不到这个文件的本地路径，点「选本地环境音」'); return; }
+    const r = await window.api.importAsset({ srcPath, projectId: proj.id, nodeId: 'amb-' + uid() });
+    const cfg = timelineCfg();
+    cfg.ambRel = r.rel; cfg.ambName = r.fileName || file.name; cfg.ambOn = true;
+    if (cfg.ambVol == null) cfg.ambVol = 0.12;
+    save(); renderTimeline(); toast('环境音已挂上并启用：' + cfg.ambName + '（垫底' + Math.round(cfg.ambVol * 100) + '%，可关）');
+  }
+  const ambBar = $('#tlAmbBar');
+  ambBar.addEventListener('dragover', (e) => { e.preventDefault(); ambBar.classList.add('dragover'); });
+  ambBar.addEventListener('dragleave', () => ambBar.classList.remove('dragover'));
+  ambBar.addEventListener('drop', (e) => { e.preventDefault(); ambBar.classList.remove('dragover'); tlSetAmbFile(e.dataTransfer.files && e.dataTransfer.files[0]); });
+  $('#tlAmbFile').addEventListener('change', (e) => { tlSetAmbFile(e.target.files[0]); e.target.value = ''; });
+  $('#tlAmbNode').addEventListener('change', (e) => {
+    const n = nodeById(e.target.value); if (!n || !n.rel) return;
+    const cfg = timelineCfg(); cfg.ambRel = n.rel; cfg.ambName = n.title; cfg.ambOn = true;
+    save(); renderTimeline(); toast('环境音已挂上（音频节点）：' + n.title);
+  });
+  $('#tlAmbClear').onclick = () => { const cfg = timelineCfg(); cfg.ambRel = ''; cfg.ambName = ''; cfg.ambOn = false; $('#tlAmb')?.pause(); save(); renderTimeline(); };
+  $('#tlAmbOn').addEventListener('change', (e) => { timelineCfg().ambOn = e.target.checked; if (!e.target.checked) $('#tlAmb')?.pause(); save(); });
+  $('#tlAmbVol').addEventListener('input', (e) => {
+    timelineCfg().ambVol = e.target.value / 100;
+    $('#tlAmbVolVal').textContent = e.target.value + '%';
+    const amb = $('#tlAmb'); if (amb) amb.volume = e.target.value / 100;
+    save();
+  });
+  $('#tlAmbTemplate').onclick = () => {
+    const cfg = timelineCfg(); cfg.ambVol = 0.12; if (cfg.ambRel) cfg.ambOn = true;
+    save(); renderTimeline(); toast('环境音垫底模板已套：全程12%垫底、首尾淡入淡出，不盖人声');
+  };
+  // 发布文案：可改字，逐项复制或一键全复制；不用就不复制
+  const pubSave = () => {
+    const cfg = timelineCfg();
+    cfg.publish = { ...(cfg.publish || {}), title: $('#tlPubTitle').value, topics: $('#tlPubTopics').value, body: $('#tlPubBody').value };
+    save();
+  };
+  ['#tlPubTitle', '#tlPubTopics', '#tlPubBody'].forEach(id => $(id).addEventListener('input', pubSave));
+  const copyText = async (txt, label) => {
+    if (!txt.trim()) { toast(label + '是空的，先导入全套包或手动填'); return; }
+    try { await navigator.clipboard.writeText(txt); toast(label + '已复制，去平台粘贴即可'); }
+    catch { toast('复制失败，手动选中文字复制', 6000); }
+  };
+  document.querySelectorAll('#tlPubBar [data-copy]').forEach(b => b.onclick = () => {
+    const k = b.dataset.copy;
+    copyText(k === 'title' ? $('#tlPubTitle').value : k === 'topics' ? $('#tlPubTopics').value : $('#tlPubBody').value,
+      k === 'title' ? '标题' : k === 'topics' ? '话题词' : '简介');
+  });
+  $('#tlPubCopyAll').onclick = () => copyText(
+    [$('#tlPubTitle').value, $('#tlPubBody').value, $('#tlPubTopics').value].filter(x => x.trim()).join('\n\n'), '发布文案全部');
   $('#tlMixExport').onclick = () => tlExportFinal($('#tlMixExport'), '混音 MP4');
   $('#tlOneClick').onclick = () => tlExportFinal($('#tlOneClick'), '成品 MP4');
 }

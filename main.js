@@ -601,7 +601,7 @@ ipcMain.handle('timeline:exportMix', async (_e, job) => {
     audioIns.push('[amus]');
   }
   if (ambPath) {
-    const av = Math.min(1, Math.max(0, +job.ambVol != null ? +job.ambVol : 0.12));
+    const av = Math.min(1, Math.max(0, job.ambVol != null ? +job.ambVol : 0.12));
     filters.push(`[${ambIdx}:a]aresample=48000,atrim=duration=${total.toFixed(3)},asetpts=PTS-STARTPTS,volume=${av.toFixed(3)},afade=t=in:st=0:d=1,afade=t=out:st=${Math.max(0, total - 2).toFixed(3)}:d=2[aamb]`);
     audioIns.push('[aamb]');
   }

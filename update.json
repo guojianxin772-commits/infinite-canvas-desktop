@@ -1,11 +1,11 @@
 {
-  "version": "1.14.0",
-  "commit": "9c4547495565bd2f0c848dcb3aee3fb151d883d6",
-  "notes": "字幕黄字转场：导入全套包自动带出台词字幕与黄字卡，时间线逐句可改字；字幕/黄字独立开关，字体可选本机字体、字号底距可调；段间转场硬切/叠化/闪白/推镜可选时长，黑屏前淡出；导出前字幕清单核对，导出MP4烧字幕黄字。预览与导出一致。",
+  "version": "1.15.0",
+  "commit": "",
+  "notes": "环境音轨+发布文案+一键成片：环境音独立开关默认关，拖入或选音频节点、套垫底模板12%，预览与导出同步混入；发布文案导入全套包自动带出标题话题简介，可改字逐项复制或一键复制全部，不用就不复制；一键成片导出前列明字幕黄字转场音乐环境音各开关状态，每项可单独关。",
   "files": [
     {
       "path": "main.js",
-      "sha256": "48f86e9ff42c7534f923edd91cf71742240a32c8462fdf6793f516499a98b585"
+      "sha256": "91c170cc978a045d6e51dba9375ca66712cb7119c44d58882b32992e3f4644d3"
     },
     {
       "path": "preload.js",
@@ -13,19 +13,19 @@
     },
     {
       "path": "package.json",
-      "sha256": "54f1db1c71a532b449a4183d8abe3b3278ca2856edc51ad396c9f6d0fe220093"
+      "sha256": "470250658feb19cea79eaa40b4a82090de2440e9a754e8f0ce1bc1ee6e347872"
     },
     {
       "path": "renderer/index.html",
-      "sha256": "ee2025dedc0ca706db48aac41e1219ea4a809057293d59444f61e0952f5dc55c"
+      "sha256": "509d59a0a971d1222bccaa3783df894d691850392d9f75f00d961bb692bf80e4"
     },
     {
       "path": "renderer/style.css",
-      "sha256": "251f3e617db3044d73ac64d7596ea34dad4d1e94659e68d27153f55c1f22368b"
+      "sha256": "58e3db5f896d3daaa3748d82c249436e27a195414eb32cbed8ebad3e5907e387"
     },
     {
       "path": "renderer/app.js",
-      "sha256": "6eabf41966b9fba8837872833f8b8356826ffd22ce2c11f902b6e8cf9cc27207"
+      "sha256": "cc9e001849238f703b7d569e7ec4e7b23ea2eba6b4f94f07bbe7fbc3ab353a77"
     }
   ]
 }

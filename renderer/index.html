@@ -147,6 +147,28 @@
       <span class="spacer"></span>
       <button id="tlOneClick" class="primary" title="拼段+配乐+环境音+字幕黄字+转场+黑屏，一键导出成品MP4">一键成片导出</button>
     </div>
+    <div id="tlAmbBar">
+      <span class="tlMusicTitle">🌿 环境音轨</span>
+      <label><input id="tlAmbOn" type="checkbox"> 启用环境音（不勾不用）</label>
+      <span id="tlAmbName">还没选：拖环境音文件进来，或从音频节点选</span>
+      <select id="tlAmbNode"><option value="">从音频节点选…</option></select>
+      <label class="tlMusicFile">选本地环境音<input id="tlAmbFile" type="file" accept="audio/*" hidden></label>
+      <button id="tlAmbClear">清除</button>
+      <label>垫底音量 <input id="tlAmbVol" type="range" min="0" max="60" value="12"></label><span id="tlAmbVolVal">12%</span>
+      <button id="tlAmbTemplate" title="环境音全程垫底12%，淡入淡出，不盖人声">套垫底模板</button>
+      <audio id="tlAmb" loop preload="auto"></audio>
+    </div>
+    <div id="tlPubBar">
+      <span class="tlMusicTitle">📣 发布文案</span>
+      <span class="histTip">导入全套包自动带出，可改字；不用就不复制</span>
+      <input id="tlPubTitle" placeholder="标题" style="flex:1;min-width:180px">
+      <button data-copy="title">复制标题</button>
+      <input id="tlPubTopics" placeholder="话题词" style="flex:1;min-width:160px">
+      <button data-copy="topics">复制话题</button>
+      <textarea id="tlPubBody" placeholder="发布简介正文" rows="2" style="flex:2;min-width:260px"></textarea>
+      <button data-copy="body">复制简介</button>
+      <button id="tlPubCopyAll" class="primary">一键复制全部</button>
+    </div>
     <div id="tlRows"></div>
     <div class="subjNew">
       <span>黑屏结尾</span>
