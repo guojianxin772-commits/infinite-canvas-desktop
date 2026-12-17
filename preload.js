@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('api', {
   autodlPowerOff: (a) => ipcRenderer.invoke('autodl:powerOff', a || {}),
   autodlGenerate: (job) => ipcRenderer.invoke('autodl:generate', job),
   autodlImageGenerate: (job) => ipcRenderer.invoke('autodl:imageGenerate', job),
+  autodlFishGenerate: (job) => ipcRenderer.invoke('autodl:fishGenerate', job),
   saveDataUrl: (a) => ipcRenderer.invoke('asset:saveDataUrl', a),
   autodlRequery: (job) => ipcRenderer.invoke('autodl:requery', job),
   exportLedger: (a) => ipcRenderer.invoke('ledger:export', a),

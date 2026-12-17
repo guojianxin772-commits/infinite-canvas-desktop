@@ -570,10 +570,12 @@ function preflight(n, refs) {
 async function renderGenerator() {
   const n = nodeById(selId);
   const gen = $('#generator');
-  if (!n || !['video', 'image'].includes(n.kind)) { gen.classList.add('hidden'); return; }
+  if (!n || !['video', 'image', 'audio'].includes(n.kind)) { gen.classList.add('hidden'); return; }
   if (n.kind === 'image') return renderImageGenerator(n);
+  if (n.kind === 'audio') return renderAudioGenerator(n);
   gen.classList.remove('hidden');
   $('#genImgRow').classList.add('hidden');
+  $('#genAudioRow').classList.add('hidden');
   $('#genRow').classList.remove('hidden');
   $('#genPrompt').placeholder = '提示词：图1首帧、图2起定版板按说话顺序；(S1)第一说话人、(S2)第二说话人，定义行不要写 (Sx)';
   const refs = refsOf(n);
@@ -658,6 +660,7 @@ async function renderImageGenerator(n) {
   if (document.activeElement !== ta) ta.value = n.prompt || '';
   ta.placeholder = '生图提示词：画面内容、构图、光线、质感…';
   $('#genImgRow').classList.remove('hidden');
+  $('#genAudioRow').classList.add('hidden');
   $('#genRow').classList.add('hidden');
   $('#genMachine').classList.add('hidden');
   const mode = n.imgMode || (refImgs.length ? 'edit' : 't2i');
@@ -722,6 +725,72 @@ async function doImageGenerate() {
     recordLedger(n, 'failed', null, '', e.message, { model: 'autodl-qwen', estimate: 0 });
     toast(e.message || String(e), 9000);
   } finally { n.generating = false; save(); render(); }
+}
+
+
+// ---- 音频节点生成器（机器 Fish 克隆配音：片外词/旁白用）----
+// 参考音色原则不变：挂视频节点的参考声优先直接挂样本；这里是生成新台词音频。
+async function renderAudioGenerator(n) {
+  const gen = $('#generator');
+  gen.classList.remove('hidden');
+  const refs = refsOf(n).filter(r => r.kind === 'audio' && r.rel);
+  $('#genRefs').innerHTML = refs.length
+    ? refs.map((r, i) => `<span class="ref"><span class="badge">参考声${i + 1}</span>${esc(r.title)}${r.duration ? ' ' + r.duration.toFixed(1) + 's' : ''}</span>`).join('')
+    : '<span style="color:#8a8a8a;font-size:12px">把参考声音频连到这个节点克隆音色；没连就用工作流默认音色</span>';
+  const ta = $('#genPrompt');
+  if (document.activeElement !== ta) ta.value = n.prompt || '';
+  ta.placeholder = '配音台词：要念的话写这里（片外词/旁白）';
+  $('#genAudioRow').classList.remove('hidden');
+  $('#genImgRow').classList.add('hidden');
+  $('#genRow').classList.add('hidden');
+  $('#genMachine').classList.add('hidden');
+  const errs = [];
+  if (!(n.prompt || '').trim()) errs.push('台词为空');
+  if (!settings.autodlTokenSet) errs.push('还没填 AutoDL Token，点右上角设置');
+  $('#preflight').innerHTML = errs.map(e => `<div class="err">✕ ${esc(e)}</div>`).join('') +
+    (!errs.length ? `<div class="ok">✓ 机器 Fish 克隆配音${refs.length ? '（参考声：' + esc(refs[0].title) + '）' : '（无参考声，默认音色）'} · 机器 ${machineLabel()}</div>` : '');
+  ensureHistory(n);
+  $('#genAudioHistory').textContent = `历史 ${n.history.length}版`;
+  $('#genAudioHistory').disabled = !n.history.length;
+  $('#genAudioAsRef').disabled = !n.rel;
+  const blocked = !(machineState.status === 'running' && machineState.comfyReady);
+  $('#genAudioBtn').disabled = errs.length > 0 || n.generating || blocked;
+  $('#genAudioBtn').textContent = n.generating ? '生成中…' : blocked ? (machineState.status === 'running' ? '等 ComfyUI 就绪' : '先开机') : '生成配音';
+  $('#genAudioStatus').textContent = n.generating ? (n.status || '生成中…') : '';
+  positionGenerator();
+}
+async function doFishGenerate() {
+  const n = nodeById(selId);
+  if (!n || n.kind !== 'audio' || n.generating) return;
+  const ref = refsOf(n).find(r => r.kind === 'audio' && r.rel);
+  n.generating = true; n.status = '提交中…'; save(); render();
+  try {
+    const r = await window.api.autodlFishGenerate({ nodeId: n.id, projectId: proj.id, text: n.prompt, refAudio: ref ? ref.rel : '' });
+    n.taskId = r.taskId; n.status = ''; if (r.usage) n.lastUsage = r.usage;
+    addHistory(n, r.rel, { taskId: r.taskId, label: 'Fish配音' });
+    recordLedger(n, 'success', r.usage, r.taskId, '', { model: 'autodl-fish', estimate: 0, resolution: '' });
+    delete assetCache[n.rel];
+    toast(`配音已生成，存为第 ${n.history[n.history.length - 1].ver} 版，可试听下载，或点「设为参考声」挂到视频节点`);
+  } catch (e) {
+    n.status = '';
+    recordLedger(n, 'failed', null, '', e.message, { model: 'autodl-fish', estimate: 0 });
+    toast(e.message || String(e), 9000);
+  } finally { n.generating = false; save(); render(); }
+}
+// 一键设为参考声：选一个视频节点，连线+进 refOrder（Audio 顺序按挂声顺序）
+function audioAsRef(n) {
+  const vids = proj.nodes.filter(x => x.kind === 'video').sort(segSort);
+  if (!vids.length) { toast('画布上还没有视频节点，先建段节点'); return; }
+  const attach = (v) => {
+    if (!proj.edges.some(e => e.from === n.id && e.to === v.id)) proj.edges.push({ id: uid(), from: n.id, to: v.id });
+    if (!v.refOrder.includes(n.id)) v.refOrder.push(n.id);
+    const audios = refsOf(v).filter(r => r.kind === 'audio' && r.rel);
+    save(); render();
+    toast(`已挂到「${v.title}」作 Audio${audios.indexOf(n) + 1}（参考声合计须 ≤15 秒，预检会核）`);
+  };
+  if (vids.length === 1) return attach(vids[0]);
+  const r = $('#genAudioAsRef').getBoundingClientRect();
+  showMenu(r.left, r.bottom + 6, vids.map(v => ({ label: '挂到 ' + v.title, fn: () => attach(v) })));
 }
 
 let genSeq = 0;
@@ -811,7 +880,7 @@ async function doRequery() {
 
 window.api.onProgress(({ nodeId, msg }) => {
   const n = nodeById(nodeId);
-  if (n && n.generating) { n.status = msg; if (nodeById(selId) === n) { $('#genStatus').textContent = msg; const s = $('#genImgStatus'); if (s) s.textContent = msg; } render(); }
+  if (n && n.generating) { n.status = msg; if (nodeById(selId) === n) { $('#genStatus').textContent = msg; const s = $('#genImgStatus'); if (s) s.textContent = msg; const s2 = $('#genAudioStatus'); if (s2) s2.textContent = msg; } render(); }
 });
 
 // ---- 全套包导入 + 批量队列 ----
@@ -1886,6 +1955,9 @@ function initChrome() {
   $('#genSeconds').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.seconds = +e.target.value; save(); renderGenerator(); } });
   $('#genBtn').onclick = doGenerate;
   $('#genImgBtn').onclick = doImageGenerate;
+  $('#genAudioBtn').onclick = doFishGenerate;
+  $('#genAudioHistory').onclick = () => { if (selId) openHistory(selId); };
+  $('#genAudioAsRef').onclick = () => { const n = nodeById(selId); if (n) audioAsRef(n); };
   $('#genImgHistory').onclick = () => { if (selId) openHistory(selId); };
   $('#genImgMode').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.imgMode = e.target.value; save(); renderGenerator(); } });
   $('#genImgRatio').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.ratio = e.target.value; save(); } });

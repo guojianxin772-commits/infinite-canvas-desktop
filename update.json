@@ -1,31 +1,31 @@
 {
-  "version": "1.7.0",
+  "version": "1.8.0",
   "commit": "47984c10fbb9c5ede2702aa7fd6cad00d54a135c",
-  "notes": "图片节点生成器：机器 Qwen 文生图/参考图编辑/扩图（盘点无专用扩图工作流，扩图用垫边到目标比例+Qwen编辑补边），提示词/比例/长边尺寸可选，生成回填图片历史版本可对比；机器没开机提示先开机不自动开机，账本记机器时长。",
+  "notes": "音频节点生成器：机器 Fish Audio S2 Pro 克隆配音（N02单人克隆），输入台词+上游参考音频克隆音色，回填音频历史版本可试听下载；一键设为参考声挂视频节点（多段时选段）。参考音色直接挂样本原则不变，此为生成片外词/旁白用。账本记机器时长。",
   "files": [
     {
       "path": "main.js",
-      "sha256": "47fcaaa88494aa5c82e6c2b8bda4b9e92c46df4354d6c0addcfd7f90b3b7d0f5"
+      "sha256": "47041da0452a6a94fc5f8e216639e3ce95ba4f110187e1dd2119aa39adbbaeaf"
     },
     {
       "path": "preload.js",
-      "sha256": "8a9d64ca918093984bf064fc9bb2a691e810fcb267d555eb54c0a9fbf4c756f7"
+      "sha256": "91fb25ea45c3f37e09bcc1b25bc8456de19f97e52a9b69052f91bb5fd1d5f3ef"
     },
     {
       "path": "package.json",
-      "sha256": "7fbdc3cd0904d8d5aec010a6a90001209ecf17bd5e1d4c1ec304ed3c240ad9dd"
+      "sha256": "3381bf9b266f31ff93986fe3418521f6128faf5808cec9d501970f18da7c5aec"
     },
     {
       "path": "renderer/index.html",
-      "sha256": "82a364005047da1a58dd8249d6cd6357eb4d026bd0977baa40a7fa7e951433cd"
+      "sha256": "b069b0cb7a366b66e8be8281e3f069fd47eca3f0ce0c6b36857e582f84c6d943"
     },
     {
       "path": "renderer/style.css",
-      "sha256": "17caf24e29cb9662c8318592ffcfd4c1507047ef220d0fd29c4db6367a22e81f"
+      "sha256": "58760d07994e162b0c17625ebe1f2a6a5708a95522537333ea33aba8de0ed549"
     },
     {
       "path": "renderer/app.js",
-      "sha256": "50a272cb9e2556b53b54769f05f3c58353a1dceacee6e34d99199a7662e2c23b"
+      "sha256": "6666f7c2aff7579384663ad16cf10df61b066283be9101bf4afc072ec47284e8"
     }
   ]
 }

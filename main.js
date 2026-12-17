@@ -1004,6 +1004,41 @@ ipcMain.handle('asset:saveDataUrl', async (_e, { dataUrl, projectId, nodeId, suf
   return { rel: path.join(projectId || '_misc', name) };
 });
 
+
+// Fish 克隆注入：台词写进 FishS2 节点 text，参考声换 LoadAudio；
+// 参考文本类字段（ref_text/prompt_text）不覆盖，避免把台词写进参考转写。
+function injectFish(prompt, { text, audioName }) {
+  let textHit = 0, audHit = 0;
+  for (const node of Object.values(prompt)) {
+    const ct = node.class_type || '', inp = node.inputs || {};
+    if (/LoadAudio/i.test(ct) && audioName) { inp.audio = audioName; audHit++; }
+    if (/Fish/i.test(ct)) {
+      for (const k of ['text', 'tts_text', 'input_text']) if (typeof inp[k] === 'string') { inp[k] = text; textHit++; }
+    }
+  }
+  if (!textHit) { // 兜底：非参考转写的长文本字段
+    for (const node of Object.values(prompt)) {
+      const inp = node.inputs || {};
+      for (const k of Object.keys(inp)) if (k === 'text' && typeof inp[k] === 'string' && !/ref/i.test(node.class_type || '')) { inp[k] = text; textHit++; }
+    }
+  }
+  if (!textHit) throw new Error('Fish 工作流里没找到台词文本节点，注入不了，已停提交。真机验收时把工作流名发我对节点。');
+  if (audioName && !audHit) throw new Error('Fish 工作流里没找到 LoadAudio 节点，参考声注入不了，已停提交。真机验收时把工作流名发我对节点。');
+  return { textHit, audHit };
+}
+ipcMain.handle('autodl:fishGenerate', async (e, job) => {
+  const send = (msg) => { try { e.sender.send('gen:progress', { nodeId: job.nodeId, msg }); } catch {} };
+  await requireMachineReady();
+  let audioName = '';
+  if (job.refAudio) { send('上传参考声到机器…'); audioName = await comfyUpload(path.join(assetsDir(), job.refAudio), '参考声'); }
+  return runMachineWorkflow({
+    candidates: FISH_WORKFLOWS,
+    inject: (p) => injectFish(p, { text: job.text, audioName }),
+    send, label: 'Fish 克隆配音', extRe: /\.(mp3|wav|flac|m4a|ogg)$/i, kindLabel: '音频',
+    projectId: job.projectId, nodeId: job.nodeId, suffix: '-fish',
+  });
+});
+
 ipcMain.handle('autodl:generate', async (e, job) => {
   const send = (msg) => { try { e.sender.send('gen:progress', { nodeId: job.nodeId, msg }); } catch {} };
   const view = await refreshMachine();
