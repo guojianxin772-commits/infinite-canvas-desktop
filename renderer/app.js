@@ -628,12 +628,29 @@ async function renderGenerator() {
   positionGenerator();
 }
 let genSeq = 0;
-async function doGenerate() {
-  const n = nodeById(selId);
-  if (!n || n.generating) return;
+function estCost(n) {
+  const mdl = modelOf(n);
+  return (mdl.rates[n.resolution] ?? 0.036) * (n.seconds || 14);
+}
+// 成本账本记账（面板在账本功能里看）：每次生成成功/失败都记一笔，
+// 真真记实扣 usage，机器记时长折算，失败记 0。旧数据无 ledger 自动建。
+function recordLedger(n, status, usage, taskId, errMsg) {
+  if (!Array.isArray(data.ledger)) data.ledger = [];
+  data.ledger.push({
+    id: uid(), at: Date.now(), projectId: proj.id, projectName: proj.name,
+    nodeId: n.id, nodeTitle: n.title, model: MODELS[n.model] ? n.model : 'wenxi',
+    seconds: n.seconds || 0, resolution: n.resolution || '', status,
+    amount: usage?.amount != null ? +usage.amount : (status === 'success' ? null : 0),
+    currency: usage?.currency || '元', estimate: +estCost(n).toFixed(3),
+    taskId: taskId || '', error: errMsg ? String(errMsg).slice(0, 200) : '',
+  });
+}
+// 单段生成核心（单点生成与批量队列共用）：预检不过直接抛，成功回填历史版
+async function generateNode(n) {
+  if (n.generating) throw new Error('这一段正在生成中');
   const refs = refsOf(n);
   const pf = preflight(n, refs);
-  if (pf.errs.length) { toast(pf.errs[0]); return; }
+  if (pf.errs.length) throw new Error(pf.errs[0]);
   n.generating = true; n.status = '提交中…'; save(); render();
   try {
     const job = {
@@ -646,16 +663,26 @@ async function doGenerate() {
     n.taskId = r.taskId; n.pendingTaskId = ''; n.status = ''; if (r.usage) n.lastUsage = r.usage;
     addHistory(n, r.rel, { seconds: n.seconds, taskId: r.taskId });
     delete assetCache[n.rel];
-    const amt = r.usage?.amount;
-    toast(`生成完成，已存为第 ${n.history[n.history.length - 1].ver} 版（点节点「历史」可对比旧版）` + (amt != null ? `，实际扣费 ${amt} ${r.usage.currency || ''}` : ''));
+    recordLedger(n, 'success', r.usage, r.taskId);
+    return r;
   } catch (e) {
     n.status = '';
     const mTask = /任务号\s*([A-Za-z0-9_-]+)/.exec(e.message || '');
     if (mTask && /分钟未完成|超时/.test(e.message)) { n.pendingTaskId = mTask[1]; n.pendingModel = n.model; }
-    toast(e.message || String(e), 9000);
+    recordLedger(n, 'failed', null, mTask ? mTask[1] : '', e.message);
+    throw e;
   } finally {
     n.generating = false; save(); render();
   }
+}
+async function doGenerate() {
+  const n = nodeById(selId);
+  if (!n || n.generating) return;
+  try {
+    const r = await generateNode(n);
+    const amt = r.usage?.amount;
+    toast(`生成完成，已存为第 ${n.history[n.history.length - 1].ver} 版（点节点「历史」可对比旧版）` + (amt != null ? `，实际扣费 ${amt} ${r.usage.currency || ''}` : ''));
+  } catch (e) { toast(e.message || String(e), 9000); }
 }
 
 async function doRequery() {
@@ -668,6 +695,7 @@ async function doRequery() {
     if (r.done) {
       n.taskId = r.taskId; n.pendingTaskId = ''; n.status = ''; if (r.usage) n.lastUsage = r.usage;
       addHistory(n, r.rel, { seconds: n.seconds, taskId: r.taskId });
+      recordLedger(n, 'success', r.usage, r.taskId);
       toast('查询成功，成片已回填为新一版' + (r.usage?.amount != null ? `，实际扣费 ${r.usage.amount} ${r.usage.currency || ''}` : ''));
     } else {
       n.status = '';
@@ -681,6 +709,291 @@ window.api.onProgress(({ nodeId, msg }) => {
   const n = nodeById(nodeId);
   if (n && n.generating) { n.status = msg; if (nodeById(selId) === n) $('#genStatus').textContent = msg; render(); }
 });
+
+// ---- 全套包导入 + 批量队列 ----
+// 全套包 md 逐段提示词单格式：
+//   ### G01（12秒）图1=F01，图2=B1吴春苗；吴春苗说话人1，Audio1绑S2
+//   ``` 提示词代码块 ```
+// 解析出每段：秒数、挂图（图N=素材名）、挂声（AudioN/说话人）、提示词。
+// 素材文件同批拖入时按文件名匹配（F01.png、B1-定版板.png、吴春苗-参考音.mp3…），
+// 匹配不上建占位节点，之后把文件拖进画布会自动填进占位。
+function parsePack(text) {
+  const segs = [];
+  const headRe = /^#{2,3}\s*(G\d+)\s*[（(]([^）)]*)[）)]\s*(.*)$/gm;
+  let m;
+  const heads = [];
+  while ((m = headRe.exec(text))) heads.push({ code: m[1], paren: m[2], rest: m[3], idx: m.index, end: headRe.lastIndex });
+  for (let i = 0; i < heads.length; i++) {
+    const h = heads[i];
+    const slice = text.slice(h.end, i + 1 < heads.length ? heads[i + 1].idx : text.length);
+    const block = /```[^\n]*\n([\s\S]*?)```/.exec(slice);
+    if (!block) continue; // 没提示词代码块的不是生成段（如字数表里的 G01）
+    // 秒数：动镜生成6秒优先，其次括号里第一个 X秒
+    let seconds = 12;
+    const dyn = /动镜生成\s*(\d+)\s*秒/.exec(h.paren) || /生成\s*(\d+)\s*秒/.exec(h.paren);
+    const first = /(\d+)\s*秒/.exec(h.paren);
+    if (dyn) seconds = +dyn[1]; else if (first) seconds = +first[1];
+    // 挂图：图N=素材名（到逗号/分号/句号止）
+    const images = [], notes = [];
+    for (const im of h.rest.matchAll(/图\s*(\d+)\s*=\s*([^，,；;。]+)/g)) {
+      const raw = im[2].trim();
+      if (/无板/.test(raw)) { notes.push(`图${im[1]}「${raw}」无板未挂，提示词 Picture 编号需核对`); continue; }
+      // 素材名取开头编号 token（F01/B1/B1y/H1…），没有编号就用整段名
+      const tok = /^([A-Za-z]+\d+[a-z]?)/.exec(raw);
+      images.push({ slot: +im[1], token: tok ? tok[1] : raw.replace(/[（(].*$/, '').trim(), label: raw.replace(/[（(].*$/, '').trim() });
+    }
+    images.sort((a, b) => a.slot - b.slot);
+    // 说话人：X说话人N
+    const speakers = {};
+    for (const sp of h.rest.matchAll(/([^，,；;。\s]+?)说话人\s*(\d+)/g)) speakers[+sp[2]] = sp[1].replace(/^.*[；;]/, '');
+    // 挂声：AudioN=名字绑Sx / AudioN绑Sx（名字按说话顺序推）
+    const audios = [];
+    for (const au of h.rest.matchAll(/Audio\s*(\d+)\s*(?:=\s*([^，,；;。]+?))?\s*(?:绑\s*S\d+|(?=[，,；;。]|$))/g)) {
+      let name = (au[2] || '').replace(/绑\s*S\d+.*$/, '').trim();
+      if (!name) name = speakers[+au[1]] || '';
+      if (name) audios.push({ slot: +au[1], name });
+    }
+    audios.sort((a, b) => a.slot - b.slot);
+    segs.push({ code: h.code, seconds, images, audios, notes, prompt: block[1].trim() });
+  }
+  // 黑屏结尾：主卡「…」小字「…」
+  let endCard = null;
+  const endM = /黑屏\s*(\d+)\s*秒[：:]\s*主卡「([^」]*)」\s*小字「([^」]*)」/.exec(text);
+  if (endM) endCard = { seconds: +endM[1], line1: endM[2], line2: endM[3] };
+  const ratio = /竖屏|9:16/.test(text.slice(0, 600)) ? '9:16' : '16:9';
+  return { segs, endCard, ratio };
+}
+const fileStem = (name) => name.replace(/\.[^.]+$/, '');
+function matchFileFor(token, files, kind) {
+  const cand = files.filter(f => kindOfFile(f.name) === kind);
+  const stem = (f) => fileStem(f.name);
+  // 精确 token（B1 不许匹配 B1y：token 后须是结尾或分隔符）
+  let hit = cand.find(f => new RegExp('^' + token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '($|[-_\\s])', 'i').test(stem(f)));
+  if (hit) return hit;
+  hit = cand.find(f => stem(f).includes(token));
+  return hit || null;
+}
+async function importPack(file, mediaFiles, pos) {
+  const text = await file.text();
+  const { segs, endCard, ratio } = parsePack(text);
+  if (!segs.length) { toast(`「${file.name}」里没解析到生成段（要 ### G01（12秒）图1=… 标题 + 提示词代码块）`, 9000); return { used: new Set() }; }
+  const used = new Set();
+  const baseX = pos ? pos.x : 80;
+  let baseY = pos ? pos.y : 80;
+  if (proj.nodes.length && !pos) baseY = Math.max(...proj.nodes.map(n => n.y)) + 520;
+  // 共享素材（定版板/参考声）跨段复用同一节点；画布上已有的同名素材也复用
+  const shared = new Map();
+  const findExisting = (key, kind) => proj.nodes.find(n => n.kind === kind && n.rel &&
+    (n.importKey === key || fileStem(n.fileName || '') === key || n.title === key));
+  async function refNode(kind, key, title, matchToken, x, y) {
+    if (shared.has(kind + ':' + key)) return shared.get(kind + ':' + key);
+    let n = findExisting(key, kind);
+    if (!n) {
+      n = addNode(proj, kind, x, y, title);
+      n.importKey = key;
+      const f = matchFileFor(matchToken, mediaFiles, kind);
+      if (f) { used.add(f); await importToNode(n, f); n.title = title; }
+    }
+    shared.set(kind + ':' + key, n);
+    return n;
+  }
+  let matched = 0, placeholders = [];
+  for (let i = 0; i < segs.length; i++) {
+    const s = segs[i];
+    const rowY = baseY + i * 480;
+    const refs = [];
+    let rx = baseX;
+    for (const im of s.images) {
+      const title = im.token === im.label ? im.token : `${im.token} ${im.label.replace(im.token, '').trim()}`.trim();
+      const n = await refNode('image', im.token, title || im.token, im.token, rx, rowY);
+      if (!refs.includes(n)) refs.push(n);
+      rx += 360;
+    }
+    for (const au of s.audios) {
+      const n = await refNode('audio', au.name, au.name + ' 参考声', au.name, rx, rowY);
+      if (!refs.includes(n)) refs.push(n);
+      rx += 360;
+    }
+    refs.forEach(n => { if (n.rel) matched++; else if (!placeholders.includes(n.title)) placeholders.push(n.title); });
+    const v = addNode(proj, 'video', Math.max(rx, baseX + 720), rowY, s.code);
+    v.prompt = s.prompt;
+    v.seconds = Math.min(15, Math.max(5, s.seconds));
+    v.ratio = ratio; v.model = 'wenxi'; v.resolution = '768p';
+    if (s.notes.length) v.importNote = s.notes.join('；');
+    for (const r of refs) {
+      if (!proj.edges.some(e => e.from === r.id && e.to === v.id))
+        proj.edges.push({ id: uid(), from: r.id, to: v.id });
+      if (!v.refOrder.includes(r.id)) v.refOrder.push(r.id);
+    }
+  }
+  if (endCard) {
+    proj.timeline = proj.timeline || {};
+    proj.timeline.endLine1 = endCard.line1;
+    proj.timeline.endLine2 = endCard.line2;
+    proj.timeline.endSeconds = endCard.seconds;
+  }
+  save(); await render();
+  const notes = segs.flatMap(s => s.notes);
+  toast(`全套包导入完成：${segs.length} 段已建节点连线` +
+    (placeholders.length ? `；${placeholders.length} 个素材没匹配到文件（占位：${placeholders.join('、')}），把图包/音频拖进画布会自动填` : '；素材全部匹配') +
+    (notes.length ? `；注意：${notes.join('；')}` : ''), 12000);
+  return { used };
+}
+// 拖文件进画布：md 走全套包导入；素材先填占位节点，剩下的建新节点
+async function handleCanvasDrop(files, pos) {
+  const mds = files.filter(f => /\.md$|\.markdown$/i.test(f.name));
+  const media = files.filter(f => !mds.includes(f));
+  const used = new Set();
+  for (const md of mds) {
+    const r = await importPack(md, media, pos);
+    r.used.forEach(f => used.add(f));
+  }
+  let i = 0;
+  for (const f of media) {
+    if (used.has(f)) continue;
+    const kind = kindOfFile(f.name);
+    // 占位填充：无文件且 importKey/标题与文件名匹配的节点
+    const ph = proj.nodes.find(n => !n.rel && n.kind === kind && n.importKey &&
+      (matchFileFor(n.importKey, [f], kind) === f));
+    if (ph) { const t = ph.title; await importToNode(ph, f); ph.title = t; continue; }
+    const n = addNode(proj, kind, pos.x + i * 340, pos.y + (mds.length ? 520 : 0));
+    await importToNode(n, f); i++;
+  }
+  save(); await render();
+}
+
+// ---- 批量队列 ----
+let batch = { running: false, stop: false, rows: new Map() }; // rows: nodeId -> {status,msg}
+const segSort = (a, b) => {
+  const na = /G(\d+)/i.exec(a.title), nb = /G(\d+)/i.exec(b.title);
+  if (na && nb) return +na[1] - +nb[1];
+  if (na) return -1; if (nb) return 1;
+  return a.title.localeCompare(b.title);
+};
+const batchNodes = () => proj.nodes.filter(n => n.kind === 'video').sort(segSort);
+function openBatch() {
+  $('#batchPanel').classList.remove('hidden');
+  const first = batchNodes()[0];
+  if (first && MODELS[first.model]) $('#batchModel').value = first.model;
+  syncBatchRes();
+  renderBatch();
+}
+function syncBatchRes() {
+  const mdl = MODELS[$('#batchModel').value] || MODELS.wenxi;
+  const sel = $('#batchRes');
+  const cur = sel.value;
+  sel.innerHTML = mdl.res.map(r => `<option>${r}</option>`).join('');
+  sel.value = mdl.res.includes(cur) ? cur : '768p';
+}
+function renderBatch() {
+  const box = $('#batchRows');
+  const nodes = batchNodes();
+  if (!nodes.length) { box.innerHTML = '<div class="histEmpty">画布上还没有视频节点，先导入全套包或建段节点。</div>'; $('#batchTotal').textContent = ''; return; }
+  let total = 0, ready = 0, blocked = 0;
+  box.innerHTML = '';
+  for (const n of nodes) {
+    const refs = refsOf(n);
+    const pf = preflight(n, refs);
+    const st = batch.rows.get(n.id) || {};
+    const included = st.included !== false;
+    const cost = estCost(n);
+    if (included && !pf.errs.length) { total += cost; ready++; }
+    if (included && pf.errs.length) blocked++;
+    const row = document.createElement('div');
+    row.className = 'batchRow' + (st.status ? ' ' + st.status : '');
+    row.innerHTML = `
+      <input type="checkbox" class="bInc" ${included ? 'checked' : ''} ${batch.running ? 'disabled' : ''}>
+      <span class="bTitle">${esc(n.title)}</span>
+      <span class="bMeta">${n.seconds}秒 · 图${pf.images.length} · Audio${pf.audios.length}${n.history?.length ? ' · 已有' + n.history.length + '版' : ''}</span>
+      <span class="bPf">${pf.errs.map(e => `<span class="err">✕ ${esc(e)}</span>`).join(' ')}
+        ${pf.warns.map(w => `<span class="warn">! ${esc(w)}</span>`).join(' ')}
+        ${!pf.errs.length ? '<span class="ok">✓ 预检过</span>' : ''}
+        ${n.importNote ? `<span class="warn">! ${esc(n.importNote)}</span>` : ''}</span>
+      <span class="bCost">${n.model === 'autodl' ? '机器时长' : '约 ¥' + cost.toFixed(2)}</span>
+      <span class="bStatus">${esc(st.msg || '')}</span>
+      ${st.status === 'failed' && !batch.running ? '<button class="bRetry">重试</button>' : ''}`;
+    row.querySelector('.bInc').addEventListener('change', (e) => {
+      batch.rows.set(n.id, { ...st, included: e.target.checked });
+      renderBatch();
+    });
+    const retry = row.querySelector('.bRetry');
+    if (retry) retry.addEventListener('click', () => runBatch([n], true));
+    box.appendChild(row);
+  }
+  const isMachine = $('#batchModel').value === 'autodl';
+  $('#batchTotal').textContent = `可跑 ${ready} 段${blocked ? ` · 预检不过跳过 ${blocked} 段` : ''} · ` +
+    (isMachine ? '机器 ¥1.88/小时开机费（跑完记得关机）' : `总预估约 ¥${total.toFixed(2)}`);
+  $('#batchStart').disabled = batch.running || !ready;
+  $('#batchStart').textContent = batch.running ? '批量生成中…' : '全部生成';
+  $('#batchStop').classList.toggle('hidden', !batch.running);
+}
+async function runBatch(list, isRetry = false) {
+  if (batch.running) return;
+  const model = $('#batchModel').value;
+  // 通道统一套到本批段上
+  list.forEach(n => { n.model = model; if (model !== 'autodl') n.resolution = $('#batchRes').value; });
+  save();
+  if (model === 'autodl' && !(machineState.status === 'running' && machineState.comfyReady)) {
+    toast(`机器没开机或 ComfyUI 没就绪（当前：${machineLabel()}）。点顶栏「开机」等变绿再跑——批量不会自动开机计费。`, 10000);
+    renderBatch(); return;
+  }
+  const total = list.reduce((s, n) => s + estCost(n), 0);
+  const ok = await askConfirm(isRetry
+    ? `重试 ${list[0].title}？通道 ${MODELS[model].label}，预估约 ¥${total.toFixed(2)}。`
+    : `批量生成 ${list.length} 段？通道 ${MODELS[model].label}${model === 'autodl' ? '（¥1.88/小时开机费）' : `，总预估约 ¥${total.toFixed(2)}`}。逐段排队跑，失败段可单独重试。`);
+  if (!ok) { renderBatch(); return; }
+  batch.running = true; batch.stop = false;
+  renderBatch();
+  let done = 0, failed = 0;
+  for (const n of list) {
+    if (batch.stop) { batch.rows.set(n.id, { ...batch.rows.get(n.id), status: '', msg: '已停止，未跑' }); continue; }
+    batch.rows.set(n.id, { ...batch.rows.get(n.id), status: 'running', msg: '生成中…' });
+    renderBatch();
+    try {
+      const r = await generateNode(n);
+      done++;
+      batch.rows.set(n.id, { ...batch.rows.get(n.id), status: 'done',
+        msg: `完成 第${n.history[n.history.length - 1].ver}版${r.usage?.amount != null ? ' · 实扣 ' + r.usage.amount : ''}` });
+    } catch (e) {
+      failed++;
+      batch.rows.set(n.id, { ...batch.rows.get(n.id), status: 'failed', msg: '失败：' + (e.message || e) });
+    }
+    renderBatch();
+  }
+  batch.running = false;
+  save(); renderBatch(); render();
+  toast(`批量结束：成功 ${done} 段${failed ? `，失败 ${failed} 段（行内可重试）` : ''}${batch.stop ? '，已按停止跳过剩余' : ''}`, 10000);
+}
+function initBatch() {
+  $('#batchBtn').onclick = openBatch;
+  $('#batchClose').onclick = () => $('#batchPanel').classList.add('hidden');
+  $('#batchPanel').addEventListener('pointerdown', (e) => { if (e.target.id === 'batchPanel') $('#batchPanel').classList.add('hidden'); });
+  $('#batchModel').addEventListener('change', () => {
+    syncBatchRes();
+    const model = $('#batchModel').value;
+    batchNodes().forEach(n => { n.model = model; if (model !== 'autodl') n.resolution = $('#batchRes').value; });
+    save(); renderBatch();
+  });
+  $('#batchRes').addEventListener('change', () => {
+    if ($('#batchModel').value !== 'autodl')
+      batchNodes().forEach(n => n.resolution = $('#batchRes').value);
+    save(); renderBatch();
+  });
+  $('#batchStart').onclick = () => {
+    const list = batchNodes().filter(n => {
+      const st = batch.rows.get(n.id) || {};
+      return st.included !== false && !preflight(n, refsOf(n)).errs.length && !n.generating;
+    });
+    if (list.length) runBatch(list);
+  };
+  $('#batchStop').onclick = () => { batch.stop = true; toast('当前段跑完后停止，后面的不跑'); };
+  $('#importPackBtn').onclick = () => $('#importPackFiles').click();
+  $('#importPackFiles').addEventListener('change', async (e) => {
+    const files = [...e.target.files];
+    e.target.value = '';
+    if (files.length) await handleCanvasDrop(files, screenToWorld(innerWidth / 2 - 400, 140));
+  });
+}
 
 // ---- 画布交互 ----
 function initCanvas() {
@@ -772,11 +1085,7 @@ function initCanvas() {
   wrap.addEventListener('drop', async (e) => {
     e.preventDefault();
     const pos = screenToWorld(e.clientX, e.clientY);
-    let i = 0;
-    for (const f of e.dataTransfer.files) {
-      const n = addNode(proj, kindOfFile(f.name), pos.x + i * 340, pos.y);
-      await importToNode(n, f); i++;
-    }
+    await handleCanvasDrop([...e.dataTransfer.files], pos);
   });
   document.querySelectorAll('#toolbar button').forEach(b => b.addEventListener('click', () => {
     const c = screenToWorld(innerWidth / 2, innerHeight / 2);
@@ -1027,7 +1336,7 @@ async function refreshBalance() {
   proj = data.projects.find(p => p.id === data.activeId) || data.projects[0];
   data.projects.forEach(pr => pr.nodes.forEach(n => { n.generating = false; n.status = ''; ensureHistory(n); }));
   settings = await window.api.getSettings();
-  initCanvas(); initChrome(); initUpdate(); initMachine();
+  initCanvas(); initChrome(); initUpdate(); initMachine(); initBatch();
   await render();
   refreshBalance();
 })();

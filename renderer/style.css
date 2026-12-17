@@ -121,3 +121,18 @@ select,input,textarea{background:#1a1a1a;color:#f2f2f2;border:1px solid #333;bor
 #machinePowerBtn.off{background:#3a3a3a;color:#f2f2f2}
 #genMachine{display:flex;gap:10px;align-items:center;background:#1a1a1a;border:1px solid #333;border-radius:10px;padding:8px 12px;margin:6px 0;font-size:13px;color:#d6d6d6}
 #autodlResult{font-size:13px;color:#7dd87d}
+
+/* 批量生成面板 */
+#batchPanel{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:65;display:flex;align-items:center;justify-content:center}
+#batchPanel .panel{background:#232323;border:1px solid #333;border-radius:16px;padding:18px;width:min(920px,94vw);max-height:92vh;overflow-y:auto;display:flex;flex-direction:column;gap:12px}
+.batchCtl{display:flex;gap:12px;align-items:center;flex-wrap:wrap;font-size:13px;color:#bfbfbf}
+#batchTotal{color:#ffc93d;font-weight:600}
+#batchRows{display:flex;flex-direction:column;gap:6px}
+.batchRow{display:flex;gap:10px;align-items:center;background:#1a1a1a;border:1px solid #333;border-radius:10px;padding:8px 12px;font-size:13px;flex-wrap:wrap}
+.batchRow .bTitle{font-weight:700;min-width:56px}
+.batchRow .bMeta{color:#9a9a9a}
+.batchRow .bPf{flex:1;min-width:220px}
+.batchRow .bPf .err{color:#ff6b6b}.batchRow .bPf .warn{color:#ffc93d}.batchRow .bPf .ok{color:#7dd87d}
+.batchRow .bCost{color:#ffc93d;min-width:86px;text-align:right}
+.batchRow .bStatus{min-width:150px;color:#bfbfbf}
+.batchRow.done{border-color:#2f5d2f}.batchRow.failed{border-color:#6b2f2f}.batchRow.running{border-color:#2ea8ff}

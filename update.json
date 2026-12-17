@@ -1,7 +1,7 @@
 {
-  "version": "1.2.1",
-  "commit": "55775ae44ac7eac384afea132dc5bbf08403cb56",
-  "notes": "下载编号按故事独立：每个画布单独计数、新故事从001开始，文件名带故事名「故事名-节点名-第X版-001」；改名计数延续，设置里逐个故事看编号/单独重置，旧全局计数迁移为当前故事不丢号。",
+  "version": "1.3.0",
+  "commit": "",
+  "notes": "批量队列+全套包导入：拖入全套包md自动建段节点连线填提示词，素材按文件名匹配、缺的建占位拖入自动填；批量生成逐段排队、总价二次确认、失败单独重试，机器没开机不自动开机。",
   "files": [
     {
       "path": "main.js",
@@ -13,19 +13,19 @@
     },
     {
       "path": "package.json",
-      "sha256": "dda1db163f344deedecd93fa11e9b2d8ee00287ce912b6c0c23123d9e739eecf"
+      "sha256": "6fd59c8a5b53179c10a10a5ce10b7621d9bd183dbf43dcf74976ece9d78eff7b"
     },
     {
       "path": "renderer/index.html",
-      "sha256": "89f7946586a8e0f9c151aede1982b8e0e21d391558a02678fa0abcb134c0fa76"
+      "sha256": "8afad6fd932ca1b2db092981d88b9b9fd8bd0d8ef60ee623d86c17a15ec82e0e"
     },
     {
       "path": "renderer/style.css",
-      "sha256": "3222d30bd34b48b9dfaad522fa35bfe162363797db9845a3e70c03f00e28e3ba"
+      "sha256": "714287035443cde5b1517bb030d76ac0ddf83389d319591b7cf2ad35b4199d57"
     },
     {
       "path": "renderer/app.js",
-      "sha256": "c709de7f825428ee4295ce4f4de569ec9365f02af935c74343097028c2d21451"
+      "sha256": "1d21b4a651f8ebc35bff5100ee42421ade3ad83c51c57eabadb7435d8b2a57b3"
     }
   ]
 }

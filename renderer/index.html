@@ -8,6 +8,9 @@
   <button id="newProject">新建画布</button>
   <button id="renameProject">重命名</button>
   <button id="delProject">删除画布</button>
+  <button id="importPackBtn" title="拖入全套包 md + 图包/音频，自动建段节点">导入全套包</button>
+  <button id="batchBtn" title="全部段排队生成，先报总价确认">批量生成</button>
+  <input id="importPackFiles" type="file" multiple accept=".md,.markdown,image/*,audio/*" class="hidden">
   <span class="spacer"></span>
   <span id="machineBox" title="AutoDL 纯算力机器（¥1.88/小时，开机才计费）">
     <span id="machineDot" class="mdot gray"></span><span id="machineText">机器：未查</span>
@@ -57,6 +60,22 @@
       <button id="histClose">关闭</button></div>
     <div id="histCompare" class="hidden"></div>
     <div id="histStrip"></div>
+  </div>
+</div>
+<div id="batchPanel" class="hidden">
+  <div class="panel">
+    <div class="histHead"><h3>批量生成</h3><span class="spacer"></span>
+      <span class="histTip">逐段排队提交 · 预检不过的段自动跳过 · 开跑前二次确认总价</span>
+      <button id="batchClose">关闭</button></div>
+    <div class="batchCtl">
+      <label>通道 <select id="batchModel"><option value="wenxi">真真 H3 文戏</option><option value="max">真真 H3 通用版</option><option value="autodl">机器 H3（AutoDL）</option></select></label>
+      <label>分辨率 <select id="batchRes"></select></label>
+      <span id="batchTotal"></span>
+      <span class="spacer"></span>
+      <button id="batchStop" class="hidden">停止（当前段跑完停）</button>
+      <button id="batchStart" class="primary">全部生成</button>
+    </div>
+    <div id="batchRows"></div>
   </div>
 </div>
 <div id="menu" class="hidden"></div>
