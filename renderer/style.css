@@ -169,7 +169,8 @@ select,input,textarea{background:#1a1a1a;color:#f2f2f2;border:1px solid #333;bor
 .ledgerRow{display:flex;gap:10px;background:#1a1a1a;border:1px solid #2a2a2a;border-radius:8px;padding:6px 10px;flex-wrap:wrap;color:#bfbfbf}
 .ledgerRow .ok{color:#7dd87d}.ledgerRow .bad{color:#ff6b6b}
 .ledgerRow .amt{color:#ffc93d;margin-left:auto}
-#tlStage{position:relative;background:#000;border-radius:12px;overflow:hidden;aspect-ratio:16/9}
+#timelinePanel .panel>*{flex:none}
+#tlStage{position:sticky;top:0;z-index:5;background:#000;border-radius:12px;overflow:hidden;aspect-ratio:16/9;width:min(100%,calc(52vh*16/9));margin:0 auto;box-shadow:0 6px 24px rgba(0,0,0,.55)}
 #tlVideo{width:100%;height:100%;object-fit:contain;display:block}
 #tlEndCard{position:absolute;inset:0;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;text-align:center;padding:40px}
 #tlEndLine1{font-size:30px;font-weight:600;color:#fff;font-family:"Songti SC","SimSun",serif}
