@@ -1,7 +1,7 @@
 {
-  "version": "1.8.0",
+  "version": "1.9.0",
   "commit": "7c129aa6960027bad7f9b92ba1d6e362cf78a6e6",
-  "notes": "音频节点生成器：机器 Fish Audio S2 Pro 克隆配音（N02单人克隆），输入台词+上游参考音频克隆音色，回填音频历史版本可试听下载；一键设为参考声挂视频节点（多段时选段）。参考音色直接挂样本原则不变，此为生成片外词/旁白用。账本记机器时长。",
+  "notes": "九宫格分镜总览：顶栏「九宫格」把各段首帧拼3x3带段号/秒数/已生成标记，无首帧用成片第一帧、再没有占位标注，超过9段分页，可导出PNG图片（走故事下载编号）。",
   "files": [
     {
       "path": "main.js",
@@ -13,19 +13,19 @@
     },
     {
       "path": "package.json",
-      "sha256": "3381bf9b266f31ff93986fe3418521f6128faf5808cec9d501970f18da7c5aec"
+      "sha256": "f1b2f2857cda50dc41c93be74cd89172aa41b1656888e2ecb8530f7df6ba3921"
     },
     {
       "path": "renderer/index.html",
-      "sha256": "b069b0cb7a366b66e8be8281e3f069fd47eca3f0ce0c6b36857e582f84c6d943"
+      "sha256": "143c7b96ef4f122a5442cb9b0bef6715bc0cd0a4bf1931d00155c7fcd78ec115"
     },
     {
       "path": "renderer/style.css",
-      "sha256": "58760d07994e162b0c17625ebe1f2a6a5708a95522537333ea33aba8de0ed549"
+      "sha256": "f92c62cb885bea104da86da0d2f7af289a693da48c6ec5d82c3f9a42ed8fdcd8"
     },
     {
       "path": "renderer/app.js",
-      "sha256": "6666f7c2aff7579384663ad16cf10df61b066283be9101bf4afc072ec47284e8"
+      "sha256": "9bbacf6dd491fccaa6319129bbacfffa8b1dce544a5084a7a7db17288593f7e9"
     }
   ]
 }

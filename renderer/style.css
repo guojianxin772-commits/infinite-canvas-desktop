@@ -176,3 +176,8 @@ select,input,textarea{background:#1a1a1a;color:#f2f2f2;border:1px solid #333;bor
 .tlRow .tTitle{font-weight:700;min-width:56px}
 .tlRow .tMeta{color:#9a9a9a}
 .tlRow button{padding:2px 9px;font-size:12px}
+
+#gridPanel{position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;z-index:60}
+#gridPanel.hidden{display:none}
+#gridPanel .panel{width:min(1100px,96vw);max-height:94vh;overflow:auto}
+#gridCanvas{width:100%;height:auto;display:block}

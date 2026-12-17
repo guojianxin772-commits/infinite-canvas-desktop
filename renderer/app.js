@@ -1867,6 +1867,80 @@ function initMachine() {
   refreshMachine();
 }
 
+
+// ---- 九宫格分镜总览 ----
+// 各段首帧（上游图1）拼 3x3 带段号；无首帧用成片第一帧，再没有占位标注。
+// 超过 9 段分页。导出 PNG 走下载编号（故事名-九宫格分镜-001）。
+let gridPageIdx = 0, gridPages = 1;
+function segCodeOf(n) { const m = /G\d+/i.exec(n.title || ''); return m ? m[0].toUpperCase() : n.title; }
+async function firstFrameImage(n) {
+  const refs = refsOf(n).filter(r => r.kind === 'image' && r.rel);
+  const load = (url) => new Promise((res) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = url; });
+  if (refs.length) { const img = await load(await assetUrl(refs[0].rel)); if (img) return img; }
+  if (n.rel) { // 无首帧图：截成片第一帧
+    const v = document.createElement('video');
+    v.muted = true; v.preload = 'auto'; v.src = await assetUrl(n.rel);
+    const ok = await new Promise((res) => { v.onloadeddata = () => res(true); v.onerror = () => res(false); setTimeout(() => res(false), 4000); });
+    if (ok && v.videoWidth) {
+      const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
+      c.getContext('2d').drawImage(v, 0, 0);
+      return load(c.toDataURL('image/png'));
+    }
+  }
+  return null;
+}
+async function renderGrid() {
+  const nodes = batchNodes();
+  gridPages = Math.max(1, Math.ceil(nodes.length / 9));
+  gridPageIdx = Math.min(gridPageIdx, gridPages - 1);
+  $('#gridPage').textContent = `第 ${gridPageIdx + 1}/${gridPages} 页 · 共 ${nodes.length} 段`;
+  const cv = $('#gridCanvas'), ctx = cv.getContext('2d');
+  const W = cv.width, H = cv.height, pad = 24, headH = 64, gap = 14;
+  const cw = (W - pad * 2 - gap * 2) / 3, ch = (H - headH - pad - gap * 2) / 3;
+  ctx.fillStyle = '#141414'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#f2f2f2'; ctx.font = 'bold 34px sans-serif';
+  ctx.fillText(`${proj.name} · 九宫格分镜${gridPages > 1 ? `（${gridPageIdx + 1}/${gridPages}）` : ''}`, pad, 44);
+  const page = nodes.slice(gridPageIdx * 9, gridPageIdx * 9 + 9);
+  for (let i = 0; i < 9; i++) {
+    const x = pad + (i % 3) * (cw + gap), y = headH + Math.floor(i / 3) * (ch + gap);
+    const n = page[i];
+    ctx.fillStyle = '#222'; ctx.fillRect(x, y, cw, ch);
+    if (!n) continue;
+    const img = await firstFrameImage(n);
+    if (img) { // cover 裁切填满格子
+      const s = Math.max(cw / img.naturalWidth, ch / img.naturalHeight);
+      const dw = img.naturalWidth * s, dh = img.naturalHeight * s;
+      ctx.save(); ctx.beginPath(); ctx.rect(x, y, cw, ch); ctx.clip();
+      ctx.drawImage(img, x + (cw - dw) / 2, y + (ch - dh) / 2, dw, dh); ctx.restore();
+    } else {
+      ctx.fillStyle = '#3a3a3a'; ctx.fillRect(x, y, cw, ch);
+      ctx.fillStyle = '#999'; ctx.font = '28px sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText('无首帧（未导入/未生成）', x + cw / 2, y + ch / 2); ctx.textAlign = 'left';
+    }
+    ctx.fillStyle = 'rgba(0,0,0,.72)'; ctx.fillRect(x, y + ch - 46, cw, 46);
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 26px sans-serif';
+    ctx.fillText(`${segCodeOf(n)} · ${n.seconds || ''}秒${n.rel ? ' · 已生成' : ''}`, x + 14, y + ch - 14);
+  }
+}
+function initGrid() {
+  $('#gridBtn').onclick = async () => {
+    if (!batchNodes().length) { toast('画布上还没有视频段节点，先导入全套包或建段'); return; }
+    gridPageIdx = 0;
+    $('#gridPanel').classList.remove('hidden');
+    await renderGrid();
+  };
+  $('#gridClose').onclick = () => $('#gridPanel').classList.add('hidden');
+  $('#gridPanel').addEventListener('pointerdown', (e) => { if (e.target.id === 'gridPanel') $('#gridPanel').classList.add('hidden'); });
+  $('#gridPrev').onclick = async () => { if (gridPageIdx > 0) { gridPageIdx--; await renderGrid(); } };
+  $('#gridNext').onclick = async () => { if (gridPageIdx < gridPages - 1) { gridPageIdx++; await renderGrid(); } };
+  $('#gridExport').onclick = async () => {
+    const dataUrl = $('#gridCanvas').toDataURL('image/png');
+    const saved = await window.api.saveDataUrl({ dataUrl, projectId: proj.id, nodeId: 'grid', suffix: '-p' + (gridPageIdx + 1) });
+    const r = await window.api.saveAs({ rel: saved.rel, title: '九宫格分镜', projectId: proj.id, projectName: proj.name });
+    if (!r.canceled) toast('九宫格已导出到 ' + r.path);
+  };
+}
+
 // ---- 顶栏/设置 ----
 function initChrome() {
   $('#projectSel').addEventListener('change', (e) => {
@@ -1984,7 +2058,7 @@ async function refreshBalance() {
   proj = data.projects.find(p => p.id === data.activeId) || data.projects[0];
   data.projects.forEach(pr => pr.nodes.forEach(n => { n.generating = false; n.status = ''; ensureHistory(n); }));
   settings = await window.api.getSettings();
-  initCanvas(); initChrome(); initUpdate(); initMachine(); initBatch(); initSubjects(); initIdle(); initLedger(); initTimeline();
+  initCanvas(); initChrome(); initUpdate(); initMachine(); initBatch(); initSubjects(); initIdle(); initLedger(); initTimeline(); initGrid();
   await render();
   refreshBalance();
 })();

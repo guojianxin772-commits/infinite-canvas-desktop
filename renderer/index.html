@@ -13,6 +13,7 @@
   <button id="subjectsBtn" title="人物定版板+参考声音，跨画布复用">主体库</button>
   <button id="ledgerBtn" title="每条故事花了多少、抽了几发">成本账本</button>
   <button id="timelineBtn" title="各段拼播预览+黑屏结尾">时间线</button>
+  <button id="gridBtn" title="各段首帧拼3x3九宫格总览，可导出图片">九宫格</button>
   <button id="batchBtn" title="全部段排队生成，先报总价确认">批量生成</button>
   <input id="importPackFiles" type="file" multiple accept=".md,.markdown,image/*,audio/*" class="hidden">
   <span class="spacer"></span>
@@ -117,6 +118,16 @@
       <input id="tlEnd2" placeholder="第二行（合规声明）" style="flex:3">
       <label>秒数 <input id="tlEndSec" type="number" min="1" max="30" style="width:56px"></label>
     </div>
+  </div>
+</div>
+<div id="gridPanel" class="hidden">
+  <div class="panel">
+    <div class="histHead"><h3>九宫格分镜总览</h3><span class="spacer"></span>
+      <span class="histTip">各段首帧拼 3×3 带段号 · 无首帧段占位标注 · 超过9段分页</span>
+      <button id="gridPrev">上一页</button><span id="gridPage"></span><button id="gridNext">下一页</button>
+      <button id="gridExport" class="primary">导出图片</button>
+      <button id="gridClose">关闭</button></div>
+    <div id="gridStage"><canvas id="gridCanvas" width="1920" height="1180"></canvas></div>
   </div>
 </div>
 <div id="subjectsPanel" class="hidden">
