@@ -128,14 +128,26 @@ function relRefCount(rel) {
   return c;
 }
 
+let renderSeq = 0;
 async function render() {
-  // 项目下拉
+  // 原子渲染：先离线建好全部节点 DOM 再一次性替换。旧版边 await 边 append，
+  // 两次 render 并发（拖动/状态刷新/素材加载）会交错 append 出同 id 重复节点，
+  // 看起来像拖动复制了一个。序号守卫：过期渲染直接丢弃。
+  const seq = ++renderSeq;
   const sel = $('#projectSel');
   sel.innerHTML = data.projects.map(p => `<option value="${p.id}" ${p.id === proj.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
   view = proj.view || view;
   applyView();
-  const wrap = $('#nodes'); wrap.innerHTML = '';
-  for (const n of proj.nodes) wrap.appendChild(await nodeEl(n));
+  const frag = document.createDocumentFragment();
+  for (const n of proj.nodes) {
+    const el = await nodeEl(n);
+    if (seq !== renderSeq) return; // 已有更新的渲染，丢弃本次
+    frag.appendChild(el);
+  }
+  if (seq !== renderSeq) return;
+  const wrap = $('#nodes');
+  wrap.innerHTML = '';
+  wrap.appendChild(frag);
   renderEdges();
   renderGenerator();
 }
@@ -276,9 +288,10 @@ async function nodeEl(n) {
     addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
   });
   // 拖文件到节点
-  el.addEventListener('dragover', (e) => e.preventDefault());
+  el.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('Files') || e.dataTransfer.types.includes('text/plain')) e.preventDefault(); });
   el.addEventListener('drop', async (e) => {
     e.preventDefault(); e.stopPropagation();
+    if (!e.dataTransfer.files.length && !(e.dataTransfer.getData('text/plain') || '').startsWith('subject:')) return; // 内部拖拽一律忽略
     const subjId = (e.dataTransfer.getData('text/plain') || '').replace(/^subject:/, '');
     if (subjId && subjects().some(x => x.id === subjId)) {
       if (n.kind === 'video') placeSubject(subjId, null, n);
@@ -1747,14 +1760,18 @@ function initCanvas() {
       fn: () => { const n = addNode(proj, k, pos.x, pos.y); select(n.id); save(); render(); },
     })));
   });
-  wrap.addEventListener('dragover', (e) => e.preventDefault());
+  // 画布 drop 只接受外部文件与主体库拖拽；节点内部拖拽（移动节点）一律忽略，绝不建新节点
+  wrap.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('Files') || e.dataTransfer.types.includes('text/plain')) e.preventDefault(); });
   wrap.addEventListener('drop', async (e) => {
     e.preventDefault();
     const pos = screenToWorld(e.clientX, e.clientY);
     const subjId = (e.dataTransfer.getData('text/plain') || '').replace(/^subject:/, '');
     if (subjId && subjects().some(x => x.id === subjId)) { placeSubject(subjId, pos); return; }
+    if (!e.dataTransfer.files.length) return;
     await handleCanvasDrop([...e.dataTransfer.files], pos);
   });
+  // 全局封死节点内原生拖拽源头（媒体/文本选中拖拽），移动只走 pointer
+  wrap.addEventListener('dragstart', (e) => { if (e.target.closest('.node')) e.preventDefault(); });
   document.querySelectorAll('#toolbar button').forEach(b => b.addEventListener('click', () => {
     const c = screenToWorld(innerWidth / 2, innerHeight / 2);
     const n = addNode(proj, b.dataset.add, c.x - 160 + Math.random() * 60, c.y - 80 + Math.random() * 60);
