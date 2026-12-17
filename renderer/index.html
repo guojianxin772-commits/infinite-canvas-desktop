@@ -8,6 +8,8 @@
   <button id="newProject">新建画布</button>
   <button id="renameProject">重命名</button>
   <button id="delProject">删除画布</button>
+  <button id="undoBtn" title="撤销上一步（Ctrl+Z）">↩ 撤销</button>
+  <button id="redoBtn" title="重做（Ctrl+Shift+Z / Ctrl+Y）">↪ 重做</button>
   <button id="importPackBtn" title="拖入全套包 md + 图包/音频，自动建段节点">导入全套包</button>
   <button id="fillPlaceholdersBtn" title="把画布上游离的素材节点填进全套包占位">填入占位</button>
   <button id="subjectsBtn" title="人物定版板+参考声音，跨画布复用">主体库</button>
@@ -37,7 +39,7 @@
     <svg id="edges"></svg>
     <div id="nodes"></div>
   </div>
-  <div id="hint">双击空白建节点 · 拖空白框选（Shift加选）· Ctrl+C/V复制粘贴 · Ctrl+D复制一份 · 空格+拖平移 · 滚轮缩放 · 右键菜单</div>
+  <div id="hint">双击空白建节点 · 拖空白框选（Shift加选）· Ctrl+C/V复制粘贴 · Ctrl+D复制一份 · Ctrl+Z撤销 · 空格+拖平移 · 滚轮缩放 · 右键菜单</div>
   <div id="zoomCtl"><button id="zoomOut">−</button><span id="zoomLabel">100%</span><button id="zoomIn">+</button><button id="zoomFit">适配</button></div>
 </div>
 <div id="generator" class="hidden">

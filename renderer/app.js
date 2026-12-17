@@ -67,6 +67,90 @@ let saveTimer = null;
 function save() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => window.api.saveData(data), 250);
+  scheduleHistoryCommit();
+}
+
+// ---- 撤销/重做（Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y）----
+// 快照式：所有变更最终都走 save()，在 save 时对比快照统一捕获，
+// 节点增删改、连线、移动、粘贴、导入、占位填入、生成器参数全覆盖，
+// 不用逐个操作埋点。连续输入（打字/拖动）400ms 内合并为一步。
+// 快照排除：视图缩放平移、生成中状态、账本、偏好（撤销不该动这些）。
+const HIST_MAX = 50;
+let undoStack = [], redoStack = [], histLast = null, histTimer = null, histRestoring = false;
+function histSnapshot() {
+  if (!data) return null;
+  const clone = JSON.parse(JSON.stringify({ projects: data.projects, activeId: data.activeId, subjects: data.subjects || [] }));
+  for (const pr of clone.projects) {
+    delete pr.view;
+    for (const n of pr.nodes) { delete n.generating; delete n.status; }
+  }
+  return JSON.stringify(clone);
+}
+function scheduleHistoryCommit() {
+  if (histRestoring || !data || histLast === null) return;
+  clearTimeout(histTimer);
+  histTimer = setTimeout(commitHistory, 400);
+}
+function commitHistory() {
+  clearTimeout(histTimer); histTimer = null;
+  if (histRestoring || !data || histLast === null) return;
+  const cur = histSnapshot();
+  if (cur === histLast) return;
+  undoStack.push(histLast);
+  if (undoStack.length > HIST_MAX) undoStack.shift();
+  redoStack = [];
+  histLast = cur;
+  renderUndoButtons();
+}
+function renderUndoButtons() {
+  const u = $('#undoBtn'), r = $('#redoBtn');
+  if (!u || !r) return;
+  u.disabled = !undoStack.length;
+  r.disabled = !redoStack.length;
+  u.title = undoStack.length ? `撤销上一步（Ctrl+Z，还可撤 ${undoStack.length} 步）` : '没有可撤销的操作（Ctrl+Z）';
+  r.title = redoStack.length ? `重做（Ctrl+Shift+Z / Ctrl+Y，还可重做 ${redoStack.length} 步）` : '没有可重做的操作（Ctrl+Shift+Z）';
+}
+function applySnapshot(snap) {
+  const obj = JSON.parse(snap);
+  const views = {};
+  for (const pr of data.projects) views[pr.id] = pr.view;
+  data.projects = obj.projects;
+  data.activeId = obj.activeId;
+  data.subjects = obj.subjects;
+  for (const pr of data.projects) {
+    pr.view = views[pr.id] || pr.view || { x: 60, y: 40, k: 1 };
+    pr.nodes.forEach(n => { n.generating = false; if (!('status' in n)) n.status = ''; ensureHistory(n); });
+  }
+  proj = data.projects.find(p => p.id === data.activeId) || data.projects[0];
+  data.activeId = proj.id;
+  selIds = new Set([...selIds].filter(id => proj.nodes.some(n => n.id === id)));
+  if (!proj.nodes.some(n => n.id === selId)) selId = [...selIds][0] || null;
+  histLast = histSnapshot();
+}
+async function doUndo() {
+  commitHistory(); // 先把未合并的当前变更入栈，保证能撤回它
+  if (!undoStack.length) { toast('没有可撤销的操作了'); return; }
+  redoStack.push(histSnapshot());
+  const snap = undoStack.pop();
+  histRestoring = true;
+  applySnapshot(snap);
+  histRestoring = false;
+  save(); renderUndoButtons();
+  await render(); renderGenerator();
+  toast(`已撤销（还可撤 ${undoStack.length} 步，Ctrl+Shift+Z 重做）`, 2200);
+}
+async function doRedo() {
+  commitHistory();
+  if (!redoStack.length) { toast('没有可重做的操作了'); return; }
+  undoStack.push(histSnapshot());
+  if (undoStack.length > HIST_MAX) undoStack.shift();
+  const snap = redoStack.pop();
+  histRestoring = true;
+  applySnapshot(snap);
+  histRestoring = false;
+  save(); renderUndoButtons();
+  await render(); renderGenerator();
+  toast(`已重做（还可重做 ${redoStack.length} 步）`, 2200);
 }
 function newProject(name) {
   const p = { id: uid(), name: name || '我的第一条故事', nodes: [], edges: [], view: { x: 60, y: 40, k: 1 } };
@@ -1820,7 +1904,10 @@ function initCanvas() {
   addEventListener('keydown', (e) => {
     if (isEditable(e.target) || isEditable(document.activeElement)) return; // 输入框内走系统剪贴板，不劫持
     const mod = e.ctrlKey || e.metaKey, key = e.key.toLowerCase();
-    if (mod && key === 'c' && selIds.size) { e.preventDefault(); copySelection(); }
+    if (mod && key === 'z' && e.shiftKey) { e.preventDefault(); doRedo(); }
+    else if (mod && key === 'z') { e.preventDefault(); doUndo(); }
+    else if (mod && key === 'y') { e.preventDefault(); doRedo(); }
+    else if (mod && key === 'c' && selIds.size) { e.preventDefault(); copySelection(); }
     else if (mod && key === 'v') { e.preventDefault(); pasteClipboard(); }
     else if (mod && key === 'd' && selIds.size) { e.preventDefault(); duplicateSelection(); }
     else if (mod && key === 'a') { e.preventDefault(); selIds = new Set(proj.nodes.map(n => n.id)); selId = proj.nodes[proj.nodes.length - 1]?.id || null; refreshSelClasses(); }
@@ -2025,6 +2112,9 @@ function initGrid() {
 
 // ---- 顶栏/设置 ----
 function initChrome() {
+  $('#undoBtn').onclick = doUndo;
+  $('#redoBtn').onclick = doRedo;
+  renderUndoButtons();
   $('#projectSel').addEventListener('change', (e) => {
     proj = data.projects.find(p => p.id === e.target.value);
     data.activeId = proj.id; selId = null; selIds = new Set(); save(); render();
@@ -2140,6 +2230,7 @@ async function refreshBalance() {
   proj = data.projects.find(p => p.id === data.activeId) || data.projects[0];
   data.projects.forEach(pr => pr.nodes.forEach(n => { n.generating = false; n.status = ''; ensureHistory(n); }));
   settings = await window.api.getSettings();
+  histLast = histSnapshot(); renderUndoButtons();
   initCanvas(); initChrome(); initUpdate(); initMachine(); initBatch(); initSubjects(); initIdle(); initLedger(); initTimeline(); initGrid();
   await render();
   refreshBalance();
