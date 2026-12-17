@@ -429,6 +429,96 @@ ipcMain.handle('ledger:export', async (_e, { csv, name }) => {
   return { path: r.filePath };
 });
 ipcMain.handle('shell:openExternal', (_e, url) => shell.openExternal(url));
+// 通用文本导出（音乐点清单等）
+ipcMain.handle('text:export', async (_e, { text, name }) => {
+  const ext = path.extname(name || '') || '.md';
+  const r = await dialog.showSaveDialog(win, { defaultPath: name || '导出.md', filters: [{ name: ext.slice(1).toUpperCase(), extensions: [ext.slice(1)] }] });
+  if (r.canceled || !r.filePath) return { canceled: true };
+  fs.writeFileSync(r.filePath, String(text || ''), 'utf8');
+  return { path: r.filePath };
+});
+// 时间线混音导出：本机 ffmpeg 把各段（硬切）+黑屏结尾+音乐轨（按音乐点音量自动化）
+// 混成一个 MP4。画布不内置 ffmpeg，没装就明说装法，不假装导出。
+// 音量表达式与预览口径一致：duck 压到 35%、raise 抬高、full 砸满 1.5 倍、
+// mute 抽空、fadein/fadeout 段内斜坡，黑屏段音乐为 0。
+function mixVolExpr(segments, musicVol) {
+  const terms = [];
+  for (const s of segments) {
+    const base = Math.min(1, musicVol * (s.vol != null ? s.vol : 0.6) / 0.6);
+    const a = s.start, b = s.start + s.dur, ramp = Math.min(2, s.dur / 2);
+    const inSeg = `between(t,${a.toFixed(3)},${b.toFixed(3)})`;
+    let v;
+    switch (s.mode) {
+      case 'mute': v = '0'; break;
+      case 'duck': v = (base * 0.35).toFixed(4); break;
+      case 'raise': v = base.toFixed(4); break;
+      case 'full': v = Math.min(1, base * 1.5).toFixed(4); break;
+      case 'fadein': v = `${base.toFixed(4)}*min(1,(t-${a.toFixed(3)})/${ramp.toFixed(3)})`; break;
+      case 'fadeout': v = `${base.toFixed(4)}*min(1,(${b.toFixed(3)}-t)/${ramp.toFixed(3)})`; break;
+      default: v = (base * 0.35).toFixed(4);
+    }
+    terms.push(`(${inSeg})*(${v})`);
+  }
+  return terms.length ? terms.join('+') : '0';
+}
+ipcMain.handle('timeline:exportMix', async (_e, job) => {
+  const { spawn } = require('child_process');
+  const segs = job.segments || [];
+  if (!segs.length) throw new Error('没有可导出的段');
+  const root = path.resolve(assetsDir());
+  const inside = (rel) => {
+    const t = path.resolve(root, String(rel || ''));
+    if (!t.startsWith(root + path.sep)) throw new Error('素材路径不合法：' + rel);
+    if (!fs.existsSync(t)) throw new Error('素材文件不存在：' + rel);
+    return t;
+  };
+  const segPaths = segs.map(s => inside(s.rel));
+  const musicPath = inside(job.musicRel);
+  const endSec = Math.min(30, Math.max(0, +job.endSeconds || 0));
+  const total = segs.reduce((sum, s) => sum + s.dur, 0) + endSec;
+  const r = await dialog.showSaveDialog(win, {
+    defaultPath: `${safeName(job.projectName) || '故事'}-混音版.mp4`,
+    filters: [{ name: 'MP4', extensions: ['mp4'] }],
+  });
+  if (r.canceled || !r.filePath) return { canceled: true };
+  const args = ['-y'];
+  segPaths.forEach(p => args.push('-i', p));
+  const musicIdx = segPaths.length;
+  args.push('-stream_loop', '-1', '-i', musicPath);
+  const filters = [];
+  segs.forEach((s, i) => {
+    filters.push(`[${i}:v]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,fps=30,setsar=1,trim=duration=${s.dur.toFixed(3)},setpts=PTS-STARTPTS[v${i}]`);
+    filters.push(`[${i}:a]aresample=48000,atrim=duration=${s.dur.toFixed(3)},asetpts=PTS-STARTPTS[a${i}]`);
+  });
+  let concatInputs = segs.map((s, i) => `[v${i}][a${i}]`).join('');
+  let nSeg = segs.length;
+  if (endSec > 0) {
+    filters.push(`color=c=black:s=1280x720:r=30:d=${endSec.toFixed(3)}[vend]`);
+    filters.push(`anullsrc=r=48000:cl=stereo,atrim=duration=${endSec.toFixed(3)}[aend]`);
+    concatInputs += '[vend][aend]'; nSeg++;
+  }
+  filters.push(`${concatInputs}concat=n=${nSeg}:v=1:a=1[vout][adlg]`);
+  const expr = mixVolExpr(segs, job.musicVol != null ? job.musicVol : 0.6);
+  filters.push(`[${musicIdx}:a]aresample=48000,atrim=duration=${total.toFixed(3)},asetpts=PTS-STARTPTS,volume='${expr}':eval=frame[amus]`);
+  filters.push('[adlg][amus]amix=inputs=2:duration=first:dropout_transition=0[aout]');
+  args.push('-filter_complex', filters.join(';'), '-map', '[vout]', '-map', '[aout]',
+    '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-c:a', 'aac', '-b:a', '192k',
+    '-t', total.toFixed(3), r.filePath);
+  await new Promise((resolve, reject) => {
+    const ff = spawn('ffmpeg', args, { windowsHide: true });
+    let err = '';
+    ff.stderr.on('data', d => { err += d; if (err.length > 20000) err = err.slice(-20000); });
+    ff.on('error', (e) => {
+      if (e.code === 'ENOENT') reject(new Error('本机没检测到 ffmpeg，混音导出用不了。装法：Windows 打开 PowerShell 执行 winget install ffmpeg，装完重启画布再导。预览混音不受影响。'));
+      else reject(e);
+    });
+    ff.on('close', (code) => {
+      if (code === 0) resolve();
+      else reject(new Error('ffmpeg 退出码 ' + code + '：' + err.split('\n').filter(Boolean).slice(-3).join(' | ')));
+    });
+  });
+  return { path: r.filePath };
+});
 
 // 生成：上传参考素材 -> 提交文戏/通用版 -> 轮询 -> 下载回填
 ipcMain.handle('zzai:generate', async (e, job) => {

@@ -1662,11 +1662,17 @@ function initLedger() {
   };
 }
 
-// ---- 时间线预览 ----
-// proj.timeline: {order:[nodeId], excluded:[nodeId], endLine1, endLine2, endSeconds}
-// 默认按节点名 G01.. 排序，可拖拽/上下按钮调整；段间硬切拼播，
-// 末尾黑屏结尾预览（两行字+秒数，导入全套包时自动填）。只预览不导出。
+// ---- 时间线预览 + 自动配乐 ----
+// proj.timeline: {order, excluded, endLine1, endLine2, endSeconds,
+//   musicRel, musicName, musicVol(0-1), cues:{nodeId:{mode,vol}}}
+// 音乐点 mode: duck 台词压低 / raise 空镜抬高 / fadein 进点淡入 /
+//   mute 抽空 / full 砸满 / fadeout 淡出。vol 为该段音量档位 0-1。
+// 拼播预览时音乐与段落同步（从哪段播就对齐到该段起点，音乐不够长自动循环），
+// 音量按音乐点平滑过渡；黑屏结尾音乐停。混音 MP4 导出走本机 ffmpeg，
+// 没装会明说，不假装导出。
 const timelineCfg = () => (proj.timeline && typeof proj.timeline === 'object' ? proj.timeline : (proj.timeline = {}));
+const CUE_MODES = { duck: '台词压低', raise: '空镜抬高', fadein: '进点淡入', mute: '抽空', full: '砸满', fadeout: '淡出' };
+const cueOf = (n) => ((timelineCfg().cues || {})[n.id]) || { mode: 'duck', vol: 0.6 };
 function timelineNodes() {
   const cfg = timelineCfg();
   const vids = proj.nodes.filter(n => n.kind === 'video' && n.rel);
@@ -1681,25 +1687,114 @@ function timelineNodes() {
 }
 const tlIncluded = (n) => !(timelineCfg().excluded || []).includes(n.id);
 const tlDur = (n) => (n.duration && isFinite(n.duration) ? n.duration : (n.seconds || 0));
-let tl = { playing: false, idx: -1, list: [], timer: null };
+let tl = { playing: false, idx: -1, list: [], timer: null, volTimer: null };
+// 某段在拼播中的起始秒（只算勾选段）
+function tlOffsetOf(id) {
+  let s = 0;
+  for (const n of timelineNodes().filter(tlIncluded)) { if (n.id === id) return s; s += tlDur(n); }
+  return s;
+}
+// 当前段此刻的目标音乐音量（0-1）：按音乐点+段内进度算，含淡入淡出斜坡
+function tlTargetVol(n, elapsed) {
+  const cfg = timelineCfg();
+  const master = cfg.musicVol != null ? cfg.musicVol : 0.6;
+  const cue = cueOf(n);
+  const base = master * (cue.vol != null ? cue.vol : 0.6) / 0.6; // vol 档位以 0.6 为基准
+  const dur = Math.max(0.1, tlDur(n));
+  const ramp = Math.min(2, dur / 2);
+  switch (cue.mode) {
+    case 'mute': return 0;
+    case 'duck': return Math.min(1, base * 0.35);
+    case 'raise': return Math.min(1, base);
+    case 'full': return Math.min(1, base * 1.5);
+    case 'fadein': return Math.min(1, base * Math.min(1, elapsed / ramp));
+    case 'fadeout': return Math.min(1, base * Math.min(1, Math.max(0, dur - elapsed) / ramp));
+    default: return Math.min(1, base * 0.35);
+  }
+}
+function tlMusicTick() {
+  const music = $('#tlMusic'), video = $('#tlVideo');
+  if (!music || !tl.playing) return;
+  if (tl.idx >= tl.list.length) { // 黑屏：音乐停（快速淡出后暂停）
+    music.volume = Math.max(0, music.volume - 0.08);
+    if (music.volume <= 0.01) music.pause();
+    return;
+  }
+  const n = nodeById(tl.list[tl.idx]);
+  if (!n) return;
+  const target = tlTargetVol(n, video.currentTime || 0);
+  // 平滑逼近，避免音量跳变（抽空/砸满也带 0.5 秒左右过渡）
+  music.volume += (target - music.volume) * (target < music.volume ? 0.35 : 0.18); // 抽空/压低要快，抬高放慢
+  if (Math.abs(target - music.volume) < 0.005) music.volume = target;
+}
+async function tlMusicStart(fromId) {
+  const cfg = timelineCfg(), music = $('#tlMusic');
+  clearInterval(tl.volTimer);
+  if (!cfg.musicRel) return;
+  const url = await assetUrl(cfg.musicRel);
+  if (music.dataset.rel !== cfg.musicRel) { music.src = url; music.dataset.rel = cfg.musicRel; }
+  const seek = () => {
+    const off = tlOffsetOf(fromId);
+    if (music.duration && isFinite(music.duration) && music.duration > 0) music.currentTime = off % music.duration;
+    else music.currentTime = off;
+  };
+  if (music.readyState >= 1) seek(); else music.addEventListener('loadedmetadata', seek, { once: true });
+  music.volume = 0;
+  music.play().catch(() => {});
+  tl.volTimer = setInterval(tlMusicTick, 100);
+}
+function tlMusicStop() {
+  clearInterval(tl.volTimer); tl.volTimer = null;
+  const music = $('#tlMusic');
+  if (music) music.pause();
+}
 function renderTimeline() {
   const cfg = timelineCfg();
   $('#tlEnd1').value = cfg.endLine1 || '';
   $('#tlEnd2').value = cfg.endLine2 || '';
   $('#tlEndSec').value = cfg.endSeconds || 7;
+  $('#tlMusicName').textContent = cfg.musicRel
+    ? '已选：' + (cfg.musicName || cfg.musicRel)
+    : '还没选音乐：把音乐文件拖进这个面板，或从画布音频节点选';
+  const volPct = Math.round((cfg.musicVol != null ? cfg.musicVol : 0.6) * 100);
+  $('#tlMusicVol').value = volPct;
+  $('#tlMusicVolVal').textContent = volPct + '%';
+  const nodeSel = $('#tlMusicNode');
+  const audNodes = proj.nodes.filter(n => n.kind === 'audio' && n.rel);
+  nodeSel.innerHTML = '<option value="">从音频节点选…</option>' +
+    audNodes.map(n => `<option value="${n.id}">${esc(n.title)}</option>`).join('');
   const nodes = timelineNodes();
   const box = $('#tlRows');
   box.innerHTML = '';
   if (!nodes.length) box.innerHTML = '<div class="histEmpty">还没有已生成的视频段。生成后各段会出现在这里拼播预览。</div>';
   nodes.forEach((n, i) => {
+    const cue = cueOf(n);
     const row = document.createElement('div');
     row.className = 'tlRow' + (tl.playing && tl.list[tl.idx] === n.id ? ' playing' : '');
     row.draggable = true; row.dataset.id = n.id;
     row.innerHTML = `<input type="checkbox" class="tInc" ${tlIncluded(n) ? 'checked' : ''}>
       <span class="tTitle">${esc(n.title)}</span>
       <span class="tMeta">第${(n.history || []).length}版 · ${tlDur(n).toFixed(1)}秒</span>
+      <span class="tCueLab">音乐点</span>
+      <select class="tCue">${Object.entries(CUE_MODES).map(([k, v]) =>
+        `<option value="${k}" ${cue.mode === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+      <input type="range" class="tCueVol" min="0" max="100" value="${Math.round((cue.vol != null ? cue.vol : 0.6) * 100)}" title="该段音乐音量档位">
+      <span class="tCueVal">${Math.round((cue.vol != null ? cue.vol : 0.6) * 100)}%</span>
       <span class="spacer"></span>
       <button class="tPlay">▶ 从这段播</button><button class="tUp">↑</button><button class="tDown">↓</button>`;
+    const setCue = (patch) => {
+      cfg.cues = cfg.cues || {};
+      cfg.cues[n.id] = { ...cueOf(n), ...patch };
+      save();
+    };
+    row.querySelector('.tCue').addEventListener('change', (e) => setCue({ mode: e.target.value }));
+    row.querySelector('.tCueVol').addEventListener('input', (e) => {
+      row.querySelector('.tCueVal').textContent = e.target.value + '%';
+      setCue({ vol: e.target.value / 100 });
+    });
+    // 拖行排序时别让滑杆/下拉触发行拖拽
+    row.querySelectorAll('select,input,button').forEach(el =>
+      el.addEventListener('pointerdown', () => { row.draggable = false; setTimeout(() => row.draggable = true, 300); }));
     row.querySelector('.tInc').addEventListener('change', (e) => {
       cfg.excluded = (cfg.excluded || []).filter(x => x !== n.id);
       if (!e.target.checked) cfg.excluded.push(n.id);
@@ -1730,6 +1825,37 @@ function renderTimeline() {
   const total = nodes.filter(tlIncluded).reduce((s, n) => s + tlDur(n), 0) + (+cfg.endSeconds || 7);
   $('#tlTotal').textContent = `拼播总时长约 ${total.toFixed(1)} 秒（段 ${nodes.filter(tlIncluded).length} 个 + 黑屏 ${+cfg.endSeconds || 7} 秒）`;
 }
+// 一键配乐模板：开场淡入→冲突抽空→推进压低→空镜抬高→高潮砸满→金句抽空→收尾淡出
+// 8 段按定版位置套；段数不同时按比例映射到同一条情绪曲线。
+function tlApplyCueTemplate() {
+  const cfg = timelineCfg();
+  const nodes = timelineNodes().filter(tlIncluded);
+  if (!nodes.length) { toast('没有可套模板的段（先生成并勾选）'); return; }
+  const curve8 = ['fadein', 'mute', 'duck', 'duck', 'raise', 'full', 'mute', 'fadeout'];
+  cfg.cues = cfg.cues || {};
+  nodes.forEach((n, i) => {
+    const pos = nodes.length === 1 ? 0 : Math.round(i * 7 / (nodes.length - 1));
+    cfg.cues[n.id] = { mode: curve8[pos], vol: cueOf(n).vol != null ? cueOf(n).vol : 0.6 };
+  });
+  save(); renderTimeline();
+  toast(`配乐模板已套到 ${nodes.length} 段：开场淡入→冲突抽空→推进压低→空镜抬高→高潮砸满→金句抽空→收尾淡出，黑屏停`);
+}
+function tlCueListText() {
+  const cfg = timelineCfg();
+  const nodes = timelineNodes().filter(tlIncluded);
+  let t = 0;
+  const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  const lines = [`# ${proj.name} 音乐点清单`, '',
+    `音乐：${cfg.musicName || cfg.musicRel || '（未选）'} · 总音量 ${Math.round((cfg.musicVol != null ? cfg.musicVol : 0.6) * 100)}%`, ''];
+  for (const n of nodes) {
+    const cue = cueOf(n), d = tlDur(n);
+    lines.push(`- ${fmt(t)}–${fmt(t + d)} ${n.title}（${d.toFixed(1)}秒）音乐点：${CUE_MODES[cue.mode] || cue.mode} · 音量档位 ${Math.round((cue.vol != null ? cue.vol : 0.6) * 100)}%`);
+    t += d;
+  }
+  lines.push(`- ${fmt(t)}–${fmt(t + (+cfg.endSeconds || 7))} 黑屏结尾（${+cfg.endSeconds || 7}秒）音乐：停`);
+  lines.push('', '口径：台词压低=音乐让出台词；空镜抬高=无台词段音乐抬起；抽空=金句/冲突段音乐全停；砸满=高潮段音乐拉满。');
+  return lines.join('\n');
+}
 async function tlPlayFrom(startId) {
   const list = timelineNodes().filter(tlIncluded);
   if (!list.length) { toast('没有可拼播的段（先生成，或勾选要播的段）'); return; }
@@ -1737,12 +1863,13 @@ async function tlPlayFrom(startId) {
   tl.list = list.map(n => n.id);
   tl.idx = Math.max(0, tl.list.indexOf(startId));
   tl.playing = true;
+  await tlMusicStart(tl.list[tl.idx]);
   await tlPlayCurrent();
 }
 async function tlPlayCurrent() {
   const cfg = timelineCfg();
   const video = $('#tlVideo'), card = $('#tlEndCard');
-  if (tl.idx >= tl.list.length) { // 黑屏结尾
+  if (tl.idx >= tl.list.length) { // 黑屏结尾，音乐停
     video.pause(); video.removeAttribute('src'); video.load();
     $('#tlEndLine1').textContent = cfg.endLine1 || '';
     $('#tlEndLine2').textContent = cfg.endLine2 || '';
@@ -1755,7 +1882,7 @@ async function tlPlayCurrent() {
   const n = nodeById(tl.list[tl.idx]);
   if (!n) { tl.idx++; return tlPlayCurrent(); }
   card.classList.add('hidden');
-  $('#tlNow').textContent = `${n.title}（${tl.idx + 1}/${tl.list.length}）`;
+  $('#tlNow').textContent = `${n.title}（${tl.idx + 1}/${tl.list.length}）· 音乐：${CUE_MODES[cueOf(n).mode] || ''}`;
   video.src = await assetUrl(n.rel);
   renderTimeline();
   video.play().catch(() => {});
@@ -1763,11 +1890,25 @@ async function tlPlayCurrent() {
 function tlStop() {
   tl.playing = false; tl.idx = -1;
   clearTimeout(tl.timer);
+  tlMusicStop();
   const video = $('#tlVideo');
   if (video) { video.pause(); }
   $('#tlEndCard')?.classList.add('hidden');
-  $('#tlNow').textContent = '';
+  const now = $('#tlNow'); if (now) now.textContent = '';
   if (!$('#timelinePanel').classList.contains('hidden')) renderTimeline();
+}
+async function tlSetMusicFile(file) {
+  if (!file) return;
+  if (!/^audio\//.test(file.type || '') && !/\.(mp3|wav|m4a|aac|ogg|flac)$/i.test(file.name)) {
+    toast('这不是音频文件，音乐轨只收 mp3/wav/m4a 等音频'); return;
+  }
+  const srcPath = window.api.getPathForFile(file);
+  if (!srcPath) { toast('拿不到这个文件的本地路径，换个方式：点「选本地音乐」'); return; }
+  const r = await window.api.importAsset({ srcPath, projectId: proj.id, nodeId: 'bgm-' + uid() });
+  const cfg = timelineCfg();
+  cfg.musicRel = r.rel; cfg.musicName = r.fileName || file.name;
+  save(); renderTimeline();
+  toast('音乐已挂上：' + cfg.musicName + '。套个模板或逐段设音乐点，然后从头拼播听混音');
 }
 function initTimeline() {
   $('#timelineBtn').onclick = () => { $('#timelinePanel').classList.remove('hidden'); renderTimeline(); };
@@ -1775,7 +1916,10 @@ function initTimeline() {
   $('#timelinePanel').addEventListener('pointerdown', (e) => { if (e.target.id === 'timelinePanel') { tlStop(); $('#timelinePanel').classList.add('hidden'); } });
   $('#tlPlay').onclick = () => tlPlayFrom(null);
   $('#tlStop').onclick = tlStop;
-  $('#tlVideo').addEventListener('ended', () => { if (tl.playing) { tl.idx++; tlPlayCurrent(); } });
+  const video = $('#tlVideo');
+  video.addEventListener('ended', () => { if (tl.playing) { tl.idx++; tlPlayCurrent(); } });
+  video.addEventListener('pause', () => { if (tl.playing && !video.ended) $('#tlMusic').pause(); });
+  video.addEventListener('play', () => { if (tl.playing && timelineCfg().musicRel) $('#tlMusic').play().catch(() => {}); });
   const bindEnd = (id, key, num) => $(id).addEventListener('input', (e) => {
     timelineCfg()[key] = num ? Math.min(30, Math.max(1, +e.target.value || 7)) : e.target.value;
     save(); renderTimelineTotalOnly();
@@ -1787,6 +1931,66 @@ function initTimeline() {
     $('#tlTotal').textContent = `拼播总时长约 ${total.toFixed(1)} 秒（段 ${nodes.length} 个 + 黑屏 ${+cfg.endSeconds || 7} 秒）`;
   };
   bindEnd('#tlEnd1', 'endLine1'); bindEnd('#tlEnd2', 'endLine2'); bindEnd('#tlEndSec', 'endSeconds', true);
+  // 音乐轨：拖入 / 选文件 / 从音频节点选 / 清除 / 总音量
+  const bar = $('#tlMusicBar');
+  bar.addEventListener('dragover', (e) => { e.preventDefault(); bar.classList.add('dragover'); });
+  bar.addEventListener('dragleave', () => bar.classList.remove('dragover'));
+  bar.addEventListener('drop', (e) => {
+    e.preventDefault(); bar.classList.remove('dragover');
+    tlSetMusicFile(e.dataTransfer.files && e.dataTransfer.files[0]);
+  });
+  $('#timelinePanel').addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); });
+  $('#timelinePanel').addEventListener('drop', (e) => {
+    if (e.target.closest('#tlMusicBar')) return;
+    if (e.dataTransfer.files && e.dataTransfer.files.length) { e.preventDefault(); tlSetMusicFile(e.dataTransfer.files[0]); }
+  });
+  $('#tlMusicFile').addEventListener('change', (e) => { tlSetMusicFile(e.target.files[0]); e.target.value = ''; });
+  $('#tlMusicNode').addEventListener('change', (e) => {
+    const n = nodeById(e.target.value);
+    if (!n || !n.rel) return;
+    const cfg = timelineCfg();
+    cfg.musicRel = n.rel; cfg.musicName = n.title;
+    save(); renderTimeline();
+    toast('音乐已挂上（音频节点）：' + n.title);
+  });
+  $('#tlMusicClear').onclick = () => {
+    const cfg = timelineCfg();
+    cfg.musicRel = ''; cfg.musicName = '';
+    tlMusicStop(); save(); renderTimeline();
+  };
+  $('#tlMusicVol').addEventListener('input', (e) => {
+    timelineCfg().musicVol = e.target.value / 100;
+    $('#tlMusicVolVal').textContent = e.target.value + '%';
+    save();
+  });
+  $('#tlCueTemplate').onclick = tlApplyCueTemplate;
+  $('#tlCueExport').onclick = async () => {
+    const r = await window.api.exportText({ text: tlCueListText(), name: `${proj.name}-音乐点清单.md` });
+    if (!r.canceled) toast('音乐点清单已导出到 ' + r.path);
+  };
+  $('#tlMixExport').onclick = async () => {
+    const cfg = timelineCfg();
+    const nodes = timelineNodes().filter(tlIncluded);
+    if (!nodes.length) { toast('没有可导出的段（先生成并勾选）'); return; }
+    if (!cfg.musicRel) { toast('还没选音乐，先把音乐拖进音乐轨'); return; }
+    const btn = $('#tlMixExport'); btn.disabled = true; btn.textContent = '混音导出中…';
+    try {
+      let t = 0;
+      const segs = nodes.map(n => {
+        const cue = cueOf(n), d = tlDur(n);
+        const s = { rel: n.rel, title: n.title, start: t, dur: d, mode: cue.mode, vol: cue.vol != null ? cue.vol : 0.6 };
+        t += d; return s;
+      });
+      const r = await window.api.exportMix({
+        projectName: proj.name, segments: segs, musicRel: cfg.musicRel,
+        musicVol: cfg.musicVol != null ? cfg.musicVol : 0.6,
+        endSeconds: +cfg.endSeconds || 7,
+      });
+      if (!r.canceled) toast('混音 MP4 已导出到 ' + r.path);
+    } catch (err) {
+      toast('混音导出失败：' + (err.message || err), 6000);
+    } finally { btn.disabled = false; btn.textContent = '导出混音 MP4'; }
+  };
 }
 
 // ---- 画布交互 ----

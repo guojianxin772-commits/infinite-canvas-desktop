@@ -181,6 +181,17 @@ select,input,textarea{background:#1a1a1a;color:#f2f2f2;border:1px solid #333;bor
 .tlRow .tTitle{font-weight:700;min-width:56px}
 .tlRow .tMeta{color:#9a9a9a}
 .tlRow button{padding:2px 9px;font-size:12px}
+#tlMusicBar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:#1a1a1a;border:1px dashed #3a5a7a;border-radius:10px;padding:9px 12px;font-size:13px;color:#bfbfbf}
+#tlMusicBar.dragover{border-color:#2ea8ff;background:#16222e}
+.tlMusicTitle{font-weight:700;color:#7fd0ff}
+#tlMusicName{color:#9a9a9a;max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tlMusicFile{cursor:pointer;border:1px solid #444;border-radius:7px;padding:3px 10px;background:#2a2a2a;color:#eee}
+.tlMusicFile:hover{border-color:#2ea8ff}
+#tlMusicVol{width:90px;vertical-align:middle}
+.tlRow .tCue{background:#232323;color:#eee;border:1px solid #444;border-radius:7px;padding:2px 4px;font-size:12px}
+.tlRow .tCueVol{width:76px;vertical-align:middle}
+.tlRow .tCueVal{color:#9a9a9a;font-size:12px;min-width:34px}
+.tlRow .tCueLab{color:#7fd0ff;font-size:12px}
 
 #gridPanel{position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;z-index:60}
 #gridPanel.hidden{display:none}

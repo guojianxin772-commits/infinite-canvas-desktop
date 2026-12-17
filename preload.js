@@ -24,6 +24,8 @@ contextBridge.exposeInMainWorld('api', {
   saveDataUrl: (a) => ipcRenderer.invoke('asset:saveDataUrl', a),
   autodlRequery: (job) => ipcRenderer.invoke('autodl:requery', job),
   exportLedger: (a) => ipcRenderer.invoke('ledger:export', a),
+  exportText: (a) => ipcRenderer.invoke('text:export', a),
+  exportMix: (a) => ipcRenderer.invoke('timeline:exportMix', a),
   onProgress: (cb) => ipcRenderer.on('gen:progress', (_e, m) => cb(m)),
   getPathForFile: (f) => { try { return webUtils.getPathForFile(f); } catch { return f.path || ''; } },
   updateInfo: () => ipcRenderer.invoke('update:info'),

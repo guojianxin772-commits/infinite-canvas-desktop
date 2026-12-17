@@ -101,7 +101,7 @@
 <div id="timelinePanel" class="hidden">
   <div class="panel">
     <div class="histHead"><h3>时间线预览</h3><span class="spacer"></span>
-      <span class="histTip">段间硬切拼播 · 只预览不导出，组装仍进剪映</span>
+      <span class="histTip">段间硬切拼播 · 音乐轨自动配乐预览混音 · 混音导出需本机 ffmpeg</span>
       <button id="tlClose">关闭</button></div>
     <div id="tlStage">
       <video id="tlVideo" controls playsinline></video>
@@ -112,6 +112,19 @@
       <button id="tlPlay" class="primary">▶ 从头拼播</button>
       <button id="tlStop">停止</button>
       <span id="tlTotal"></span>
+    </div>
+    <div id="tlMusicBar">
+      <span class="tlMusicTitle">🎵 音乐轨</span>
+      <span id="tlMusicName">还没选音乐：把音乐文件拖进这个面板，或从画布音频节点选</span>
+      <select id="tlMusicNode" title="从画布音频节点选音乐"><option value="">从音频节点选…</option></select>
+      <label class="tlMusicFile">选本地音乐<input id="tlMusicFile" type="file" accept="audio/*" hidden></label>
+      <button id="tlMusicClear">清除</button>
+      <label>总音量 <input id="tlMusicVol" type="range" min="0" max="100" value="60"></label>
+      <span id="tlMusicVolVal">60%</span>
+      <button id="tlCueTemplate" class="primary" title="开场淡入→冲突抽空→推进压低→空镜抬高→高潮砸满→金句抽空→收尾淡出→黑屏停">一键套配乐模板</button>
+      <button id="tlCueExport">导出音乐点清单</button>
+      <button id="tlMixExport" title="用本机 ffmpeg 把各段+黑屏+音乐混成一个 MP4（没装 ffmpeg 会明说）">导出混音 MP4</button>
+      <audio id="tlMusic" loop preload="auto"></audio>
     </div>
     <div id="tlRows"></div>
     <div class="subjNew">
