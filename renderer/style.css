@@ -107,3 +107,17 @@ select,input,textarea{background:#1a1a1a;color:#f2f2f2;border:1px solid #333;bor
 .cmpGrid figure{margin:0}
 .cmpGrid video{width:100%;aspect-ratio:16/9;object-fit:contain;background:#000;border-radius:8px;display:block}
 .cmpGrid figcaption{text-align:center;color:#bfbfbf;font-size:12px;padding-top:6px}
+
+/* 顶栏机器状态（AutoDL 开关） */
+#machineBox{display:flex;align-items:center;gap:7px;background:#1f1f1f;border:1px solid #333;border-radius:999px;padding:3px 6px 3px 12px;font-size:13px;white-space:nowrap}
+.mdot{width:10px;height:10px;border-radius:50%;background:#666;flex:none}
+.mdot.gray{background:#666}
+.mdot.yellow{background:#ffc93d;box-shadow:0 0 6px rgba(255,201,61,.8)}
+.mdot.green{background:#4ade80;box-shadow:0 0 6px rgba(74,222,128,.8)}
+.mdot.red{background:#ff6b6b}
+#machineText{color:#d6d6d6}
+#machinePowerBtn{border-radius:999px;padding:3px 14px;font-weight:600}
+#machinePowerBtn.on{background:#4ade80;color:#0b2a16;border:none}
+#machinePowerBtn.off{background:#3a3a3a;color:#f2f2f2}
+#genMachine{display:flex;gap:10px;align-items:center;background:#1a1a1a;border:1px solid #333;border-radius:10px;padding:8px 12px;margin:6px 0;font-size:13px;color:#d6d6d6}
+#autodlResult{font-size:13px;color:#7dd87d}

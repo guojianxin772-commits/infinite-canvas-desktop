@@ -1,31 +1,31 @@
 {
-  "version": "1.1.0",
+  "version": "1.2.0",
   "commit": "508c58a7096535eab9a695e2ef6d20485db54c03",
-  "notes": "下载自动编号：视频/图片/音频下载文件名自动带全局递增编号（节点名-第X版-001.mp4），重启不重置、同名不覆盖，设置里可看当前编号并重置。",
+  "notes": "接入AutoDL机器H3：顶栏常驻机器状态（灰/黄/绿）+开机/关机按钮+运行时长与费用实时显示，生成器可选机器H3走自己算力（¥1.88/小时），开关二次确认、绝不自动开机。",
   "files": [
     {
       "path": "main.js",
-      "sha256": "cbeea5bfe08a1acaf5b33a1eac4a1d4e99ab398d9bfe6163e68dd6fbf2e7c7c2"
+      "sha256": "c26b40356dd1aea01e1398f07778466d364837003af74427e1ed83ed6e3bf423"
     },
     {
       "path": "preload.js",
-      "sha256": "8e1dfd8e3ce198b82d86170c7c15b80f92377e3f67974838803f0f18f088e878"
+      "sha256": "c70ab893ce07c053667c980b562fd52c33fdbcd6ac3379c84a88a4d5c323fbc0"
     },
     {
       "path": "package.json",
-      "sha256": "01981ebee24491b4ae8103a646cb6576fe9ad73ff3638d3ab07e11527818f35d"
+      "sha256": "312541ca1a2144c82e975015225fdbba5a54880013022354d6dcbff222a1ac80"
     },
     {
       "path": "renderer/index.html",
-      "sha256": "4e40e2b612ba89c5435a22f890ae0780723c4e8fd99bdf1b9b6d03363fe36277"
+      "sha256": "0fab0b1f04f41062d281a1018cc3e7f836347e2cdda6dbce08ec5c3fd0f3b471"
     },
     {
       "path": "renderer/style.css",
-      "sha256": "df097aca2635f2c21281ecbc6898d19265525c06601a85cf817bd144ce443d62"
+      "sha256": "3222d30bd34b48b9dfaad522fa35bfe162363797db9845a3e70c03f00e28e3ba"
     },
     {
       "path": "renderer/app.js",
-      "sha256": "f789d161358e26f5eac8f20c8ed33305c23bf7009ca07b85a4eb45b919bcdb82"
+      "sha256": "643fa214dbeb0d053d2c99c833e8bdd54df345c4f880c450a26eece5324041fa"
     }
   ]
 }

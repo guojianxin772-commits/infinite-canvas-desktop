@@ -136,6 +136,36 @@ function createWindow() {
         const r = await win.webContents.executeJavaScript(`(async()=>{ await window.api.saveSettings({zzaiKey:'sk-test'}); try { return 'BAL_OK '+JSON.stringify(await window.api.balance()); } catch(e){ return 'BAL_ERR '+e.message; } })()`);
         console.log('TEST_RESULT:', r);
       }
+      if (process.env.CANVAS_TEST_AUTODL) {
+        // 桩测试：假 Token 报错透传 -> 关机状态 -> 开机 -> 机器生成回填 -> 关机
+        const dir = path.join(assetsDir(), 'testproj');
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, 'f01.png'), Buffer.from([137, 80, 78, 71]));
+        fs.writeFileSync(path.join(dir, 'board.png'), Buffer.from([137, 80, 78, 71]));
+        fs.writeFileSync(path.join(dir, 'voice.mp3'), Buffer.from([73, 68, 51]));
+        const r = await win.webContents.executeJavaScript(`(async()=>{
+          const out = [];
+          await window.api.saveSettings({autodlToken:'bad-token', instanceId:'pro-79019c264c72'});
+          try { await window.api.autodlStatus(); out.push('BADTOKEN_NOERR'); }
+          catch(e){ out.push('BADTOKEN_ERR:'+e.message); }
+          await window.api.saveSettings({autodlToken:'good-token'});
+          let s = await window.api.autodlStatus(); out.push('STATUS1:'+s.status);
+          try { await window.api.autodlGenerate({nodeId:'n1',projectId:'testproj',prompt:'x',seconds:12,ratio:'16:9',images:[],audios:[]}); out.push('GEN_OFF_NOERR'); }
+          catch(e){ out.push('GEN_OFF_ERR:'+e.message); }
+          let p = await window.api.autodlPowerOn(); out.push('POWERON:'+p.status);
+          s = await window.api.autodlStatus(); out.push('STATUS2:'+s.status+'/ready='+s.comfyReady+'/gpu='+s.gpu+'/elapsed>0='+(s.elapsedSec>0)+'/cost='+s.costYuan);
+          const g = await window.api.autodlGenerate({nodeId:'n1',projectId:'testproj',prompt:'<Picture 1> test (S1) says hi',seconds:12,ratio:'16:9',images:['testproj/f01.png','testproj/board.png'],audios:['testproj/voice.mp3']});
+          out.push('GEN_OK:'+g.taskId+'/'+g.rel+'/usage='+JSON.stringify(g.usage));
+          await refreshMachine();
+          const off = await window.api.autodlPowerOff({}); out.push('POWEROFF:'+(off.needsConfirm?'needsConfirm':off.status));
+          s = await window.api.autodlStatus(); out.push('STATUS3:'+s.status);
+          out.push('TOPBAR:'+document.querySelector('#machineText').textContent);
+          return out.join('\\n');
+        })()`);
+        console.log('TEST_AUTODL:\\n' + r);
+        const img2 = await win.webContents.capturePage();
+        fs.writeFileSync(process.env.CANVAS_SMOKE.replace(/\.png$/, '-autodl.png'), img2.toPNG());
+      }
       const txt = await win.webContents.executeJavaScript('document.body.innerText.slice(0,500)');
       console.log('SMOKE_TEXT:', txt.replace(/\n/g, ' | '));
       app.quit();
@@ -298,14 +328,20 @@ app.on('window-all-closed', () => app.quit());
 
 ipcMain.handle('data:load', () => loadData());
 ipcMain.handle('data:save', (_e, d) => { saveData(d); return true; });
-ipcMain.handle('settings:get', () => { const k = loadKeys(); return { zzaiKeySet: !!k.zzai, autodlTokenSet: !!k.autodl }; });
+ipcMain.handle('settings:get', () => { const k = loadKeys(); const a = loadAutodlCfg(); return { zzaiKeySet: !!k.zzai, autodlTokenSet: !!k.autodl, instanceId: a.instanceId, manualComfyUrl: a.manualComfyUrl }; });
 ipcMain.handle('settings:save', (_e, s) => {
   const k = loadKeys();
   if (s.zzaiKey) k.zzai = enc(s.zzaiKey.trim());
   if (s.zzaiKey === null) delete k.zzai;
-  if (s.autodlToken) k.autodl = enc(s.autodlToken.trim());
+  // Token 清洗：去掉空格/引号（粘贴常带），只存加密版，永不回显
+  if (s.autodlToken) k.autodl = enc(s.autodlToken.replace(/[\s"']/g, ''));
+  if (s.autodlToken === null) delete k.autodl;
   saveKeys(k);
-  return { zzaiKeySet: !!k.zzai, autodlTokenSet: !!k.autodl };
+  const a = loadAutodlCfg();
+  if (typeof s.instanceId === 'string' && s.instanceId.trim()) a.instanceId = s.instanceId.trim();
+  if (typeof s.manualComfyUrl === 'string') a.manualComfyUrl = s.manualComfyUrl.trim().replace(/\/$/, '');
+  saveAutodlCfg(a);
+  return { zzaiKeySet: !!k.zzai, autodlTokenSet: !!k.autodl, instanceId: a.instanceId, manualComfyUrl: a.manualComfyUrl };
 });
 ipcMain.handle('zzai:balance', async () => {
   const j = await zzaiFetch('/api/usage/wallet/', {}, 30000, 2);
@@ -428,4 +464,375 @@ ipcMain.handle('zzai:requery', async (_e, job) => {
     throw new Error('ZZAI 生成失败：' + (d.error?.message || d.fail_reason || d.message || status));
   }
   return { done: false, status: d.status || 'IN_PROGRESS' };
+});
+
+// ================= AutoDL 纯算力机器 H3 通道 =================
+// 实例 pro-79019c264c72（ZEALMAN H3，4090D，¥1.88/小时），6006=ComfyUI。
+// 规矩：绝不自动开机；开机/关机只由用户在画布里点（二次确认在前端）；
+// 关机前查 ComfyUI 队列，有任务先警告；不清队列、不重启服务。
+// Token 只在主进程用，snapshot 里的密码等敏感字段绝不回传前端/不落日志。
+const AUTODL_BASE = process.env.CANVAS_AUTODL_BASE || 'https://www.autodl.art';
+const AUTODL_RATE = 1.88; // 元/小时
+const autodlCfgFile = () => path.join(dataDir(), 'autodl.json');
+function loadAutodlCfg() {
+  try { const a = JSON.parse(fs.readFileSync(autodlCfgFile(), 'utf8')); return { instanceId: a.instanceId || 'pro-79019c264c72', manualComfyUrl: a.manualComfyUrl || '' }; }
+  catch { return { instanceId: 'pro-79019c264c72', manualComfyUrl: '' }; }
+}
+function saveAutodlCfg(a) { fs.mkdirSync(dataDir(), { recursive: true }); fs.writeFileSync(autodlCfgFile(), JSON.stringify(a)); }
+const getAutodlToken = () => dec(loadKeys().autodl || '');
+// 机器状态缓存：comfyUrl 只存主进程；startedAt 用于顶栏时长/费用
+let machine = { status: 'unknown', startedAt: 0, comfyUrl: '', comfyReady: false, gpu: '', checkedAt: 0 };
+
+async function autodlFetch(p, { method = 'GET', query = null, body = null } = {}, timeoutMs = 30000) {
+  const token = getAutodlToken();
+  if (!token) throw new Error('还没填 AutoDL Token，去右上角「设置」里填（控制台 → 账号 → 设置 → 开发者Token）。');
+  const url = AUTODL_BASE + p + (query ? '?' + new URLSearchParams(query) : '');
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const r = await doFetch(url, {
+      method, signal: ctrl.signal,
+      headers: { Authorization: token, 'Content-Type': 'application/json', 'User-Agent': 'canvas-desktop/' + currentVersion() },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const text = await r.text();
+    let j = null; try { j = JSON.parse(text); } catch {}
+    if (!r.ok || (j && j.code && j.code !== 'Success')) {
+      const msg = (j && (j.msg || j.message)) || text.slice(0, 400);
+      throw new Error(`AutoDL 接口报错（HTTP ${r.status}${j?.code ? ' ' + j.code : ''}）：${msg}`);
+    }
+    return j;
+  } catch (e) {
+    if (e.name === 'AbortError') throw new Error(`连 AutoDL 超时（${timeoutMs / 1000} 秒没响应），检查网络/代理后重试。`);
+    if (/AutoDL 接口报错|还没填/.test(e.message)) throw e;
+    throw new Error('连不上 AutoDL（网络/代理问题）：' + e.message);
+  } finally { clearTimeout(t); }
+}
+// snapshot/status 必须 GET 查询参数（文档写 body，实测 body 报 RequestParameterIsWrong）
+async function autodlStatusRaw() {
+  const { instanceId } = loadAutodlCfg();
+  const j = await autodlFetch('/api/v1/adl_dev/dev/instance/pro/status', { query: { instance_uuid: instanceId } });
+  return String(j.data || 'unknown');
+}
+async function autodlSnapshotComfyUrl() {
+  const { instanceId, manualComfyUrl } = loadAutodlCfg();
+  if (process.env.CANVAS_COMFY_BASE) return process.env.CANVAS_COMFY_BASE.replace(/\/$/, '');
+  if (manualComfyUrl) return manualComfyUrl;
+  const j = await autodlFetch('/api/v1/adl_dev/dev/instance/pro/snapshot', { query: { instance_uuid: instanceId } });
+  const d = j.data || {};
+  const domain = d.service_6006_domain || '';
+  if (!domain) throw new Error('snapshot 里没拿到 6006 地址（机器可能还没就绪），稍后再试，或在设置里填手动地址兜底。');
+  // 只取域名拼地址，其余字段（含密码）不保存不回传
+  return 'https://' + domain.replace(/^https?:\/\//, '').replace(/\/$/, '');
+}
+async function autodlStartedAt() {
+  try {
+    const { instanceId } = loadAutodlCfg();
+    const j = await autodlFetch('/api/v1/adl_dev/dev/instance/pro/list', { method: 'POST', body: { page_index: 1, page_size: 50 } });
+    const item = (j.data?.list || []).find(x => x.uuid === instanceId);
+    const t = item?.started_at?.Time;
+    const ms = t ? Date.parse(t) : 0;
+    return ms > 0 ? ms : 0;
+  } catch { return 0; }
+}
+async function comfyFetch(p, opts = {}, timeoutMs = 60000) {
+  if (!machine.comfyUrl) machine.comfyUrl = await autodlSnapshotComfyUrl();
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const r = await doFetch(machine.comfyUrl + p, { ...opts, signal: ctrl.signal, headers: { 'User-Agent': 'canvas-desktop/' + currentVersion(), ...(opts.headers || {}) } });
+    return r;
+  } catch (e) {
+    if (e.name === 'AbortError') throw new Error(`连机器 ComfyUI 超时（${timeoutMs / 1000} 秒），机器可能还在启动，稍后再试。`);
+    throw new Error('连不上机器 ComfyUI（6006）：' + e.message);
+  } finally { clearTimeout(t); }
+}
+async function comfyJson(p, opts = {}, timeoutMs = 60000) {
+  const r = await comfyFetch(p, opts, timeoutMs);
+  const text = await r.text();
+  let j = null; try { j = JSON.parse(text); } catch {}
+  if (!r.ok) throw new Error(`ComfyUI 报错（HTTP ${r.status}）：${(j && (j.error?.message || j.error || j.message)) ? JSON.stringify(j.error?.message || j.error || j.message).slice(0, 600) : text.slice(0, 600)}`);
+  return j;
+}
+async function probeComfy() {
+  try {
+    const j = await comfyJson('/system_stats', {}, 10000);
+    machine.comfyReady = true;
+    machine.gpu = j.devices?.[0]?.name || '';
+    return true;
+  } catch { machine.comfyReady = false; return false; }
+}
+async function refreshMachine() {
+  const status = await autodlStatusRaw();
+  machine.status = status; machine.checkedAt = Date.now();
+  if (status === 'running') {
+    if (!machine.startedAt) machine.startedAt = await autodlStartedAt() || Date.now();
+    if (!machine.comfyUrl) { try { machine.comfyUrl = await autodlSnapshotComfyUrl(); } catch {} }
+    if (machine.comfyUrl) await probeComfy();
+  } else {
+    machine.comfyReady = false;
+    if (status === 'stopped' || status === 'shutdown') { machine.startedAt = 0; machine.comfyUrl = ''; }
+  }
+  return machineView();
+}
+function machineView() {
+  const elapsedSec = machine.status === 'running' && machine.startedAt ? Math.max(0, Math.floor((Date.now() - machine.startedAt) / 1000)) : 0;
+  return {
+    status: machine.status, comfyReady: machine.comfyReady, gpu: machine.gpu,
+    startedAt: machine.startedAt, elapsedSec,
+    costYuan: +(elapsedSec / 3600 * AUTODL_RATE).toFixed(2), rate: AUTODL_RATE,
+    instanceId: loadAutodlCfg().instanceId, tokenSet: !!getAutodlToken(),
+  };
+}
+ipcMain.handle('autodl:status', async () => {
+  if (!getAutodlToken()) return { ...machineView(), status: 'no-token' };
+  return refreshMachine();
+});
+ipcMain.handle('autodl:test', async () => {
+  const v = await refreshMachine(); // 只查状态/地址，不开机不计费
+  return { ...v, message: v.status === 'running'
+    ? (v.comfyReady ? `连接正常：机器运行中，ComfyUI 就绪${v.gpu ? '（' + v.gpu + '）' : ''}` : '机器运行中，但 ComfyUI 还没就绪（启动中），稍等再测')
+    : `连接正常：机器当前状态 ${v.status}（测试不会开机、不计费）` };
+});
+ipcMain.handle('autodl:powerOn', async () => {
+  const { instanceId } = loadAutodlCfg();
+  const cur = await autodlStatusRaw().catch(() => 'unknown');
+  if (cur === 'running') { machine.status = 'running'; return { ...machineView(), message: '机器已经在运行，不重复开机。' }; }
+  await autodlFetch('/api/v1/adl_dev/dev/instance/pro/power_on', { method: 'POST', body: { instance_uuid: instanceId, payload: 'gpu' } }, 60000);
+  machine.status = 'starting'; machine.startedAt = Date.now(); machine.comfyUrl = ''; machine.comfyReady = false;
+  return { ...machineView(), message: '已发开机指令，机器启动中（约 ¥1.88/小时开始计费），ComfyUI 就绪后可生成。' };
+});
+ipcMain.handle('autodl:powerOff', async (_e, { force } = {}) => {
+  const { instanceId } = loadAutodlCfg();
+  // 关机前核队列：有任务在跑/排队先警告（可能是用户自己的任务），确认后才关
+  if (!force && machine.comfyUrl) {
+    try {
+      const q = await comfyJson('/queue', {}, 10000);
+      const running = (q.queue_running || []).length, pending = (q.queue_pending || []).length;
+      if (running || pending) return { needsConfirm: true, running, pending, ...machineView() };
+    } catch {}
+  }
+  await autodlFetch('/api/v1/adl_dev/dev/instance/pro/power_off', { method: 'POST', body: { instance_uuid: instanceId } }, 60000);
+  machine.status = 'stopping'; machine.comfyReady = false;
+  return { ...machineView(), message: '已发关机指令，停止计费。' };
+});
+
+// ---- ComfyUI 工作流：读取 + 转换 + 注入 ----
+// 工作流 七爷-全能-首帧参考音频：T8 双采，两颗 MiniMaxH3AudioConditioningT8。
+// 注入规矩（云端实证）：ref_image_0=图1、ref_image_1=图2…，first_frame 同图1，
+// ref_audio_0/1…，旧参考槽全清，strict_prompt_tags 开，枚举 auto 修正。
+const H3_WORKFLOW = 'workflows/U视频-MINIMAX-H3/七爷-全能-首帧参考音频.json';
+async function fetchH3Workflow() {
+  const tryGet = async (p) => {
+    const r = await comfyFetch('/userdata/' + encodeURIComponent(p), {}, 30000);
+    if (!r.ok) return null;
+    return JSON.parse(await r.text());
+  };
+  let wf = await tryGet(H3_WORKFLOW).catch(() => null);
+  if (!wf) { // 路径对不上就按文件名在 workflows 里找
+    const list = await comfyJson('/userdata?dir=workflows&recurse=true', {}, 30000).catch(() => []);
+    const hit = (Array.isArray(list) ? list : []).find(x => String(x).includes('七爷-全能-首帧参考音频'));
+    if (hit) wf = await tryGet(hit.startsWith('workflows/') ? hit : 'workflows/' + hit).catch(() => null);
+  }
+  if (!wf || !Array.isArray(wf.nodes)) throw new Error('机器上没找到工作流「七爷-全能-首帧参考音频」，确认 ZEALMAN 面板里这个工作流还在。');
+  return wf;
+}
+async function fetchObjectInfo(classes) {
+  const out = {};
+  await Promise.all([...new Set(classes)].map(async (c) => {
+    try { const j = await comfyJson('/object_info/' + encodeURIComponent(c), {}, 30000); if (j && j[c]) out[c] = j[c]; } catch {}
+  }));
+  return out;
+}
+const WIDGET_TYPES = new Set(['STRING', 'INT', 'FLOAT', 'BOOLEAN', 'COMBO']);
+function isWidgetSpec(specEntry) {
+  if (!specEntry) return false;
+  const t = specEntry[0];
+  return Array.isArray(t) || WIDGET_TYPES.has(t);
+}
+// litegraph 工作流 JSON -> ComfyUI API prompt 格式（object_info 驱动）
+function convertWorkflow(wf, objectInfo) {
+  const linkMap = new Map(); // linkId -> [fromNodeId, fromSlot]
+  for (const l of wf.links || []) linkMap.set(l[0], [String(l[1]), l[2]]);
+  const nodeById = new Map((wf.nodes || []).map(n => [String(n.id), n]));
+  const resolveSource = (fromId, slot, depth = 0) => {
+    const n = nodeById.get(String(fromId));
+    if (n && n.type === 'Reroute' && depth < 10) {
+      const inp = (n.inputs || []).find(i => i.link != null);
+      if (inp && linkMap.has(inp.link)) { const [f, s] = linkMap.get(inp.link); return resolveSource(f, s, depth + 1); }
+    }
+    return [String(fromId), slot];
+  };
+  const prompt = {};
+  const warnings = [];
+  for (const node of wf.nodes || []) {
+    if (node.mode === 4 || node.mode === 2) continue; // muted/bypass 跳过
+    if (['Note', 'MarkdownNote', 'Reroute'].includes(node.type)) continue;
+    const spec = objectInfo[node.type];
+    if (!spec) { warnings.push(`节点 ${node.id} 类型 ${node.type} 在 object_info 里找不到，已跳过`); continue; }
+    const required = spec.input?.required || {}, optional = spec.input?.optional || {};
+    const order = spec.input_order ? [...(spec.input_order.required || []), ...(spec.input_order.optional || [])]
+      : [...Object.keys(required), ...Object.keys(optional)];
+    const linked = new Map();
+    for (const inp of node.inputs || []) if (inp.link != null && linkMap.has(inp.link)) linked.set(inp.name, linkMap.get(inp.link));
+    const widgetVals = Array.isArray(node.widgets_values) ? [...node.widgets_values] : [];
+    let wi = 0;
+    const inputs = {};
+    for (const name of order) {
+      const entry = required[name] || optional[name];
+      if (linked.has(name)) { const [f, s] = linked.get(name); inputs[name] = resolveSource(f, s); continue; }
+      if (isWidgetSpec(entry)) {
+        if (wi >= widgetVals.length) continue;
+        let v = widgetVals[wi++];
+        if ((name === 'seed' || name === 'noise_seed') && ['fixed', 'increment', 'decrement', 'randomize'].includes(widgetVals[wi])) wi++; // control_after_generate
+        const t = entry[0];
+        const options = Array.isArray(t) ? t : (t === 'COMBO' ? entry[1]?.options : null);
+        if (Array.isArray(options) && options.length && !options.includes(v)) { // 枚举修正：唯一前缀（如 "auto — 自动判断" -> "auto"）
+          const hit = options.filter(x => typeof v === 'string' && (v.startsWith(x) || x.startsWith(v)));
+          if (hit.length === 1) { warnings.push(`节点 ${node.id} ${name} 枚举 ${JSON.stringify(v)} 修正为 ${hit[0]}`); v = hit[0]; }
+        }
+        inputs[name] = v;
+      }
+      // 连接型输入未连线：省略（可选）或留给 ComfyUI 报错透传（必填）
+    }
+    // autogrow 等额外连线输入（ref_image_0、ref_audio_0…）
+    for (const [name, [f, s]] of linked) if (!(name in inputs)) inputs[name] = resolveSource(f, s);
+    prompt[String(node.id)] = { class_type: node.type, inputs };
+  }
+  return { prompt, warnings };
+}
+function injectH3(prompt, { promptText, seconds, ratio, imageNames, audioNames }) {
+  const condIds = Object.keys(prompt).filter(id => prompt[id].class_type === 'MiniMaxH3AudioConditioningT8');
+  if (!condIds.length) throw new Error('工作流里没有 MiniMaxH3AudioConditioningT8 节点，不是预期的 H3 工作流，已停提交。');
+  let nextId = Math.max(0, ...Object.keys(prompt).map(Number)) + 1;
+  const imgNodeIds = imageNames.map(name => { const id = String(nextId++); prompt[id] = { class_type: 'LoadImage', inputs: { image: name } }; return id; });
+  const audNodeIds = audioNames.map(name => { const id = String(nextId++); prompt[id] = { class_type: 'LoadAudio', inputs: { audio: name } }; return id; });
+  const frames = Math.max(5, Math.round(seconds * 24)); // 节点内部吸附 17n+5 网格
+  for (const id of condIds) {
+    const inp = prompt[id].inputs;
+    inp.prompt = promptText;
+    inp.length = frames;
+    inp.strict_prompt_tags = true;
+    // 宽高：保持工作流双采尺寸（首采 896x512 / 二采 1344x768），竖屏交换
+    if (ratio === '9:16' && inp.width > inp.height) [inp.width, inp.height] = [inp.height, inp.width];
+    if (ratio === '16:9' && inp.height > inp.width) [inp.width, inp.height] = [inp.height, inp.width];
+    // 清旧参考槽与旧驱动音频，再按挂图挂声顺序接新素材
+    for (const k of Object.keys(inp)) if (/^ref_(image|audio|video)(_|$)/.test(k) || k === 'drive_audio' || k === 'final_audio' || k === 'last_frame') delete inp[k];
+    imgNodeIds.forEach((nid, i) => { inp['ref_image_' + i] = [nid, 0]; });
+    if (imgNodeIds.length) inp.first_frame = [imgNodeIds[0], 0];
+    else delete inp.first_frame;
+    audNodeIds.forEach((nid, i) => { inp['ref_audio_' + i] = [nid, 0]; });
+    if (audNodeIds.length && inp.audio_mode === 'lock_source') inp.audio_mode = 'reference_only';
+  }
+  return { condIds, frames };
+}
+async function comfyUpload(absPath, label) {
+  const buf = fs.readFileSync(absPath);
+  const name = 'canvas-' + Date.now() + '-' + path.basename(absPath).replace(/[^\w.\-一-龥]/g, '_');
+  const form = new FormData();
+  form.append('image', new Blob([buf], { type: mimeOf(name) }), name);
+  form.append('type', 'input');
+  form.append('overwrite', 'true');
+  const r = await comfyFetch('/upload/image', { method: 'POST', body: form }, 120000);
+  const text = await r.text();
+  let j = null; try { j = JSON.parse(text); } catch {}
+  if (!r.ok || !j?.name) throw new Error(`${label} 上传到机器失败（HTTP ${r.status}）：${text.slice(0, 400)}`);
+  return j.subfolder ? j.subfolder + '/' + j.name : j.name;
+}
+async function comfyQueueInfo() {
+  const q = await comfyJson('/queue', {}, 15000);
+  return { running: (q.queue_running || []).length, pending: (q.queue_pending || []).length };
+}
+async function comfyWaitResult(promptId, send, startedAt, timeoutMs = 30 * 60 * 1000) {
+  const deadline = startedAt + timeoutMs;
+  while (Date.now() < deadline) {
+    await sleep(5000);
+    const h = await comfyJson('/history/' + encodeURIComponent(promptId), {}, 30000).catch(() => null);
+    const entry = h && h[promptId];
+    if (entry) {
+      const status = entry.status || {};
+      if (status.status_str === 'error') {
+        const msgs = (status.messages || []).filter(m => m[0] === 'execution_error').map(m => m[1]?.exception_message || '').join(' ');
+        throw new Error('机器生成失败：' + (msgs || JSON.stringify(status).slice(0, 600)));
+      }
+      if (status.completed || status.status_str === 'success') {
+        for (const out of Object.values(entry.outputs || {})) {
+          for (const key of ['videos', 'gifs', 'images']) {
+            const f = (out[key] || []).find(x => /\.(mp4|webm|mov|mkv)$/i.test(x.filename || ''));
+            if (f) return f;
+          }
+        }
+        throw new Error('机器任务完成但输出里没找到视频文件：' + JSON.stringify(entry.outputs || {}).slice(0, 400));
+      }
+    }
+    const el = Math.floor((Date.now() - startedAt) / 1000);
+    let qNote = '';
+    try { const q = await comfyQueueInfo(); if (q.pending) qNote = `，队列还有 ${q.pending} 发排队`; } catch {}
+    send(`机器生成中… 已用 ${Math.floor(el / 60)}分${String(el % 60).padStart(2, '0')}秒${qNote}`);
+  }
+  const err = new Error(`机器生成超过 ${timeoutMs / 60000} 分钟未完成（任务号 ${promptId}），可点「重新查询」再查一次。机器还在计费，查完记得关机。`);
+  err.taskId = promptId; throw err;
+}
+async function comfyDownloadOutput(file, projectId, nodeId) {
+  const qs = new URLSearchParams({ filename: file.filename, type: file.type || 'output', subfolder: file.subfolder || '' });
+  const r = await comfyFetch('/view?' + qs, {}, 180000);
+  if (!r.ok) throw new Error('成片从机器下载失败 HTTP ' + r.status);
+  const buf = Buffer.from(await r.arrayBuffer());
+  const dir = path.join(assetsDir(), projectId);
+  fs.mkdirSync(dir, { recursive: true });
+  const name = nodeId + '-machine-' + Date.now() + path.extname(file.filename || '.mp4');
+  fs.writeFileSync(path.join(dir, name), buf);
+  return path.join(projectId, name);
+}
+ipcMain.handle('autodl:generate', async (e, job) => {
+  const send = (msg) => { try { e.sender.send('gen:progress', { nodeId: job.nodeId, msg }); } catch {} };
+  const view = await refreshMachine();
+  if (view.status !== 'running') throw new Error(`机器没开机（当前状态 ${view.status}）。点顶栏「开机」后再生成——画布不会自动开机计费。`);
+  if (!view.comfyReady) throw new Error('机器运行中但 ComfyUI 还没就绪，等一两分钟再点生成。');
+  const startedAt = Date.now();
+  const q0 = await comfyQueueInfo().catch(() => ({ running: 0, pending: 0 }));
+  if (q0.running || q0.pending) send(`队列里已有 ${q0.running} 发在跑、${q0.pending} 发排队，本发排在后面（不清队列）…`);
+  const imageNames = [];
+  for (let i = 0; i < job.images.length; i++) { send(`上传图${i + 1}到机器…`); imageNames.push(await comfyUpload(path.join(assetsDir(), job.images[i]), `图${i + 1}`)); }
+  const audioNames = [];
+  for (let i = 0; i < job.audios.length; i++) { send(`上传 Audio${i + 1}到机器…`); audioNames.push(await comfyUpload(path.join(assetsDir(), job.audios[i]), `Audio${i + 1}`)); }
+  send('读取机器工作流…');
+  const wf = await fetchH3Workflow();
+  const classes = [...(wf.nodes || []).map(n => n.type), 'LoadImage', 'LoadAudio'];
+  const objectInfo = await fetchObjectInfo(classes);
+  const { prompt, warnings } = convertWorkflow(wf, objectInfo);
+  const { frames } = injectH3(prompt, { promptText: job.prompt, seconds: job.seconds, ratio: job.ratio, imageNames, audioNames });
+  if (process.env.CANVAS_DEBUG_PROMPT) fs.writeFileSync(process.env.CANVAS_DEBUG_PROMPT, JSON.stringify({ prompt, warnings, frames }, null, 2));
+  send('提交到机器队列…');
+  const sub = await comfyJson('/prompt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, client_id: 'canvas-desktop' }) }, 60000);
+  const promptId = sub.prompt_id;
+  if (!promptId) throw new Error('提交后没拿到任务号：' + JSON.stringify(sub).slice(0, 400));
+  send(`已提交机器，任务号 ${promptId}，生成中…`);
+  const file = await comfyWaitResult(promptId, send, startedAt);
+  send('从机器下载成片…');
+  const rel = await comfyDownloadOutput(file, job.projectId, job.nodeId);
+  const genSec = (Date.now() - startedAt) / 1000;
+  return { taskId: promptId, rel, usage: { amount: +(genSec / 3600 * AUTODL_RATE).toFixed(3), currency: '元（机器时长约，整机开机费另计）' } };
+});
+ipcMain.handle('autodl:requery', async (_e, job) => {
+  const view = await refreshMachine();
+  if (view.status !== 'running' || !view.comfyReady) throw new Error(`机器当前状态 ${view.status}${view.status === 'running' ? '（ComfyUI 未就绪）' : ''}，查不了任务。开机后先等 ComfyUI 就绪。`);
+  const h = await comfyJson('/history/' + encodeURIComponent(job.taskId), {}, 30000);
+  const entry = h && h[job.taskId];
+  if (!entry) {
+    const q = await comfyQueueInfo().catch(() => null);
+    return { done: false, status: q ? `队列中（在跑 ${q.running}、排队 ${q.pending}）` : '未查到（可能还在队列）' };
+  }
+  const status = entry.status || {};
+  if (status.status_str === 'error') throw new Error('机器生成失败：' + JSON.stringify(status.messages || status).slice(0, 600));
+  if (status.completed || status.status_str === 'success') {
+    for (const out of Object.values(entry.outputs || {})) {
+      for (const key of ['videos', 'gifs', 'images']) {
+        const f = (out[key] || []).find(x => /\.(mp4|webm|mov|mkv)$/i.test(x.filename || ''));
+        if (f) return { done: true, taskId: job.taskId, rel: await comfyDownloadOutput(f, job.projectId, job.nodeId), usage: null };
+      }
+    }
+    throw new Error('任务完成但输出里没找到视频文件');
+  }
+  return { done: false, status: status.status_str || '生成中' };
 });

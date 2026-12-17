@@ -16,6 +16,8 @@ const MODELS = {
     rates: { '480p': 0.0153, '704p': 0.0228, '768p': 0.0242, '928p': 0.0400, '1088p': 0.0559, '1440p': 0.0681, '2160p': 0.0866 } },
   max: { label: '真真 H3 通用版', minSec: 3, res: ['480p', '608p', '768p', '896p', '1088p', '1280p', '1440p'],
     rates: { '480p': 0.036, '608p': 0.036, '768p': 0.036, '896p': 0.036, '1088p': 0.036, '1280p': 0.036, '1440p': 0.036 } },
+  // 机器 H3：AutoDL 纯算力 ¥1.88/小时开机费，768p 双采（1344x768）
+  autodl: { label: '机器 H3（AutoDL）', minSec: 5, res: ['768p'], rates: { '768p': 0 } },
 };
 const modelOf = (n) => MODELS[n.model] || MODELS.wenxi;
 
@@ -549,7 +551,8 @@ function preflight(n, refs) {
   const audNums = [...prompt.matchAll(/<Audio (\d+)>/g)].map(m => +m[1]);
   if (audNums.length && Math.max(...audNums) > audios.length)
     errs.push(`提示词引用到 Audio ${Math.max(...audNums)}，但只挂了 ${audios.length} 条音频`);
-  if (!settings.zzaiKeySet) errs.push('还没填真真 API Key，点右上角设置');
+  if (n.model === 'autodl') { if (!settings.autodlTokenSet) errs.push('还没填 AutoDL Token，点右上角设置'); }
+  else if (!settings.zzaiKeySet) errs.push('还没填真真 API Key，点右上角设置');
   return { errs, warns, images, audios, totalAudio };
 }
 async function renderGenerator() {
@@ -597,14 +600,29 @@ async function renderGenerator() {
     pf.errs.map(e => `<div class="err">✕ ${esc(e)}</div>`).join('') +
     pf.warns.map(w => `<div class="warn">! ${esc(w)}</div>`).join('') +
     (!pf.errs.length ? `<div class="ok">✓ 绑定预检通过（图 ${pf.images.length} 张 · Audio ${pf.audios.length} 条${pf.totalAudio ? '合计 ' + pf.totalAudio.toFixed(1) + ' 秒' : ''}）</div>` : '');
+  const isMachine = n.model === 'autodl';
   const cost = (mdl.rates[n.resolution] ?? 0.036) * (n.seconds || 14);
-  $('#genCost').textContent = `预估约 ¥${cost.toFixed(2)}` +
+  $('#genCost').textContent = (isMachine
+    ? '机器 ¥1.88/小时开机费（一条约几分钟，折几毛钱）'
+    : `预估约 ¥${cost.toFixed(2)}`) +
     (n.lastUsage?.amount != null ? ` · 上次实扣 ${n.lastUsage.amount} ${n.lastUsage.currency || ''}` : '');
+  // 机器行：状态 + 开关入口（顶栏也有常驻开关）
+  const gm = $('#genMachine');
+  if (isMachine) {
+    gm.classList.remove('hidden');
+    $('#genMachineText').textContent = '机器：' + machineLabel();
+    const running = machineState.status === 'running';
+    $('#genMachinePower').textContent = running ? '关机' : '开机';
+    $('#genMachinePower').disabled = machineBusy || ['starting', 'stopping'].includes(machineState.status);
+  } else gm.classList.add('hidden');
   ensureHistory(n);
   $('#genHistory').textContent = `历史 ${n.history.length}版`;
   $('#genHistory').disabled = !n.history.length;
-  $('#genBtn').disabled = pf.errs.length > 0 || n.generating;
-  $('#genBtn').textContent = n.generating ? '生成中…' : '生成';
+  const machineBlocked = isMachine && !(machineState.status === 'running' && machineState.comfyReady);
+  $('#genBtn').disabled = pf.errs.length > 0 || n.generating || machineBlocked;
+  $('#genBtn').textContent = n.generating ? '生成中…'
+    : machineBlocked ? (machineState.status === 'running' ? '等 ComfyUI 就绪' : '先开机')
+    : '生成';
   $('#genStatus').textContent = n.generating ? (n.status || '生成中…') : '';
   const rq = $('#genRequery'); if (rq) rq.style.display = (!n.generating && n.pendingTaskId) ? '' : 'none';
   positionGenerator();
@@ -618,12 +636,13 @@ async function doGenerate() {
   if (pf.errs.length) { toast(pf.errs[0]); return; }
   n.generating = true; n.status = '提交中…'; save(); render();
   try {
-    const r = await window.api.generate({
+    const job = {
       nodeId: n.id, projectId: proj.id, prompt: n.prompt, seconds: n.seconds,
       ratio: n.ratio, resolution: n.resolution, model: MODELS[n.model] ? n.model : 'wenxi',
       images: pf.images.map(x => x.rel), audios: pf.audios.map(x => x.rel),
       idempotencyKey: 'canvas-' + n.id + '-' + (++genSeq) + '-' + Date.now(),
-    });
+    };
+    const r = n.model === 'autodl' ? await window.api.autodlGenerate(job) : await window.api.generate(job);
     n.taskId = r.taskId; n.pendingTaskId = ''; n.status = ''; if (r.usage) n.lastUsage = r.usage;
     addHistory(n, r.rel, { seconds: n.seconds, taskId: r.taskId });
     delete assetCache[n.rel];
@@ -632,7 +651,7 @@ async function doGenerate() {
   } catch (e) {
     n.status = '';
     const mTask = /任务号\s*([A-Za-z0-9_-]+)/.exec(e.message || '');
-    if (mTask && /15 分钟|超时/.test(e.message)) n.pendingTaskId = mTask[1];
+    if (mTask && /分钟未完成|超时/.test(e.message)) { n.pendingTaskId = mTask[1]; n.pendingModel = n.model; }
     toast(e.message || String(e), 9000);
   } finally {
     n.generating = false; save(); render();
@@ -644,7 +663,8 @@ async function doRequery() {
   if (!n || !n.pendingTaskId || n.generating) return;
   n.generating = true; n.status = '重新查询中…'; save(); render();
   try {
-    const r = await window.api.requery({ nodeId: n.id, projectId: proj.id, taskId: n.pendingTaskId });
+    const rqJob = { nodeId: n.id, projectId: proj.id, taskId: n.pendingTaskId };
+    const r = (n.pendingModel === 'autodl' || n.model === 'autodl') ? await window.api.autodlRequery(rqJob) : await window.api.requery(rqJob);
     if (r.done) {
       n.taskId = r.taskId; n.pendingTaskId = ''; n.status = ''; if (r.usage) n.lastUsage = r.usage;
       addHistory(n, r.rel, { seconds: n.seconds, taskId: r.taskId });
@@ -810,6 +830,100 @@ function showMenu(x, y, items) {
   }), 0);
 }
 
+// ---- AutoDL 机器状态（顶栏常驻开关）----
+// 关机灰 / 开机中黄 / 运行中绿；运行时长与费用（¥1.88/小时）实时走。
+// 开机/关机都要二次确认，绝不自动开机。
+let machineState = { status: 'unknown', comfyReady: false, startedAt: 0, elapsedSec: 0, costYuan: 0, rate: 1.88 };
+let machineBusy = false, machinePollTimer = null;
+function fmtElapsed(sec) {
+  const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
+  return h ? `${h}小时${m}分` : m ? `${m}分${String(s).padStart(2, '0')}秒` : `${s}秒`;
+}
+function machineElapsedSec() {
+  if (machineState.status === 'running' && machineState.startedAt)
+    return Math.max(0, Math.floor((Date.now() - machineState.startedAt) / 1000));
+  return machineState.elapsedSec || 0;
+}
+function machineLabel() {
+  const st = machineState.status;
+  if (st === 'no-token') return '未填 Token（设置里填）';
+  if (st === 'running') {
+    const el = machineElapsedSec();
+    return `运行中${machineState.comfyReady ? '' : '（ComfyUI 启动中）'} · 已运行 ${fmtElapsed(el)} · 约 ¥${(el / 3600 * machineState.rate).toFixed(2)}`;
+  }
+  if (st === 'starting') return '开机中…';
+  if (st === 'stopping') return '关机中…';
+  if (st === 'stopped' || st === 'shutdown') return '已关机';
+  return '状态 ' + st;
+}
+function renderMachine() {
+  const st = machineState.status;
+  const dot = $('#machineDot');
+  dot.className = 'mdot ' + (st === 'running' ? (machineState.comfyReady ? 'green' : 'yellow')
+    : ['starting', 'stopping'].includes(st) ? 'yellow'
+    : st === 'no-token' ? 'red' : 'gray');
+  $('#machineText').textContent = '机器：' + machineLabel();
+  const btn = $('#machinePowerBtn');
+  const running = st === 'running';
+  btn.textContent = machineBusy ? '处理中…' : running ? '关机' : st === 'starting' ? '开机中' : st === 'stopping' ? '关机中' : '开机';
+  btn.className = running ? 'off' : 'on';
+  btn.disabled = machineBusy || ['starting', 'stopping'].includes(st);
+  const n = nodeById(selId);
+  if (n && n.kind === 'video' && n.model === 'autodl' && !$('#genMachine').classList.contains('hidden')) {
+    // 只更新机器行文字，不整绘生成器（每秒 tick 不能打扰打字）
+    $('#genMachineText').textContent = '机器：' + machineLabel();
+    const gp = $('#genMachinePower');
+    gp.textContent = running ? '关机' : '开机';
+    gp.disabled = machineBusy || ['starting', 'stopping'].includes(st);
+  }
+}
+async function refreshMachine() {
+  const prev = machineState.status + '/' + machineState.comfyReady;
+  try { machineState = await window.api.autodlStatus(); }
+  catch (e) { machineState = { ...machineState, status: 'error' }; $('#machineText').textContent = '机器：查状态失败'; }
+  renderMachine();
+  if (prev !== machineState.status + '/' + machineState.comfyReady) renderGenerator(); // 状态变化时刷新生成按钮可用性
+  // 开机/关机过渡期加密轮询，就绪/停稳后恢复慢轮询
+  clearTimeout(machinePollTimer);
+  const fast = ['starting', 'stopping'].includes(machineState.status) || (machineState.status === 'running' && !machineState.comfyReady);
+  machinePollTimer = setTimeout(refreshMachine, fast ? 5000 : 30000);
+  return machineState;
+}
+async function toggleMachinePower() {
+  if (machineBusy) return;
+  if (!settings.autodlTokenSet) { toast('先在设置里填 AutoDL Token（控制台 → 账号 → 设置 → 开发者Token）', 8000); $('#settingsBtn').click(); return; }
+  const running = machineState.status === 'running';
+  if (!running) {
+    if (!(await askConfirm('开机 AutoDL 机器？开机后按 ¥1.88/小时计费，直到你点关机。北京B区没库存时会开机失败、不扣费。'))) return;
+    machineBusy = true; renderMachine();
+    try {
+      const r = await window.api.autodlPowerOn();
+      machineState = r; toast(r.message || '已开机', 9000);
+    } catch (e) { toast('开机失败：' + (e.message || e), 10000); }
+    finally { machineBusy = false; refreshMachine(); }
+  } else {
+    const el = machineElapsedSec();
+    if (!(await askConfirm(`关机？本次已运行 ${fmtElapsed(el)}，约 ¥${(el / 3600 * machineState.rate).toFixed(2)}。关机后停止计费，正在生成的任务会被中断。`))) return;
+    machineBusy = true; renderMachine();
+    try {
+      let r = await window.api.autodlPowerOff({});
+      if (r.needsConfirm) {
+        const ok = await askConfirm(`队列里还有 ${r.running} 发在跑、${r.pending} 发排队，关机会把它们全冲掉。确定还要关机？`);
+        if (!ok) { toast('已取消关机，机器继续运行计费中'); return; }
+        r = await window.api.autodlPowerOff({ force: true });
+      }
+      machineState = r; toast(r.message || '已关机', 9000);
+    } catch (e) { toast('关机失败：' + (e.message || e), 10000); }
+    finally { machineBusy = false; refreshMachine(); }
+  }
+}
+function initMachine() {
+  $('#machinePowerBtn').onclick = toggleMachinePower;
+  $('#genMachinePower').onclick = toggleMachinePower;
+  setInterval(() => { if (machineState.status === 'running') renderMachine(); }, 1000); // 时长/费用每秒走
+  refreshMachine();
+}
+
 // ---- 顶栏/设置 ----
 function initChrome() {
   $('#projectSel').addEventListener('change', (e) => {
@@ -831,7 +945,11 @@ function initChrome() {
     data.projects = data.projects.filter(p => p.id !== proj.id);
     proj = data.projects[0]; data.activeId = proj.id; selId = null; selIds = new Set(); save(); render();
   };
-  $('#settingsBtn').onclick = async () => { $('#zzaiKey').value = ''; $('#autodlToken').value = ''; $('#settings').classList.remove('hidden');
+  $('#settingsBtn').onclick = async () => { $('#zzaiKey').value = ''; $('#autodlToken').value = '';
+    $('#autodlInstance').value = settings.instanceId || 'pro-79019c264c72';
+    $('#autodlManualUrl').value = settings.manualComfyUrl || '';
+    $('#autodlResult').textContent = '';
+    $('#settings').classList.remove('hidden');
     try { const c = await window.api.downloadCounter(); $('#dlCounterInfo').textContent = '下一次下载编号：' + String(c.next).padStart(3, '0'); } catch {} };
   $('#dlCounterReset').onclick = async () => {
     if (!(await askConfirm('把下载编号重置为 001？之后下载可能与旧文件同名（同名时会自动顺延，不覆盖）。'))) return;
@@ -841,10 +959,11 @@ function initChrome() {
   };
   $('#settingsCancel').onclick = () => $('#settings').classList.add('hidden');
   $('#settingsSave').onclick = async () => {
-    settings = await window.api.saveSettings({ zzaiKey: $('#zzaiKey').value || undefined, autodlToken: $('#autodlToken').value || undefined });
+    settings = await window.api.saveSettings({ zzaiKey: $('#zzaiKey').value || undefined, autodlToken: $('#autodlToken').value || undefined,
+      instanceId: $('#autodlInstance').value, manualComfyUrl: $('#autodlManualUrl').value });
     $('#settings').classList.add('hidden');
     toast('设置已保存');
-    renderGenerator(); refreshBalance();
+    renderGenerator(); refreshBalance(); refreshMachine();
   };
   $('#testBalance').onclick = async () => {
     $('#balanceResult').textContent = '查询中…';
@@ -855,6 +974,17 @@ function initChrome() {
       $('#balanceResult').textContent = `余额 ${b.amount} ${b.currency}${b.username ? '（' + b.username + '）' : ''}`;
       $('#balanceLabel').textContent = `真真余额 ${b.amount} ${b.currency}`;
     } catch (e) { $('#balanceResult').textContent = e.message; }
+  };
+  $('#testAutodl').onclick = async () => {
+    $('#autodlResult').textContent = '查询中…';
+    try {
+      if ($('#autodlToken').value || $('#autodlInstance').value)
+        settings = await window.api.saveSettings({ autodlToken: $('#autodlToken').value || undefined,
+          instanceId: $('#autodlInstance').value, manualComfyUrl: $('#autodlManualUrl').value });
+      const r = await window.api.autodlTest();
+      machineState = r; renderMachine();
+      $('#autodlResult').textContent = r.message;
+    } catch (e) { $('#autodlResult').textContent = e.message; }
   };
   $('#genPrompt').addEventListener('input', (e) => { const n = nodeById(selId); if (n) { n.prompt = e.target.value; save(); renderGenerator(); } });
   $('#genRatio').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.ratio = e.target.value; save(); } });
@@ -884,7 +1014,7 @@ async function refreshBalance() {
   proj = data.projects.find(p => p.id === data.activeId) || data.projects[0];
   data.projects.forEach(pr => pr.nodes.forEach(n => { n.generating = false; n.status = ''; ensureHistory(n); }));
   settings = await window.api.getSettings();
-  initCanvas(); initChrome(); initUpdate();
+  initCanvas(); initChrome(); initUpdate(); initMachine();
   await render();
   refreshBalance();
 })();

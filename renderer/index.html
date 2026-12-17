@@ -9,6 +9,10 @@
   <button id="renameProject">重命名</button>
   <button id="delProject">删除画布</button>
   <span class="spacer"></span>
+  <span id="machineBox" title="AutoDL 纯算力机器（¥1.88/小时，开机才计费）">
+    <span id="machineDot" class="mdot gray"></span><span id="machineText">机器：未查</span>
+    <button id="machinePowerBtn">开机</button>
+  </span>
   <span id="balanceLabel"></span>
   <span id="versionLabel"></span>
   <button id="updateBtn">检查更新</button>
@@ -32,8 +36,9 @@
   <div id="genRefs"></div>
   <textarea id="genPrompt" placeholder="提示词：图1首帧、图2起定版板按说话顺序；(S1)第一说话人、(S2)第二说话人，定义行不要写 (Sx)"></textarea>
   <div id="preflight"></div>
+  <div id="genMachine" class="hidden"><span id="genMachineText"></span><button id="genMachinePower">开机</button></div>
   <div id="genRow">
-    <select id="genModel"><option value="wenxi">真真 H3 文戏</option><option value="max">真真 H3 通用版</option></select>
+    <select id="genModel"><option value="wenxi">真真 H3 文戏</option><option value="max">真真 H3 通用版</option><option value="autodl">机器 H3（AutoDL）</option></select>
     <select id="genRatio"><option>16:9</option><option>9:16</option><option>1:1</option><option>4:3</option><option>3:4</option></select>
     <select id="genRes"></select>
     <select id="genSeconds"></select>
@@ -61,13 +66,18 @@
     <label>真真 AI（ZZAI）API Key</label>
     <input id="zzaiKey" type="password" placeholder="sk-…（留空不改）">
     <div class="row"><button id="testBalance">测试余额</button><span id="balanceResult"></span></div>
-    <label>AutoDL Token（本版未接机器生成，仅留存）</label>
-    <input id="autodlToken" type="password" placeholder="本版不接机器生成">
+    <label>AutoDL Token（开发者Token，机器 H3 通道用）</label>
+    <input id="autodlToken" type="password" placeholder="留空不改">
+    <label>AutoDL 实例 ID</label>
+    <input id="autodlInstance" type="text" placeholder="pro-79019c264c72">
+    <label>ComfyUI 手动地址（兜底，留空自动获取 6006）</label>
+    <input id="autodlManualUrl" type="text" placeholder="https://…（一般不用填）">
+    <div class="row"><button id="testAutodl">测试机器连接（不开机）</button><span id="autodlResult"></span></div>
     <label>下载自动编号</label>
     <div class="row"><span id="dlCounterInfo">下一次下载编号：—</span><button id="dlCounterReset">重置编号</button></div>
     <label>版本与升级</label>
     <div class="row"><span id="versionInfo"></span><button id="rollbackBtn">恢复上一版</button></div>
-    <p class="note">画布内一键升级：顶栏「检查更新」从 GitHub 更新源拉新版代码，逐文件校验后重启生效，不用重装。升级出问题可用上面「恢复上一版」切回。Key 只存在你这台电脑的用户数据目录里，不上传、不回显。生成走真真 H3 文戏/通用版模型（生成器里可切换），参考音频合计须 ≤15 秒。</p>
+    <p class="note">画布内一键升级：顶栏「检查更新」从 GitHub 更新源拉新版代码，逐文件校验后重启生效，不用重装。升级出问题可用上面「恢复上一版」切回。Key/Token 只存在你这台电脑的用户数据目录里（加密存），不上传、不回显。生成可选真真 H3 文戏/通用版，或机器 H3（AutoDL 纯算力，¥1.88/小时）：机器开关在顶栏，开机/关机都要你点确认，画布绝不自动开机。参考音频合计须 ≤15 秒。</p>
     <div class="row right"><button id="settingsCancel">取消</button><button id="settingsSave" class="primary">保存</button></div>
   </div>
 </div>
