@@ -121,6 +121,8 @@
       <button id="tlMusicClear">清除</button>
       <label>总音量 <input id="tlMusicVol" type="range" min="0" max="100" value="80"></label>
       <span id="tlMusicVolVal">80%</span>
+      <label title="段间音乐音量平滑过渡时长：抽空渐弱、恢复渐强都按这个走">过渡时长 <input id="tlMusicTrans" type="range" min="0.3" max="3" step="0.1" value="1.2"></label>
+      <span id="tlMusicTransVal">1.2秒</span>
       <button id="tlCueTemplate" class="primary" title="开场淡入→冲突抽空→推进压低→空镜抬高→高潮砸满→金句抽空→收尾淡出→黑屏停">一键套配乐模板</button>
       <button id="tlCueExport">导出音乐点清单</button>
       <button id="tlMixExport" title="用本机 ffmpeg 把各段+黑屏+音乐混成一个 MP4（没装 ffmpeg 会明说）">导出混音 MP4</button>

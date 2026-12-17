@@ -439,25 +439,50 @@ ipcMain.handle('text:export', async (_e, { text, name }) => {
 });
 // 时间线混音导出：本机 ffmpeg 把各段（硬切）+黑屏结尾+音乐轨（按音乐点音量自动化）
 // 混成一个 MP4。画布不内置 ffmpeg，没装就明说装法，不假装导出。
-// 音量表达式与预览口径一致：duck 压到 35%、raise 抬高、full 砸满 1.5 倍、
-// mute 抽空、fadein/fadeout 段内斜坡，黑屏段音乐为 0。
-function mixVolExpr(segments, musicVol) {
-  const terms = [];
-  for (const s of segments) {
-    const base = Math.min(1, musicVol * (s.vol != null ? s.vol : 0.8) / 0.6); // 未调段默认档位80%；0.6仍为中性基准，duck相对压到35%
-    const a = s.start, b = s.start + s.dur, ramp = Math.min(2, s.dur / 2);
-    const inSeg = `between(t,${a.toFixed(3)},${b.toFixed(3)})`;
-    let v;
-    switch (s.mode) {
-      case 'mute': v = '0'; break;
-      case 'duck': v = (base * 0.35).toFixed(4); break;
-      case 'raise': v = base.toFixed(4); break;
-      case 'full': v = Math.min(1, base * 1.5).toFixed(4); break;
-      case 'fadein': v = `${base.toFixed(4)}*min(1,(t-${a.toFixed(3)})/${ramp.toFixed(3)})`; break;
-      case 'fadeout': v = `${base.toFixed(4)}*min(1,(${b.toFixed(3)}-t)/${ramp.toFixed(3)})`; break;
-      default: v = (base * 0.35).toFixed(4);
+// 音量表达式与预览同一平滑曲线：段界 smoothstep 过渡不断流，抽空渐弱到
+// 基准 8% 留底不归零，恢复渐强、砸满快速推起，黑屏 2 秒淡出。
+// 与 renderer tlMusicVolAt 同一曲线：smoothstep 平滑过渡、音乐不断流。
+// 抽空 T 秒渐弱到基准 8% 留底不归零；抽空后恢复 1.25T 渐强；砸满 0.5T 推起；
+// 压低/抬高/淡入 T 秒；黑屏段 2 秒淡出到 0。T=过渡时长（默认1.2，0.3–3）。
+function mixVolExpr(segments, musicVol, transition, endSec) {
+  const T = Math.min(3, Math.max(0.3, +transition || 1.2));
+  const f = (x) => (+x).toFixed(4);
+  const level = (sg) => {
+    const base = Math.min(1, musicVol * (sg.vol != null ? sg.vol : 0.8) / 0.6);
+    switch (sg.mode) {
+      case 'mute': return base * 0.08;
+      case 'duck': return base * 0.35;
+      case 'full': return Math.min(1, base * 1.5);
+      case 'raise': return Math.min(0.85, base * 0.85);
+      default: return base;
     }
-    terms.push(`(${inSeg})*(${v})`);
+  };
+  const transDur = (prevMode, curMode) =>
+    curMode === 'mute' ? T : prevMode === 'mute' ? T * 1.25 : curMode === 'full' ? T * 0.5 : T;
+  // smoothstep(clip((t-a)/d,0,1)) 的 ffmpeg 表达式
+  const smooth = (a, d) => {
+    const x = `clip((t-${f(a)})/${f(d)},0,1)`;
+    return `((${x})*(${x})*(3-2*(${x})))`;
+  };
+  const terms = [];
+  segments.forEach((sg, i) => {
+    const a = sg.start, b = sg.start + sg.dur;
+    const cur = level(sg);
+    const prev = i === 0 ? (sg.mode === 'fadein' ? 0 : cur) : level(segments[i - 1]);
+    const prevMode = i === 0 ? null : segments[i - 1].mode;
+    let v = `(${f(prev)}+(${f(cur - prev)})*${smooth(a, transDur(prevMode, sg.mode))})`;
+    if (sg.mode === 'fadeout') { // 段尾渐弱到留底
+      const fd = Math.min(2, sg.dur / 2);
+      const floor = level({ ...sg, mode: 'mute' });
+      v = `(${v}+(${f(floor)}-${v})*${smooth(b - fd, fd)})`;
+    }
+    terms.push(`(gte(t,${f(a)})*lt(t,${f(b)}))*${v}`);
+  });
+  if (segments.length && endSec > 0) { // 黑屏 2 秒淡出
+    const last = segments[segments.length - 1];
+    const totalSeg = last.start + last.dur;
+    const endLevel = last.mode === 'fadeout' ? level({ ...last, mode: 'mute' }) : level(last);
+    terms.push(`(gte(t,${f(totalSeg)})*lt(t,${f(totalSeg + endSec)}))*(${f(endLevel)}*(1-${smooth(totalSeg, 2)}))`);
   }
   return terms.length ? terms.join('+') : '0';
 }
@@ -498,7 +523,7 @@ ipcMain.handle('timeline:exportMix', async (_e, job) => {
     concatInputs += '[vend][aend]'; nSeg++;
   }
   filters.push(`${concatInputs}concat=n=${nSeg}:v=1:a=1[vout][adlg]`);
-  const expr = mixVolExpr(segs, job.musicVol != null ? job.musicVol : 0.8); // 未调总音量默认80%，已保存值由前端原样传入
+  const expr = mixVolExpr(segs, job.musicVol != null ? job.musicVol : 0.8, job.transition, endSec); // 未调总音量默认80%，过渡时长由前端滑杆传入
   filters.push(`[${musicIdx}:a]aresample=48000,atrim=duration=${total.toFixed(3)},asetpts=PTS-STARTPTS,volume='${expr}':eval=frame[amus]`);
   filters.push('[adlg][amus]amix=inputs=2:duration=first:dropout_transition=0[aout]');
   args.push('-filter_complex', filters.join(';'), '-map', '[vout]', '-map', '[aout]',

@@ -1674,6 +1674,8 @@ const timelineCfg = () => (proj.timeline && typeof proj.timeline === 'object' ? 
 const CUE_MODES = { duck: '台词压低', raise: '空镜抬高', fadein: '进点淡入', mute: '抽空', full: '砸满', fadeout: '淡出' };
 const DEFAULT_MUSIC_VOL = 0.8; // 新项目/未调过的时间线音乐默认总音量；已保存值不覆盖
 const DEFAULT_CUE_VOL = 0.8; // 新段/未调过的每段档位默认；已保存 cue 不覆盖
+const DEFAULT_MUSIC_TRANSITION = 1.2; // 段间音量过渡秒数默认，滑杆 0.3–3
+const MUTE_FLOOR = 0.08; // 抽空不归零，留基准的 8% 底，避免音乐突然断掉
 const cueOf = (n) => ((timelineCfg().cues || {})[n.id]) || { mode: 'duck', vol: DEFAULT_CUE_VOL };
 function timelineNodes() {
   const cfg = timelineCfg();
@@ -1689,45 +1691,77 @@ function timelineNodes() {
 }
 const tlIncluded = (n) => !(timelineCfg().excluded || []).includes(n.id);
 const tlDur = (n) => (n.duration && isFinite(n.duration) ? n.duration : (n.seconds || 0));
-let tl = { playing: false, idx: -1, list: [], timer: null, volTimer: null };
+let tl = { playing: false, idx: -1, list: [], timer: null, volTimer: null, blackAt: 0 };
 // 某段在拼播中的起始秒（只算勾选段）
 function tlOffsetOf(id) {
   let s = 0;
   for (const n of timelineNodes().filter(tlIncluded)) { if (n.id === id) return s; s += tlDur(n); }
   return s;
 }
-// 当前段此刻的目标音乐音量（0-1）：按音乐点+段内进度算，含淡入淡出斜坡
-function tlTargetVol(n, elapsed) {
-  const cfg = timelineCfg();
-  const master = cfg.musicVol != null ? cfg.musicVol : DEFAULT_MUSIC_VOL;
-  const cue = cueOf(n);
-  const base = master * (cue.vol != null ? cue.vol : DEFAULT_CUE_VOL) / 0.6; // vol 档位仍以 0.6 为中性基准，已调项目口径不变；duck 再相对压到 35%
-  const dur = Math.max(0.1, tlDur(n));
-  const ramp = Math.min(2, dur / 2);
+// ---- 音乐音量自动化曲线（预览与导出 MP4 同一口径，main.js mixVolExpr 镜像此逻辑）----
+// 每段一个稳态电平，段界处用 smoothstep 平滑过渡、音乐不断流：
+// 抽空 T 秒渐弱到基准 8% 留底（不归零）；抽空后恢复 1.25T（默认1.5秒）渐强；
+// 砸满 0.5T（默认0.6秒）推起；压低/抬高/淡入 T 秒。T=过渡时长滑杆，默认1.2。
+const tlTransition = () => Math.min(3, Math.max(0.3, +timelineCfg().musicTransition || DEFAULT_MUSIC_TRANSITION));
+const smooth01 = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
+function tlCueLevel(cue, master) {
+  const base = Math.min(1, master * (cue.vol != null ? cue.vol : DEFAULT_CUE_VOL) / 0.6);
   switch (cue.mode) {
-    case 'mute': return 0;
-    case 'duck': return Math.min(1, base * 0.35);
-    case 'raise': return Math.min(1, base);
+    case 'mute': return base * MUTE_FLOOR;
+    case 'duck': return base * 0.35;
     case 'full': return Math.min(1, base * 1.5);
-    case 'fadein': return Math.min(1, base * Math.min(1, elapsed / ramp));
-    case 'fadeout': return Math.min(1, base * Math.min(1, Math.max(0, dur - elapsed) / ramp));
-    default: return Math.min(1, base * 0.35);
+    case 'raise': return Math.min(0.85, base * 0.85); // 抬高留一档给砸满推起
+    default: return base; // fadein / fadeout 稳态
   }
+}
+function tlTransDur(prevMode, curMode, T) {
+  if (curMode === 'mute') return T;
+  if (prevMode === 'mute') return T * 1.25;
+  if (curMode === 'full') return T * 0.5;
+  return T;
+}
+// 拼播绝对时间 t 处的音乐音量：segs=[{start,dur,mode,vol}]，黑屏段在 totalSeg 之后 2 秒淡出到 0
+function tlMusicVolAt(segs, t, master, T) {
+  if (!segs.length) return 0;
+  const totalSeg = segs[segs.length - 1].start + segs[segs.length - 1].dur;
+  if (t >= totalSeg) { // 黑屏结尾 2 秒平滑淡出
+    const last = segs[segs.length - 1];
+    const endLevel = last.mode === 'fadeout' ? tlCueLevel({ ...last, mode: 'mute' }, master) : tlCueLevel(last, master);
+    return endLevel * (1 - smooth01((t - totalSeg) / 2));
+  }
+  let i = segs.findIndex(sg => t >= sg.start && t < sg.start + sg.dur);
+  if (i < 0) i = segs.length - 1;
+  const cur = segs[i], curLevel = tlCueLevel(cur, master);
+  const prevLevel = i === 0 ? (cur.mode === 'fadein' ? 0 : curLevel) : tlCueLevel(segs[i - 1], master);
+  const prevMode = i === 0 ? null : segs[i - 1].mode;
+  let v = prevLevel + (curLevel - prevLevel) * smooth01((t - cur.start) / tlTransDur(prevMode, cur.mode, T));
+  if (cur.mode === 'fadeout') { // 段尾渐弱到留底，再接黑屏 2 秒淡出
+    const fd = Math.min(2, cur.dur / 2);
+    const floor = tlCueLevel({ ...cur, mode: 'mute' }, master);
+    v = v + (floor - v) * smooth01((t - (cur.start + cur.dur - fd)) / fd);
+  }
+  return Math.min(1, Math.max(0, v));
+}
+function tlSegsForMusic() {
+  let t = 0;
+  return tl.list.map(id => nodeById(id)).filter(Boolean).map(n => {
+    const cue = cueOf(n), d = tlDur(n);
+    const sg = { start: t, dur: d, mode: cue.mode, vol: cue.vol != null ? cue.vol : DEFAULT_CUE_VOL };
+    t += d; return sg;
+  });
 }
 function tlMusicTick() {
   const music = $('#tlMusic'), video = $('#tlVideo');
   if (!music || !tl.playing) return;
-  if (tl.idx >= tl.list.length) { // 黑屏：音乐停（快速淡出后暂停）
-    music.volume = Math.max(0, music.volume - 0.08);
-    if (music.volume <= 0.01) music.pause();
-    return;
-  }
-  const n = nodeById(tl.list[tl.idx]);
-  if (!n) return;
-  const target = tlTargetVol(n, video.currentTime || 0);
-  // 平滑逼近，避免音量跳变（抽空/砸满也带 0.5 秒左右过渡）
-  music.volume += (target - music.volume) * (target < music.volume ? 0.35 : 0.18); // 抽空/压低要快，抬高放慢
-  if (Math.abs(target - music.volume) < 0.005) music.volume = target;
+  const cfg = timelineCfg();
+  const master = cfg.musicVol != null ? cfg.musicVol : DEFAULT_MUSIC_VOL;
+  const segs = tlSegsForMusic();
+  const totalSeg = segs.length ? segs[segs.length - 1].start + segs[segs.length - 1].dur : 0;
+  let t;
+  if (tl.idx >= tl.list.length) t = totalSeg + (Date.now() - (tl.blackAt || Date.now())) / 1000; // 黑屏
+  else t = (segs[tl.idx] ? segs[tl.idx].start : 0) + (video.currentTime || 0);
+  music.volume = tlMusicVolAt(segs, t, master, tlTransition());
+  if (t >= totalSeg + 2 && music.volume <= 0.001) music.pause();
 }
 async function tlMusicStart(fromId) {
   const cfg = timelineCfg(), music = $('#tlMusic');
@@ -1741,9 +1775,9 @@ async function tlMusicStart(fromId) {
     else music.currentTime = off;
   };
   if (music.readyState >= 1) seek(); else music.addEventListener('loadedmetadata', seek, { once: true });
-  music.volume = 0;
   music.play().catch(() => {});
-  tl.volTimer = setInterval(tlMusicTick, 100);
+  tlMusicTick(); // 起始音量直接落曲线上（淡入段从 0 起，其余段不从静音爬）
+  tl.volTimer = setInterval(tlMusicTick, 50);
 }
 function tlMusicStop() {
   clearInterval(tl.volTimer); tl.volTimer = null;
@@ -1761,6 +1795,9 @@ function renderTimeline() {
   const volPct = Math.round((cfg.musicVol != null ? cfg.musicVol : DEFAULT_MUSIC_VOL) * 100);
   $('#tlMusicVol').value = volPct;
   $('#tlMusicVolVal').textContent = volPct + '%';
+  const tr = tlTransition();
+  $('#tlMusicTrans').value = tr;
+  $('#tlMusicTransVal').textContent = tr.toFixed(1) + '秒';
   const nodeSel = $('#tlMusicNode');
   const audNodes = proj.nodes.filter(n => n.kind === 'audio' && n.rel);
   nodeSel.innerHTML = '<option value="">从音频节点选…</option>' +
@@ -1850,14 +1887,14 @@ function tlCueListText() {
   let t = 0;
   const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
   const lines = [`# ${proj.name} 音乐点清单`, '',
-    `音乐：${cfg.musicName || cfg.musicRel || '（未选）'} · 总音量 ${Math.round((cfg.musicVol != null ? cfg.musicVol : DEFAULT_MUSIC_VOL) * 100)}%`, ''];
+    `音乐：${cfg.musicName || cfg.musicRel || '（未选）'} · 总音量 ${Math.round((cfg.musicVol != null ? cfg.musicVol : DEFAULT_MUSIC_VOL) * 100)}% · 过渡时长 ${tlTransition().toFixed(1)}秒（段间平滑过渡，抽空留底、黑屏2秒淡出）`, ''];
   for (const n of nodes) {
     const cue = cueOf(n), d = tlDur(n);
     lines.push(`- ${fmt(t)}–${fmt(t + d)} ${n.title}（${d.toFixed(1)}秒）音乐点：${CUE_MODES[cue.mode] || cue.mode} · 音量档位 ${Math.round((cue.vol != null ? cue.vol : DEFAULT_CUE_VOL) * 100)}%`);
     t += d;
   }
-  lines.push(`- ${fmt(t)}–${fmt(t + (+cfg.endSeconds || 7))} 黑屏结尾（${+cfg.endSeconds || 7}秒）音乐：停`);
-  lines.push('', '口径：台词压低=音乐让出台词；空镜抬高=无台词段音乐抬起；抽空=金句/冲突段音乐全停；砸满=高潮段音乐拉满。');
+  lines.push(`- ${fmt(t)}–${fmt(t + (+cfg.endSeconds || 7))} 黑屏结尾（${+cfg.endSeconds || 7}秒）音乐：2秒淡出`);
+  lines.push('', '口径：台词压低=音乐让出台词；空镜抬高=无台词段音乐抬起；抽空=金句/冲突段音乐渐弱到留底不归零；砸满=高潮段音乐拉满。');
   return lines.join('\n');
 }
 async function tlPlayFrom(startId) {
@@ -1873,7 +1910,8 @@ async function tlPlayFrom(startId) {
 async function tlPlayCurrent() {
   const cfg = timelineCfg();
   const video = $('#tlVideo'), card = $('#tlEndCard');
-  if (tl.idx >= tl.list.length) { // 黑屏结尾，音乐停
+  if (tl.idx >= tl.list.length) { // 黑屏结尾，音乐 2 秒淡出
+    tl.blackAt = Date.now();
     video.pause(); video.removeAttribute('src'); video.load();
     $('#tlEndLine1').textContent = cfg.endLine1 || '';
     $('#tlEndLine2').textContent = cfg.endLine2 || '';
@@ -1967,6 +2005,11 @@ function initTimeline() {
     $('#tlMusicVolVal').textContent = e.target.value + '%';
     save();
   });
+  $('#tlMusicTrans').addEventListener('input', (e) => {
+    timelineCfg().musicTransition = +e.target.value;
+    $('#tlMusicTransVal').textContent = (+e.target.value).toFixed(1) + '秒';
+    save();
+  });
   $('#tlCueTemplate').onclick = tlApplyCueTemplate;
   $('#tlCueExport').onclick = async () => {
     const r = await window.api.exportText({ text: tlCueListText(), name: `${proj.name}-音乐点清单.md` });
@@ -1988,7 +2031,7 @@ function initTimeline() {
       const r = await window.api.exportMix({
         projectName: proj.name, segments: segs, musicRel: cfg.musicRel,
         musicVol: cfg.musicVol != null ? cfg.musicVol : DEFAULT_MUSIC_VOL,
-        endSeconds: +cfg.endSeconds || 7,
+        endSeconds: +cfg.endSeconds || 7, transition: tlTransition(),
       });
       if (!r.canceled) toast('混音 MP4 已导出到 ' + r.path);
     } catch (err) {
