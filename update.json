@@ -1,7 +1,7 @@
 {
-  "version": "1.9.0",
+  "version": "1.9.1",
   "commit": "a24e5e86992c9e0b52159510746448d574428afc",
-  "notes": "九宫格分镜总览：顶栏「九宫格」把各段首帧拼3x3带段号/秒数/已生成标记，无首帧用成片第一帧、再没有占位标注，超过9段分页，可导出PNG图片（走故事下载编号）。",
+  "notes": "修参考音频填不进占位：占位名含中文人名/称呼（小柒/奶奶/邻居/爷爷等）自动配拼音文件名，旧占位没存别名也能现算；同人物多段占位一并填同一条7秒版；「填入占位」对游离音频同样归位并报还缺名单。",
   "files": [
     {
       "path": "main.js",
@@ -13,7 +13,7 @@
     },
     {
       "path": "package.json",
-      "sha256": "f1b2f2857cda50dc41c93be74cd89172aa41b1656888e2ecb8530f7df6ba3921"
+      "sha256": "d3a0deb2d4af25af2a9f8c4d2076a7487c841fde4098518ff614223e1c4cdf10"
     },
     {
       "path": "renderer/index.html",
@@ -25,7 +25,7 @@
     },
     {
       "path": "renderer/app.js",
-      "sha256": "9bbacf6dd491fccaa6319129bbacfffa8b1dce544a5084a7a7db17288593f7e9"
+      "sha256": "158b7b8d4f6069ebd5db994b1be2be236cf5266b67d8f8d38c298b8a829c72f4"
     }
   ]
 }

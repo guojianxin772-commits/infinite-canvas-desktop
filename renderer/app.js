@@ -971,23 +971,39 @@ function matchScore(keys, fileName) {
   }
   return best;
 }
-const nodeKeys = (n) => [n.importKey, n.title, ...(n.importAliases || [])];
+// 常见人名/称呼→拼音别名（音频占位是中文名、文件是拼音名时兜底；占位名含人名即匹配）
+const NAME_ALIAS = {
+  '小柒': 'xiaoqi', '桂香': 'guixiang', '春苗': 'chunmiao', '吴春苗': 'chunmiao', '春夏': 'chunxia',
+  '老陈': 'laochen', '阿魏': 'awei', '布鲁': 'bulu', '铁蛋': 'tiedan', '二饼': 'erbing',
+  '奶奶': 'nainai', '爷爷': 'yeye', '外婆': 'waipo', '外公': 'waigong', '姥姥': 'laolao', '姥爷': 'laoye',
+  '妈妈': 'mama', '爸爸': 'baba', '母亲': 'muqin', '父亲': 'fuqin', '女儿': 'nver', '儿子': 'erzi',
+  '哥哥': 'gege', '姐姐': 'jiejie', '弟弟': 'didi', '妹妹': 'meimei', '孙子': 'sunzi', '孙女': 'sunnv',
+  '邻居': 'linju', '伯伯': 'bobo', '叔叔': 'shushu', '阿姨': 'ayi', '婶婶': 'shenshen', '姑姑': 'gugu',
+  '老师': 'laoshi', '医生': 'yisheng', '护士': 'hushi', '警察': 'jingcha', '消防员': 'xiaofangyuan',
+  '训导员': 'xundaoyuan', '孩子': 'haizi', '宝宝': 'baobao', '妻子': 'qizi', '丈夫': 'zhangfu',
+};
+// 占位名任意位置含中文人名/称呼 → 补拼音别名（旧占位没存 importAliases 也能现算归位）
+function aliasesInText(text) {
+  const s = String(text || '');
+  const out = [];
+  for (const [k, v] of Object.entries(NAME_ALIAS)) if (s.includes(k)) out.push(v);
+  return out;
+}
+const nodeKeys = (n) => {
+  const keys = [n.importKey, n.title, ...(n.importAliases || [])];
+  return [...keys, ...keys.flatMap(aliasesInText)];
+};
 function matchFileFor(token, files, kind, aliases) {
   const cand = files.filter(f => kindOfFile(f.name) === kind)
-    .map(f => ({ f, sc: matchScore([token, ...(aliases || [])], f.name) + (kind === 'audio' && /7s/i.test(f.name) ? 5 : 0) }))
+    .map(f => ({ f, sc: matchScore([token, ...(aliases || []), ...aliasesInText(token)], f.name) + (kind === 'audio' && /7s/i.test(f.name) ? 5 : 0) }))
     .filter(x => x.sc >= 60)
     .sort((a, b) => b.sc - a.sc);
   return cand.length ? cand[0].f : null;
 }
-// 常见称呼→拼音别名（音频占位是中文名、文件是拼音名时兜底）
-const NAME_ALIAS = { '奶奶': 'nainai', '爷爷': 'yeye', '邻居': 'linju', '邻居伯伯': 'linju', '妈妈': 'mama', '爸爸': 'baba', '女儿': 'nver', '儿子': 'erzi', '老陈': 'laochen', '阿魏': 'awei' };
 function aliasesForName(name, learned) {
-  const out = [];
+  const out = aliasesInText(name);
   const cn = /^[\u4e00-\u9fa5]+/.exec(String(name || ''));
-  if (cn) {
-    if (learned && learned[cn[0]]) out.push(learned[cn[0]]);
-    for (const [k, v] of Object.entries(NAME_ALIAS)) if (cn[0].startsWith(k) || k.startsWith(cn[0])) out.push(v);
-  }
+  if (cn && learned && learned[cn[0]]) out.push(learned[cn[0]]);
   return [...new Set(out)];
 }
 async function importPack(file, mediaFiles, pos) {
