@@ -1,7 +1,7 @@
 {
-  "version": "1.10.0",
-  "commit": "2de01eb1728d7f0d8cddee0cf81a89e8761b2990",
-  "notes": "成片手动超分：任意已生成视频历史版本卡加「超分」按钮（1080p/1440p可选），生成完满意了再走机器SeedVR2放大，超清版回填新历史版本标注来源版、原版保留；机器没开机提示先点顶栏开机、绝不自动开机，失败透传不丢原版，账本记机器时长。生成器自动超清开关保留。",
+  "version": "1.11.0",
+  "commit": "501158a083ddf098f1280aa89d08b3b2ef99abe1",
+  "notes": "撤销/重做：Ctrl+Z撤销、Ctrl+Shift+Z与Ctrl+Y重做，顶栏加撤销/重做按钮（不可用时灰显、悬停显示可撤步数）。覆盖节点增删改、连线、移动、粘贴、导入全套包、占位填入、生成器参数修改；历史栈上限50步，连续打字/拖动合并为一步；文本输入框内不劫持系统撤销；缩放平移与生成状态不入栈。",
   "files": [
     {
       "path": "main.js",
@@ -13,11 +13,11 @@
     },
     {
       "path": "package.json",
-      "sha256": "4a5871c9dc2c6a1c2740cf3325a7af73edf0f4d3362563c92a6f3c601846c753"
+      "sha256": "411a883fe70059eb738b7d0ced5000be65c99c1e6893453fdc63c2dcd604827c"
     },
     {
       "path": "renderer/index.html",
-      "sha256": "143c7b96ef4f122a5442cb9b0bef6715bc0cd0a4bf1931d00155c7fcd78ec115"
+      "sha256": "91e473240a6081ade487cb45928afcfaa71cbdc86b0d35baf2372a6c39a6adca"
     },
     {
       "path": "renderer/style.css",
@@ -25,7 +25,7 @@
     },
     {
       "path": "renderer/app.js",
-      "sha256": "500599a9a7e0a227bde3776d42f810f596905a360dc9e75aa99a52152618a147"
+      "sha256": "2a174da58f2040d4e9806c5de5e860e58099210d8905687b99d4c2de8cd5505b"
     }
   ]
 }
