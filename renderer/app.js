@@ -224,7 +224,7 @@ async function nodeEl(n) {
   if (histBtn) histBtn.addEventListener('click', () => openHistory(n.id));
   const dl = el.querySelector('.dl');
   if (dl) dl.addEventListener('click', async () => {
-    const r = await window.api.saveAs({ rel: n.rel, title: n.title });
+    const r = await window.api.saveAs({ rel: n.rel, title: n.title, projectId: proj.id, projectName: proj.name });
     if (!r.canceled) toast('已保存到 ' + r.path);
   });
   const ta = el.querySelector('textarea');
@@ -460,7 +460,7 @@ async function renderHistory() {
       await renderHistory();
     });
     card.querySelector('.hDl').addEventListener('click', async () => {
-      const r = await window.api.saveAs({ rel: h.rel, title: `${n.title}-第${ver}版` });
+      const r = await window.api.saveAs({ rel: h.rel, title: `${n.title}-第${ver}版`, projectId: proj.id, projectName: proj.name });
       if (!r.canceled) toast('已保存到 ' + r.path);
     });
     card.querySelector('.hDel').addEventListener('click', async () => {
@@ -950,13 +950,26 @@ function initChrome() {
     $('#autodlManualUrl').value = settings.manualComfyUrl || '';
     $('#autodlResult').textContent = '';
     $('#settings').classList.remove('hidden');
-    try { const c = await window.api.downloadCounter(); $('#dlCounterInfo').textContent = '下一次下载编号：' + String(c.next).padStart(3, '0'); } catch {} };
-  $('#dlCounterReset').onclick = async () => {
-    if (!(await askConfirm('把下载编号重置为 001？之后下载可能与旧文件同名（同名时会自动顺延，不覆盖）。'))) return;
-    const c = await window.api.resetDownloadCounter();
-    $('#dlCounterInfo').textContent = '下一次下载编号：' + String(c.next).padStart(3, '0');
-    toast('下载编号已重置为 001');
-  };
+    renderDlCounters(); };
+  // 下载编号按故事（画布）独立：设置里逐个故事显示下一次编号、可单独重置
+  async function renderDlCounters() {
+    const box = $('#dlCounterList'); box.innerHTML = '';
+    try {
+      const c = await window.api.downloadCounter({ projects: data.projects.map(p => ({ id: p.id, name: p.name })), activeId: proj.id });
+      for (const it of c.list) {
+        const row = document.createElement('div'); row.className = 'row';
+        const label = document.createElement('span');
+        label.textContent = `「${it.name}」下一次编号：${String(it.next).padStart(3, '0')}${it.id === proj.id ? '（当前故事）' : ''}`;
+        const btn = document.createElement('button'); btn.textContent = '重置';
+        btn.onclick = async () => {
+          if (!(await askConfirm(`把故事「${it.name}」的下载编号重置为 001？之后下载可能与旧文件同名（同名时会自动顺延，不覆盖）。`))) return;
+          await window.api.resetDownloadCounter({ projectId: it.id });
+          toast(`「${it.name}」编号已重置为 001`); renderDlCounters();
+        };
+        row.append(label, btn); box.appendChild(row);
+      }
+    } catch { box.textContent = '编号读取失败'; }
+  }
   $('#settingsCancel').onclick = () => $('#settings').classList.add('hidden');
   $('#settingsSave').onclick = async () => {
     settings = await window.api.saveSettings({ zzaiKey: $('#zzaiKey').value || undefined, autodlToken: $('#autodlToken').value || undefined,

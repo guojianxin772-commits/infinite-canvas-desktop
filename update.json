@@ -1,23 +1,23 @@
 {
-  "version": "1.2.0",
-  "commit": "435cfeaa6e949846d58d65e78b4cd7769708538d",
-  "notes": "接入AutoDL机器H3：顶栏常驻机器状态（灰/黄/绿）+开机/关机按钮+运行时长与费用实时显示，生成器可选机器H3走自己算力（¥1.88/小时），开关二次确认、绝不自动开机。",
+  "version": "1.2.1",
+  "commit": "",
+  "notes": "下载编号按故事独立：每个画布单独计数、新故事从001开始，文件名带故事名「故事名-节点名-第X版-001」；改名计数延续，设置里逐个故事看编号/单独重置，旧全局计数迁移为当前故事不丢号。",
   "files": [
     {
       "path": "main.js",
-      "sha256": "c26b40356dd1aea01e1398f07778466d364837003af74427e1ed83ed6e3bf423"
+      "sha256": "702252b1ad38c8fbff39761d0df452387dbf25989afcb8e7db33a3432d9664d3"
     },
     {
       "path": "preload.js",
-      "sha256": "c70ab893ce07c053667c980b562fd52c33fdbcd6ac3379c84a88a4d5c323fbc0"
+      "sha256": "7b5c2e8ddbf88b4623234c2eacc0903bf5d1bb2943692fb2a25ffb40f93e80a1"
     },
     {
       "path": "package.json",
-      "sha256": "312541ca1a2144c82e975015225fdbba5a54880013022354d6dcbff222a1ac80"
+      "sha256": "dda1db163f344deedecd93fa11e9b2d8ee00287ce912b6c0c23123d9e739eecf"
     },
     {
       "path": "renderer/index.html",
-      "sha256": "0fab0b1f04f41062d281a1018cc3e7f836347e2cdda6dbce08ec5c3fd0f3b471"
+      "sha256": "89f7946586a8e0f9c151aede1982b8e0e21d391558a02678fa0abcb134c0fa76"
     },
     {
       "path": "renderer/style.css",
@@ -25,7 +25,7 @@
     },
     {
       "path": "renderer/app.js",
-      "sha256": "643fa214dbeb0d053d2c99c833e8bdd54df345c4f880c450a26eece5324041fa"
+      "sha256": "c709de7f825428ee4295ce4f4de569ec9365f02af935c74343097028c2d21451"
     }
   ]
 }

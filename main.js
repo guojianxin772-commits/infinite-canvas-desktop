@@ -37,10 +37,27 @@ function dec(v) {
   return '';
 }
 const getKey = () => dec(loadKeys().zzai || '');
-// 下载自动编号：全局递增、持久保存（userData/download-counter.json），重启不重置、不重号
+// 下载自动编号：按故事（画布）独立计数，存 userData/download-counter.json {byProject:{画布id:下一个编号}}
+// 旧版全局计数 {next} 迁移为当前画布计数，不丢号；新故事从 001 开始，互不串号
 const counterFile = () => path.join(dataDir(), 'download-counter.json');
-function loadCounter() { try { const n = JSON.parse(fs.readFileSync(counterFile(), 'utf8')).next; return Number.isInteger(n) && n > 0 ? n : 1; } catch { return 1; } }
-function saveCounter(next) { fs.mkdirSync(dataDir(), { recursive: true }); const tmp = counterFile() + '.tmp'; fs.writeFileSync(tmp, JSON.stringify({ next })); fs.renameSync(tmp, counterFile()); }
+function loadCounters() {
+  try {
+    const j = JSON.parse(fs.readFileSync(counterFile(), 'utf8'));
+    const byProject = {};
+    if (j.byProject && typeof j.byProject === 'object') for (const [k, v] of Object.entries(j.byProject)) if (Number.isInteger(v) && v > 0) byProject[k] = v;
+    const legacy = Number.isInteger(j.next) && j.next > 0 ? j.next : null;
+    return { byProject, legacy };
+  } catch { return { byProject: {}, legacy: null }; }
+}
+function saveCounters(byProject) { fs.mkdirSync(dataDir(), { recursive: true }); const tmp = counterFile() + '.tmp'; fs.writeFileSync(tmp, JSON.stringify({ byProject })); fs.renameSync(tmp, counterFile()); }
+// 旧全局计数还没迁移时，第一次带当前画布id来就落到该画布头上
+function migrateLegacy(activeId) {
+  const { byProject, legacy } = loadCounters();
+  if (legacy !== null && activeId && !(activeId in byProject)) { byProject[activeId] = legacy; saveCounters(byProject); }
+  return byProject;
+}
+const counterNext = (byProject, id) => (id && byProject[id]) || 1;
+const safeName = (s) => String(s || '').replace(/[\\/:*?"<>|]/g, '_').trim();
 const padNo = (n) => String(n).padStart(3, '0');
 
 const doFetch = (url, opts) => ((net && net.fetch) ? net.fetch(url, opts) : fetch(url, opts));
@@ -357,11 +374,14 @@ ipcMain.handle('asset:import', (_e, { srcPath, projectId, nodeId }) => {
   return { rel: path.join(projectId, name), abs: dest, fileName: path.basename(srcPath) };
 });
 ipcMain.handle('asset:abs', (_e, rel) => path.join(assetsDir(), rel));
-ipcMain.handle('asset:saveAs', async (_e, { rel, title }) => {
+ipcMain.handle('asset:saveAs', async (_e, { rel, title, projectId, projectName }) => {
   const src = path.join(assetsDir(), rel);
   const ext = path.extname(src) || '.mp4';
-  const no = loadCounter();
-  const r = await dialog.showSaveDialog(win, { defaultPath: `${title || '成片'}-${padNo(no)}${ext}` });
+  const byProject = migrateLegacy(projectId);
+  const no = counterNext(byProject, projectId);
+  const story = safeName(projectName);
+  const base = `${story ? story + '-' : ''}${safeName(title) || '成片'}`;
+  const r = await dialog.showSaveDialog(win, { defaultPath: `${base}-${padNo(no)}${ext}` });
   if (r.canceled || !r.filePath) return { canceled: true }; // 取消不消耗编号
   let dest = r.filePath, used = no;
   // 同名不覆盖：目标已存在就顺延编号改名，直到不重名
@@ -371,11 +391,20 @@ ipcMain.handle('asset:saveAs', async (_e, { rel, title }) => {
     dest = path.join(d, `${b.replace(/-\d{3,}$/, '')}-${padNo(used)}${path.extname(r.filePath)}`);
   }
   fs.copyFileSync(src, dest);
-  saveCounter(used + 1);
+  if (projectId) { byProject[projectId] = used + 1; saveCounters(byProject); }
   return { path: dest, no: used };
 });
-ipcMain.handle('download:counter', () => ({ next: loadCounter() }));
-ipcMain.handle('download:resetCounter', () => { saveCounter(1); return { next: 1 }; });
+// 设置里按故事列表：传入全部画布与当前画布，返回每个故事下一次编号
+ipcMain.handle('download:counter', (_e, a) => {
+  const projects = (a && a.projects) || [];
+  const byProject = migrateLegacy(a && a.activeId);
+  return { list: projects.map(p => ({ id: p.id, name: p.name, next: counterNext(byProject, p.id) })) };
+});
+ipcMain.handle('download:resetCounter', (_e, a) => {
+  const byProject = migrateLegacy(a && a.projectId);
+  if (a && a.projectId) { byProject[a.projectId] = 1; saveCounters(byProject); }
+  return { next: 1 };
+});
 // 删除历史版本文件：只允许删 assets 目录内的文件，防路径穿越
 ipcMain.handle('asset:delete', (_e, rel) => {
   const root = path.resolve(assetsDir());
