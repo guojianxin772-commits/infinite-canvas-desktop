@@ -1,31 +1,31 @@
 {
-  "version": "1.11.0",
-  "commit": "501158a083ddf098f1280aa89d08b3b2ef99abe1",
-  "notes": "撤销/重做：Ctrl+Z撤销、Ctrl+Shift+Z与Ctrl+Y重做，顶栏加撤销/重做按钮（不可用时灰显、悬停显示可撤步数）。覆盖节点增删改、连线、移动、粘贴、导入全套包、占位填入、生成器参数修改；历史栈上限50步，连续打字/拖动合并为一步；文本输入框内不劫持系统撤销；缩放平移与生成状态不入栈。",
+  "version": "1.12.0",
+  "commit": "d6fdb107414bc47061e8f589de35ba3aa594eeb2",
+  "notes": "时间线自动配乐：时间线面板加音乐轨，音乐文件拖进面板或从画布音频节点选；每段设音乐点（进点淡入/冲突抽空/台词压低/空镜抬高/高潮砸满/金句抽空/收尾淡出）+音量档位滑杆；一键套配乐模板到8段（段数不同按比例映射）；拼播预览音乐与段落同步、台词段自动压低、空镜抬高、金句抽空、黑屏停，从哪段播音乐对齐到哪段；音乐点清单可导出md；导出混音MP4走本机ffmpeg（没装会明说装法，预览混音不受影响）。",
   "files": [
     {
       "path": "main.js",
-      "sha256": "85a1c55849a268bacf233b8e1f03f45501f3819d13d9e5c5b8db9ebaf1819b45"
+      "sha256": "ce57ee6074158c7024352572db5053bc6255949953c78efdb497575e738b0dab"
     },
     {
       "path": "preload.js",
-      "sha256": "a5569cc325d87af1e284585c3f2692a8cec676677cf1dfeea057f6fad695c97a"
+      "sha256": "c46aa00614c88a26f13fa072884bfb2baa4714fdbdb7e0e533ff1188beaf0104"
     },
     {
       "path": "package.json",
-      "sha256": "411a883fe70059eb738b7d0ced5000be65c99c1e6893453fdc63c2dcd604827c"
+      "sha256": "454f03d01837398d5ee440d90936e991f5977a99cae52fc0616d1ad75575a4d3"
     },
     {
       "path": "renderer/index.html",
-      "sha256": "91e473240a6081ade487cb45928afcfaa71cbdc86b0d35baf2372a6c39a6adca"
+      "sha256": "4c158bdaa23cd23c18ef6ff3da7c3c680fc31d9f0ea0d250ee95c443374b356a"
     },
     {
       "path": "renderer/style.css",
-      "sha256": "c32626be59c7bc1ffe56fd866319e577c182b2095b567cedfea31b540fae7bb4"
+      "sha256": "2ca67f4a9c480e6d5262e1cf2ec67abcf8366136e37aa5c525a37f2d58b700fe"
     },
     {
       "path": "renderer/app.js",
-      "sha256": "2a174da58f2040d4e9806c5de5e860e58099210d8905687b99d4c2de8cd5505b"
+      "sha256": "3477fc0f094fdb3171759de22aea7d8977229494b568b3f3e00ae7a46f0ffba3"
     }
   ]
 }
