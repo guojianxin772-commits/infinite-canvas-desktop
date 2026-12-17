@@ -444,7 +444,7 @@ ipcMain.handle('text:export', async (_e, { text, name }) => {
 function mixVolExpr(segments, musicVol) {
   const terms = [];
   for (const s of segments) {
-    const base = Math.min(1, musicVol * (s.vol != null ? s.vol : 0.6) / 0.6);
+    const base = Math.min(1, musicVol * (s.vol != null ? s.vol : 0.8) / 0.6); // 未调段默认档位80%；0.6仍为中性基准，duck相对压到35%
     const a = s.start, b = s.start + s.dur, ramp = Math.min(2, s.dur / 2);
     const inSeg = `between(t,${a.toFixed(3)},${b.toFixed(3)})`;
     let v;
@@ -498,7 +498,7 @@ ipcMain.handle('timeline:exportMix', async (_e, job) => {
     concatInputs += '[vend][aend]'; nSeg++;
   }
   filters.push(`${concatInputs}concat=n=${nSeg}:v=1:a=1[vout][adlg]`);
-  const expr = mixVolExpr(segs, job.musicVol != null ? job.musicVol : 0.6);
+  const expr = mixVolExpr(segs, job.musicVol != null ? job.musicVol : 0.8); // 未调总音量默认80%，已保存值由前端原样传入
   filters.push(`[${musicIdx}:a]aresample=48000,atrim=duration=${total.toFixed(3)},asetpts=PTS-STARTPTS,volume='${expr}':eval=frame[amus]`);
   filters.push('[adlg][amus]amix=inputs=2:duration=first:dropout_transition=0[aout]');
   args.push('-filter_complex', filters.join(';'), '-map', '[vout]', '-map', '[aout]',

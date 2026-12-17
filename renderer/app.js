@@ -1672,7 +1672,9 @@ function initLedger() {
 // 没装会明说，不假装导出。
 const timelineCfg = () => (proj.timeline && typeof proj.timeline === 'object' ? proj.timeline : (proj.timeline = {}));
 const CUE_MODES = { duck: '台词压低', raise: '空镜抬高', fadein: '进点淡入', mute: '抽空', full: '砸满', fadeout: '淡出' };
-const cueOf = (n) => ((timelineCfg().cues || {})[n.id]) || { mode: 'duck', vol: 0.6 };
+const DEFAULT_MUSIC_VOL = 0.8; // 新项目/未调过的时间线音乐默认总音量；已保存值不覆盖
+const DEFAULT_CUE_VOL = 0.8; // 新段/未调过的每段档位默认；已保存 cue 不覆盖
+const cueOf = (n) => ((timelineCfg().cues || {})[n.id]) || { mode: 'duck', vol: DEFAULT_CUE_VOL };
 function timelineNodes() {
   const cfg = timelineCfg();
   const vids = proj.nodes.filter(n => n.kind === 'video' && n.rel);
@@ -1697,9 +1699,9 @@ function tlOffsetOf(id) {
 // 当前段此刻的目标音乐音量（0-1）：按音乐点+段内进度算，含淡入淡出斜坡
 function tlTargetVol(n, elapsed) {
   const cfg = timelineCfg();
-  const master = cfg.musicVol != null ? cfg.musicVol : 0.6;
+  const master = cfg.musicVol != null ? cfg.musicVol : DEFAULT_MUSIC_VOL;
   const cue = cueOf(n);
-  const base = master * (cue.vol != null ? cue.vol : 0.6) / 0.6; // vol 档位以 0.6 为基准
+  const base = master * (cue.vol != null ? cue.vol : DEFAULT_CUE_VOL) / 0.6; // vol 档位仍以 0.6 为中性基准，已调项目口径不变；duck 再相对压到 35%
   const dur = Math.max(0.1, tlDur(n));
   const ramp = Math.min(2, dur / 2);
   switch (cue.mode) {
@@ -1756,7 +1758,7 @@ function renderTimeline() {
   $('#tlMusicName').textContent = cfg.musicRel
     ? '已选：' + (cfg.musicName || cfg.musicRel)
     : '还没选音乐：把音乐文件拖进这个面板，或从画布音频节点选';
-  const volPct = Math.round((cfg.musicVol != null ? cfg.musicVol : 0.6) * 100);
+  const volPct = Math.round((cfg.musicVol != null ? cfg.musicVol : DEFAULT_MUSIC_VOL) * 100);
   $('#tlMusicVol').value = volPct;
   $('#tlMusicVolVal').textContent = volPct + '%';
   const nodeSel = $('#tlMusicNode');
@@ -1778,8 +1780,8 @@ function renderTimeline() {
       <span class="tCueLab">音乐点</span>
       <select class="tCue">${Object.entries(CUE_MODES).map(([k, v]) =>
         `<option value="${k}" ${cue.mode === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
-      <input type="range" class="tCueVol" min="0" max="100" value="${Math.round((cue.vol != null ? cue.vol : 0.6) * 100)}" title="该段音乐音量档位">
-      <span class="tCueVal">${Math.round((cue.vol != null ? cue.vol : 0.6) * 100)}%</span>
+      <input type="range" class="tCueVol" min="0" max="100" value="${Math.round((cue.vol != null ? cue.vol : DEFAULT_CUE_VOL) * 100)}" title="该段音乐音量档位">
+      <span class="tCueVal">${Math.round((cue.vol != null ? cue.vol : DEFAULT_CUE_VOL) * 100)}%</span>
       <span class="spacer"></span>
       <button class="tPlay">▶ 从这段播</button><button class="tUp">↑</button><button class="tDown">↓</button>`;
     const setCue = (patch) => {
@@ -1835,7 +1837,9 @@ function tlApplyCueTemplate() {
   cfg.cues = cfg.cues || {};
   nodes.forEach((n, i) => {
     const pos = nodes.length === 1 ? 0 : Math.round(i * 7 / (nodes.length - 1));
-    cfg.cues[n.id] = { mode: curve8[pos], vol: cueOf(n).vol != null ? cueOf(n).vol : 0.6 };
+    const oldVol = cueOf(n).vol;
+    // 套模板时把旧版默认档位60%升到80%；用户调过的其它档位保留
+    cfg.cues[n.id] = { mode: curve8[pos], vol: oldVol == null || oldVol === 0.6 ? DEFAULT_CUE_VOL : oldVol };
   });
   save(); renderTimeline();
   toast(`配乐模板已套到 ${nodes.length} 段：开场淡入→冲突抽空→推进压低→空镜抬高→高潮砸满→金句抽空→收尾淡出，黑屏停`);
@@ -1846,10 +1850,10 @@ function tlCueListText() {
   let t = 0;
   const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
   const lines = [`# ${proj.name} 音乐点清单`, '',
-    `音乐：${cfg.musicName || cfg.musicRel || '（未选）'} · 总音量 ${Math.round((cfg.musicVol != null ? cfg.musicVol : 0.6) * 100)}%`, ''];
+    `音乐：${cfg.musicName || cfg.musicRel || '（未选）'} · 总音量 ${Math.round((cfg.musicVol != null ? cfg.musicVol : DEFAULT_MUSIC_VOL) * 100)}%`, ''];
   for (const n of nodes) {
     const cue = cueOf(n), d = tlDur(n);
-    lines.push(`- ${fmt(t)}–${fmt(t + d)} ${n.title}（${d.toFixed(1)}秒）音乐点：${CUE_MODES[cue.mode] || cue.mode} · 音量档位 ${Math.round((cue.vol != null ? cue.vol : 0.6) * 100)}%`);
+    lines.push(`- ${fmt(t)}–${fmt(t + d)} ${n.title}（${d.toFixed(1)}秒）音乐点：${CUE_MODES[cue.mode] || cue.mode} · 音量档位 ${Math.round((cue.vol != null ? cue.vol : DEFAULT_CUE_VOL) * 100)}%`);
     t += d;
   }
   lines.push(`- ${fmt(t)}–${fmt(t + (+cfg.endSeconds || 7))} 黑屏结尾（${+cfg.endSeconds || 7}秒）音乐：停`);
@@ -1978,12 +1982,12 @@ function initTimeline() {
       let t = 0;
       const segs = nodes.map(n => {
         const cue = cueOf(n), d = tlDur(n);
-        const s = { rel: n.rel, title: n.title, start: t, dur: d, mode: cue.mode, vol: cue.vol != null ? cue.vol : 0.6 };
+        const s = { rel: n.rel, title: n.title, start: t, dur: d, mode: cue.mode, vol: cue.vol != null ? cue.vol : DEFAULT_CUE_VOL };
         t += d; return s;
       });
       const r = await window.api.exportMix({
         projectName: proj.name, segments: segs, musicRel: cfg.musicRel,
-        musicVol: cfg.musicVol != null ? cfg.musicVol : 0.6,
+        musicVol: cfg.musicVol != null ? cfg.musicVol : DEFAULT_MUSIC_VOL,
         endSeconds: +cfg.endSeconds || 7,
       });
       if (!r.canceled) toast('混音 MP4 已导出到 ' + r.path);
