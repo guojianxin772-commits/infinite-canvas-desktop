@@ -1,31 +1,31 @@
 {
-  "version": "1.4.0",
-  "commit": "e85bcb1b6dfe90a2c57b08d9b4958bc465349c02",
-  "notes": "主体资产库+闲置自动关机：定版板+参考声存主体跨画布复用，拖到视频节点自动挂图挂声报编号；机器闲置10分钟自动关机（默认开，关机前1分钟可取消，队列有任务不关），设置可开关改分钟。",
+  "version": "1.5.0",
+  "commit": "",
+  "notes": "成本账本+时间线预览：按故事统计发数/真真实扣/机器折算/每段花费，可导出CSV；各段按G01排序硬切拼播+黑屏结尾两行字预览，只预览不导出。",
   "files": [
     {
       "path": "main.js",
-      "sha256": "702252b1ad38c8fbff39761d0df452387dbf25989afcb8e7db33a3432d9664d3"
+      "sha256": "903c7f2457c6bb1563593319c1addeafdd75970e06310ff969c47aa30fda048a"
     },
     {
       "path": "preload.js",
-      "sha256": "7b5c2e8ddbf88b4623234c2eacc0903bf5d1bb2943692fb2a25ffb40f93e80a1"
+      "sha256": "ddd12f24ca6e85f8861eab2c462f0d6308daf118662f5a088201c02a6d5140ba"
     },
     {
       "path": "package.json",
-      "sha256": "d764da9dabd23a0b270df369ccc17a8283e71d2ac1d10bfbec082fc61d4ffc3f"
+      "sha256": "0a04a6deb252881baeb8868d66b50ec51c7dd684afcb4f7e8a20a47cb5299c8a"
     },
     {
       "path": "renderer/index.html",
-      "sha256": "0c6401131dc0b3d792a1ed0a48429921138baa29059f0d6413ee133c3012b249"
+      "sha256": "0bca2fe7f15f29bb4a209b73cf1ad3c4efbe14b7cda8294a2bc4bf194a4a9df8"
     },
     {
       "path": "renderer/style.css",
-      "sha256": "cc88f503322a594c46c8b4b6ff1d418d4a858c6e02d71e9518eb8893919bdbbc"
+      "sha256": "fd8372d99a58bf86a1acc95259a806bdf86880647daf2b68c2267a6ab33fabe5"
     },
     {
       "path": "renderer/app.js",
-      "sha256": "9e698e5e5ebe3157f47bdb8c55a473e876f6a1fc62f79db776609e66d7a91b8e"
+      "sha256": "098cd9e2d8502118b2a76bb267c3211475ded845845f0716cf1a3f8979721fa2"
     }
   ]
 }

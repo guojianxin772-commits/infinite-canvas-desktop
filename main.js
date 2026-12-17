@@ -413,6 +413,13 @@ ipcMain.handle('asset:delete', (_e, rel) => {
   try { fs.unlinkSync(target); return { deleted: true }; }
   catch (e) { if (e.code === 'ENOENT') return { deleted: false }; throw e; }
 });
+// 成本账本导出 CSV（带 BOM，Excel 打开中文不乱码）
+ipcMain.handle('ledger:export', async (_e, { csv, name }) => {
+  const r = await dialog.showSaveDialog(win, { defaultPath: name || '成本账本.csv', filters: [{ name: 'CSV', extensions: ['csv'] }] });
+  if (r.canceled || !r.filePath) return { canceled: true };
+  fs.writeFileSync(r.filePath, '\ufeff' + String(csv || ''), 'utf8');
+  return { path: r.filePath };
+});
 ipcMain.handle('shell:openExternal', (_e, url) => shell.openExternal(url));
 
 // 生成：上传参考素材 -> 提交文戏/通用版 -> 轮询 -> 下载回填

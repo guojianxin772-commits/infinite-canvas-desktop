@@ -1169,6 +1169,193 @@ function initIdle() {
   setInterval(idleTick, 1000);
 }
 
+// ---- 成本账本 ----
+// data.ledger 由 recordLedger 在每次生成成功/失败时记账（v1.3 起）。
+const ledger = () => (Array.isArray(data.ledger) ? data.ledger : (data.ledger = []));
+function ledgerSummary() {
+  const byStory = new Map();
+  for (const e of ledger()) {
+    const key = e.projectId || e.projectName;
+    if (!byStory.has(key)) byStory.set(key, { name: e.projectName || '未命名', total: 0, success: 0, failed: 0, zzai: 0, machine: 0, nodes: new Map() });
+    const s = byStory.get(key);
+    s.name = e.projectName || s.name;
+    s.total++;
+    if (e.status === 'success') s.success++; else s.failed++;
+    const amt = e.amount != null ? +e.amount : 0;
+    if (e.model === 'autodl') s.machine += amt; else s.zzai += amt;
+    const nk = e.nodeTitle || e.nodeId;
+    if (!s.nodes.has(nk)) s.nodes.set(nk, { title: nk, count: 0, amount: 0 });
+    const nd = s.nodes.get(nk); nd.count++; nd.amount += amt;
+  }
+  return [...byStory.values()];
+}
+function ledgerCsv() {
+  const head = '时间,故事,段,通道,秒数,分辨率,状态,金额,预估,任务号,错误';
+  const cell = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  const rows = ledger().map(e => [
+    new Date(e.at).toLocaleString('zh-CN'), e.projectName, e.nodeTitle,
+    MODELS[e.model]?.label || e.model, e.seconds, e.resolution,
+    e.status === 'success' ? '成功' : '失败',
+    e.amount != null ? e.amount : '', e.estimate ?? '', e.taskId, e.error,
+  ].map(cell).join(','));
+  return [head, ...rows].join('\r\n');
+}
+function renderLedger() {
+  const sum = ledgerSummary();
+  $('#ledgerSummary').innerHTML = sum.length ? sum.map(s => `
+    <div class="ledgerCard"><b>${esc(s.name)}</b><br>
+      生成 ${s.total} 发（成功 ${s.success} · 失败 ${s.failed}）<br>
+      真真实扣 ¥${s.zzai.toFixed(2)} · 机器折算约 ¥${s.machine.toFixed(2)}<br>
+      合计 <span class="big">¥${(s.zzai + s.machine).toFixed(2)}</span><br>
+      <span>${[...s.nodes.values()].sort((a, b) => b.amount - a.amount)
+        .map(n => `${esc(n.title)} ${n.count}发 ¥${n.amount.toFixed(2)}`).join(' · ')}</span></div>`).join('')
+    : '<div class="histEmpty">还没有账目。生成一次后，每一发（成功/失败）都会记在这里。</div>';
+  const rows = [...ledger()].reverse().slice(0, 200);
+  $('#ledgerRows').innerHTML = rows.map(e => `
+    <div class="ledgerRow"><span>${fmtHistTime(e.at)}</span><span>${esc(e.projectName)}</span>
+      <b>${esc(e.nodeTitle)}</b><span>${esc(MODELS[e.model]?.label || e.model)} ${e.seconds}秒 ${esc(e.resolution)}</span>
+      <span class="${e.status === 'success' ? 'ok' : 'bad'}">${e.status === 'success' ? '成功' : '失败'}</span>
+      ${e.error ? `<span class="bad">${esc(e.error)}</span>` : ''}
+      <span class="amt">${e.amount != null ? '¥' + (+e.amount).toFixed(3) : '金额未知'}</span></div>`).join('');
+}
+function initLedger() {
+  $('#ledgerBtn').onclick = () => { $('#ledgerPanel').classList.remove('hidden'); renderLedger(); };
+  $('#ledgerClose').onclick = () => $('#ledgerPanel').classList.add('hidden');
+  $('#ledgerPanel').addEventListener('pointerdown', (e) => { if (e.target.id === 'ledgerPanel') $('#ledgerPanel').classList.add('hidden'); });
+  $('#ledgerExport').onclick = async () => {
+    if (!ledger().length) { toast('账本是空的，先生成一发再导出'); return; }
+    const r = await window.api.exportLedger({ csv: ledgerCsv(), name: `成本账本-${proj.name}.csv` });
+    if (!r.canceled) toast('账本已导出到 ' + r.path);
+  };
+}
+
+// ---- 时间线预览 ----
+// proj.timeline: {order:[nodeId], excluded:[nodeId], endLine1, endLine2, endSeconds}
+// 默认按节点名 G01.. 排序，可拖拽/上下按钮调整；段间硬切拼播，
+// 末尾黑屏结尾预览（两行字+秒数，导入全套包时自动填）。只预览不导出。
+const timelineCfg = () => (proj.timeline && typeof proj.timeline === 'object' ? proj.timeline : (proj.timeline = {}));
+function timelineNodes() {
+  const cfg = timelineCfg();
+  const vids = proj.nodes.filter(n => n.kind === 'video' && n.rel);
+  const order = Array.isArray(cfg.order) ? cfg.order : [];
+  return vids.sort((a, b) => {
+    const ia = order.indexOf(a.id), ib = order.indexOf(b.id);
+    if (ia >= 0 && ib >= 0) return ia - ib;
+    if (ia >= 0) return -1;
+    if (ib >= 0) return 1;
+    return segSort(a, b);
+  });
+}
+const tlIncluded = (n) => !(timelineCfg().excluded || []).includes(n.id);
+const tlDur = (n) => (n.duration && isFinite(n.duration) ? n.duration : (n.seconds || 0));
+let tl = { playing: false, idx: -1, list: [], timer: null };
+function renderTimeline() {
+  const cfg = timelineCfg();
+  $('#tlEnd1').value = cfg.endLine1 || '';
+  $('#tlEnd2').value = cfg.endLine2 || '';
+  $('#tlEndSec').value = cfg.endSeconds || 7;
+  const nodes = timelineNodes();
+  const box = $('#tlRows');
+  box.innerHTML = '';
+  if (!nodes.length) box.innerHTML = '<div class="histEmpty">还没有已生成的视频段。生成后各段会出现在这里拼播预览。</div>';
+  nodes.forEach((n, i) => {
+    const row = document.createElement('div');
+    row.className = 'tlRow' + (tl.playing && tl.list[tl.idx] === n.id ? ' playing' : '');
+    row.draggable = true; row.dataset.id = n.id;
+    row.innerHTML = `<input type="checkbox" class="tInc" ${tlIncluded(n) ? 'checked' : ''}>
+      <span class="tTitle">${esc(n.title)}</span>
+      <span class="tMeta">第${(n.history || []).length}版 · ${tlDur(n).toFixed(1)}秒</span>
+      <span class="spacer"></span>
+      <button class="tPlay">▶ 从这段播</button><button class="tUp">↑</button><button class="tDown">↓</button>`;
+    row.querySelector('.tInc').addEventListener('change', (e) => {
+      cfg.excluded = (cfg.excluded || []).filter(x => x !== n.id);
+      if (!e.target.checked) cfg.excluded.push(n.id);
+      save(); renderTimeline();
+    });
+    row.querySelector('.tPlay').onclick = () => tlPlayFrom(n.id);
+    const move = (d) => {
+      const ids = timelineNodes().map(x => x.id);
+      const j = ids.indexOf(n.id) + d;
+      if (j < 0 || j >= ids.length) return;
+      [ids[ids.indexOf(n.id)], ids[j]] = [ids[j], ids[ids.indexOf(n.id)]];
+      cfg.order = ids; save(); renderTimeline();
+    };
+    row.querySelector('.tUp').onclick = () => move(-1);
+    row.querySelector('.tDown').onclick = () => move(1);
+    row.addEventListener('dragstart', (e) => e.dataTransfer.setData('text/plain', 'tl:' + n.id));
+    row.addEventListener('dragover', (e) => e.preventDefault());
+    row.addEventListener('drop', (e) => {
+      e.preventDefault();
+      const fromId = (e.dataTransfer.getData('text/plain') || '').replace(/^tl:/, '');
+      if (!fromId || fromId === n.id) return;
+      const ids = timelineNodes().map(x => x.id).filter(x => x !== fromId);
+      ids.splice(ids.indexOf(n.id), 0, fromId);
+      cfg.order = ids; save(); renderTimeline();
+    });
+    box.appendChild(row);
+  });
+  const total = nodes.filter(tlIncluded).reduce((s, n) => s + tlDur(n), 0) + (+cfg.endSeconds || 7);
+  $('#tlTotal').textContent = `拼播总时长约 ${total.toFixed(1)} 秒（段 ${nodes.filter(tlIncluded).length} 个 + 黑屏 ${+cfg.endSeconds || 7} 秒）`;
+}
+async function tlPlayFrom(startId) {
+  const list = timelineNodes().filter(tlIncluded);
+  if (!list.length) { toast('没有可拼播的段（先生成，或勾选要播的段）'); return; }
+  tlStop();
+  tl.list = list.map(n => n.id);
+  tl.idx = Math.max(0, tl.list.indexOf(startId));
+  tl.playing = true;
+  await tlPlayCurrent();
+}
+async function tlPlayCurrent() {
+  const cfg = timelineCfg();
+  const video = $('#tlVideo'), card = $('#tlEndCard');
+  if (tl.idx >= tl.list.length) { // 黑屏结尾
+    video.pause(); video.removeAttribute('src'); video.load();
+    $('#tlEndLine1').textContent = cfg.endLine1 || '';
+    $('#tlEndLine2').textContent = cfg.endLine2 || '';
+    card.classList.remove('hidden');
+    $('#tlNow').textContent = '黑屏结尾';
+    renderTimeline();
+    tl.timer = setTimeout(() => { tlStop(); toast('拼播预览结束'); }, (+cfg.endSeconds || 7) * 1000);
+    return;
+  }
+  const n = nodeById(tl.list[tl.idx]);
+  if (!n) { tl.idx++; return tlPlayCurrent(); }
+  card.classList.add('hidden');
+  $('#tlNow').textContent = `${n.title}（${tl.idx + 1}/${tl.list.length}）`;
+  video.src = await assetUrl(n.rel);
+  renderTimeline();
+  video.play().catch(() => {});
+}
+function tlStop() {
+  tl.playing = false; tl.idx = -1;
+  clearTimeout(tl.timer);
+  const video = $('#tlVideo');
+  if (video) { video.pause(); }
+  $('#tlEndCard')?.classList.add('hidden');
+  $('#tlNow').textContent = '';
+  if (!$('#timelinePanel').classList.contains('hidden')) renderTimeline();
+}
+function initTimeline() {
+  $('#timelineBtn').onclick = () => { $('#timelinePanel').classList.remove('hidden'); renderTimeline(); };
+  $('#tlClose').onclick = () => { tlStop(); $('#timelinePanel').classList.add('hidden'); };
+  $('#timelinePanel').addEventListener('pointerdown', (e) => { if (e.target.id === 'timelinePanel') { tlStop(); $('#timelinePanel').classList.add('hidden'); } });
+  $('#tlPlay').onclick = () => tlPlayFrom(null);
+  $('#tlStop').onclick = tlStop;
+  $('#tlVideo').addEventListener('ended', () => { if (tl.playing) { tl.idx++; tlPlayCurrent(); } });
+  const bindEnd = (id, key, num) => $(id).addEventListener('input', (e) => {
+    timelineCfg()[key] = num ? Math.min(30, Math.max(1, +e.target.value || 7)) : e.target.value;
+    save(); renderTimelineTotalOnly();
+  });
+  const renderTimelineTotalOnly = () => {
+    const cfg = timelineCfg();
+    const nodes = timelineNodes().filter(tlIncluded);
+    const total = nodes.reduce((s, n) => s + tlDur(n), 0) + (+cfg.endSeconds || 7);
+    $('#tlTotal').textContent = `拼播总时长约 ${total.toFixed(1)} 秒（段 ${nodes.length} 个 + 黑屏 ${+cfg.endSeconds || 7} 秒）`;
+  };
+  bindEnd('#tlEnd1', 'endLine1'); bindEnd('#tlEnd2', 'endLine2'); bindEnd('#tlEndSec', 'endSeconds', true);
+}
+
 // ---- 画布交互 ----
 function initCanvas() {
   const wrap = $('#canvasWrap');
@@ -1517,7 +1704,7 @@ async function refreshBalance() {
   proj = data.projects.find(p => p.id === data.activeId) || data.projects[0];
   data.projects.forEach(pr => pr.nodes.forEach(n => { n.generating = false; n.status = ''; ensureHistory(n); }));
   settings = await window.api.getSettings();
-  initCanvas(); initChrome(); initUpdate(); initMachine(); initBatch(); initSubjects(); initIdle();
+  initCanvas(); initChrome(); initUpdate(); initMachine(); initBatch(); initSubjects(); initIdle(); initLedger(); initTimeline();
   await render();
   refreshBalance();
 })();

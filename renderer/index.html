@@ -10,6 +10,8 @@
   <button id="delProject">删除画布</button>
   <button id="importPackBtn" title="拖入全套包 md + 图包/音频，自动建段节点">导入全套包</button>
   <button id="subjectsBtn" title="人物定版板+参考声音，跨画布复用">主体库</button>
+  <button id="ledgerBtn" title="每条故事花了多少、抽了几发">成本账本</button>
+  <button id="timelineBtn" title="各段拼播预览+黑屏结尾">时间线</button>
   <button id="batchBtn" title="全部段排队生成，先报总价确认">批量生成</button>
   <input id="importPackFiles" type="file" multiple accept=".md,.markdown,image/*,audio/*" class="hidden">
   <span class="spacer"></span>
@@ -61,6 +63,40 @@
       <button id="histClose">关闭</button></div>
     <div id="histCompare" class="hidden"></div>
     <div id="histStrip"></div>
+  </div>
+</div>
+<div id="ledgerPanel" class="hidden">
+  <div class="panel">
+    <div class="histHead"><h3>成本账本</h3><span class="spacer"></span>
+      <span class="histTip">真真记实扣 · 机器记时长折算 · 失败记 0</span>
+      <button id="ledgerExport">导出 CSV</button>
+      <button id="ledgerClose">关闭</button></div>
+    <div id="ledgerSummary"></div>
+    <div id="ledgerRows"></div>
+  </div>
+</div>
+<div id="timelinePanel" class="hidden">
+  <div class="panel">
+    <div class="histHead"><h3>时间线预览</h3><span class="spacer"></span>
+      <span class="histTip">段间硬切拼播 · 只预览不导出，组装仍进剪映</span>
+      <button id="tlClose">关闭</button></div>
+    <div id="tlStage">
+      <video id="tlVideo" controls playsinline></video>
+      <div id="tlEndCard" class="hidden"><div id="tlEndLine1"></div><div id="tlEndLine2"></div></div>
+      <div id="tlNow"></div>
+    </div>
+    <div class="batchCtl">
+      <button id="tlPlay" class="primary">▶ 从头拼播</button>
+      <button id="tlStop">停止</button>
+      <span id="tlTotal"></span>
+    </div>
+    <div id="tlRows"></div>
+    <div class="subjNew">
+      <span>黑屏结尾</span>
+      <input id="tlEnd1" placeholder="第一行（收尾句）" style="flex:2">
+      <input id="tlEnd2" placeholder="第二行（合规声明）" style="flex:3">
+      <label>秒数 <input id="tlEndSec" type="number" min="1" max="30" style="width:56px"></label>
+    </div>
   </div>
 </div>
 <div id="subjectsPanel" class="hidden">
