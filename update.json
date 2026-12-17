@@ -1,11 +1,11 @@
 {
-  "version": "1.13.0",
-  "commit": "5cfb3e2e89bf49fd383c88fc65edf66f79728621",
-  "notes": "时间线音乐过渡平滑：段间音量 smoothstep 平滑过渡、音乐不断流；抽空渐弱到留底8%不归零（不再突然断），恢复渐强、砸满快速推起、压低/抬高/淡入都平滑；黑屏结尾2秒淡出。音乐轨新增过渡时长滑杆0.3–3秒默认1.2秒。预览拼播与导出混音MP4同一条曲线。",
+  "version": "1.14.0",
+  "commit": "",
+  "notes": "字幕黄字转场：导入全套包自动带出台词字幕与黄字卡，时间线逐句可改字；字幕/黄字独立开关，字体可选本机字体、字号底距可调；段间转场硬切/叠化/闪白/推镜可选时长，黑屏前淡出；导出前字幕清单核对，导出MP4烧字幕黄字。预览与导出一致。",
   "files": [
     {
       "path": "main.js",
-      "sha256": "2a2c36aba6a98d2390cec4cb6c11bc651a8cad4f58f3a4cfc845992796434126"
+      "sha256": "48f86e9ff42c7534f923edd91cf71742240a32c8462fdf6793f516499a98b585"
     },
     {
       "path": "preload.js",
@@ -13,19 +13,19 @@
     },
     {
       "path": "package.json",
-      "sha256": "3b87fdca7c37a2ea40750fbf31516c1be2bc53d5500d869c5b803256260414cd"
+      "sha256": "54f1db1c71a532b449a4183d8abe3b3278ca2856edc51ad396c9f6d0fe220093"
     },
     {
       "path": "renderer/index.html",
-      "sha256": "6a505cf0dedc8b4eef9814851efb1ea6db462bb7003b40ba1c1f7b8ba384c56f"
+      "sha256": "ee2025dedc0ca706db48aac41e1219ea4a809057293d59444f61e0952f5dc55c"
     },
     {
       "path": "renderer/style.css",
-      "sha256": "2ca67f4a9c480e6d5262e1cf2ec67abcf8366136e37aa5c525a37f2d58b700fe"
+      "sha256": "251f3e617db3044d73ac64d7596ea34dad4d1e94659e68d27153f55c1f22368b"
     },
     {
       "path": "renderer/app.js",
-      "sha256": "c479cd8f080b42fe1ce9c470541f6087dc22f8aafa30bab825727edf526aa4da"
+      "sha256": "6eabf41966b9fba8837872833f8b8356826ffd22ce2c11f902b6e8cf9cc27207"
     }
   ]
 }

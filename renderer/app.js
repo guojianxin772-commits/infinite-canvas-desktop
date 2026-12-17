@@ -1075,14 +1075,34 @@ function parsePack(text) {
       if (name) audios.push({ slot: +au[1], name });
     }
     audios.sort((a, b) => a.slot - b.slot);
-    segs.push({ code: h.code, seconds, images, audios, notes, prompt: block[1].trim() });
+    const subtitles=[...block[1].matchAll(/<d>\s*(?:\[[^\]]*\])?\s*([^<]+)<\/d>/g)].map(x=>x[1].trim()).filter(Boolean);
+    segs.push({ code: h.code, seconds, images, audios, notes, prompt: block[1].trim(), subtitles });
   }
   // 黑屏结尾：主卡「…」小字「…」
   let endCard = null;
   const endM = /黑屏\s*(\d+)\s*秒[：:]\s*主卡「([^」]*)」\s*小字「([^」]*)」/.exec(text);
   if (endM) endCard = { seconds: +endM[1], line1: endM[2], line2: endM[3] };
   const ratio = /竖屏|9:16/.test(text.slice(0, 600)) ? '9:16' : '16:9';
-  return { segs, endCard, ratio };
+  // 黄字卡清单表 |G01|「原文」| 或脚本节 - 黄字卡（顶部）：「…」
+  const yellowCards = {};
+  for (const ym of text.matchAll(/\|\s*(G\d+)\s*\|\s*「([^」]+)」/g)) yellowCards[ym[1]] = ym[2].trim();
+  if (!Object.keys(yellowCards).length) {
+    const scriptHeads = [...text.matchAll(/^#{2,3}\s*(G\d+)\b/gm)];
+    scriptHeads.forEach((hh, i) => {
+      const slice = text.slice(hh.index, i + 1 < scriptHeads.length ? scriptHeads[i + 1].index : text.length);
+      const ym = /黄字卡[^：:\n]*[：:]\s*「([^」]+)」/.exec(slice);
+      if (ym && segs.some(sg => sg.code === hh[1])) yellowCards[hh[1]] = ym[1].trim();
+    });
+  }
+  // 发布文案：标题主推/封面字/正文/话题
+  const pub = {};
+  const grab = (re) => { const mm = re.exec(text); return mm ? mm[1].trim() : ''; };
+  pub.title = grab(/主推[：:]\s*「([^」]+)」/) || grab(/标题[：:]\s*「([^」]+)」/);
+  pub.coverText = grab(/封面字[：:]\s*「([^」]+)」/);
+  pub.topics = grab(/话题词[^：:\n]*[：:]\s*([^\n]+)/);
+  const bodyM = /##\s*发布文案[^\n]*\n\s*「([\s\S]*?)」\s*\n/.exec(text);
+  if (bodyM) pub.body = bodyM[1].trim();
+  return { segs, endCard, ratio, yellowCards, publish: pub };
 }
 const fileStem = (name) => String(name || '').replace(/\.[^.]+$/, '');
 // 归一化：去目录前缀（raw/ boards/ voice/）、去扩展名、转小写
@@ -1154,7 +1174,7 @@ function aliasesForName(name, learned) {
 }
 async function importPack(file, mediaFiles, pos) {
   const text = await file.text();
-  const { segs, endCard, ratio } = parsePack(text);
+  const { segs, endCard, ratio, yellowCards, publish } = parsePack(text);
   if (!segs.length) { toast(`「${file.name}」里没解析到生成段（要 ### G01（12秒）图1=… 标题 + 提示词代码块）`, 9000); return { used: new Set() }; }
   const used = new Set();
   const baseX = pos ? pos.x : 80;
@@ -1207,14 +1227,17 @@ async function importPack(file, mediaFiles, pos) {
     v.seconds = Math.min(15, Math.max(5, s.seconds));
     v.ratio = ratio; v.model = 'wenxi'; v.resolution = '768p';
     if (s.notes.length) v.importNote = s.notes.join('；');
+    v.subtitles = s.subtitles || [];
+    v.yellowCard = (yellowCards || {})[s.code] || '';
     for (const r of refs) {
       if (!proj.edges.some(e => e.from === r.id && e.to === v.id))
         proj.edges.push({ id: uid(), from: r.id, to: v.id });
       if (!v.refOrder.includes(r.id)) v.refOrder.push(r.id);
     }
   }
+  proj.timeline = proj.timeline || {};
+  if (publish && (publish.title || publish.body)) proj.timeline.publish = publish;
   if (endCard) {
-    proj.timeline = proj.timeline || {};
     proj.timeline.endLine1 = endCard.line1;
     proj.timeline.endLine2 = endCard.line2;
     proj.timeline.endSeconds = endCard.seconds;
@@ -1761,6 +1784,7 @@ function tlMusicTick() {
   if (tl.idx >= tl.list.length) t = totalSeg + (Date.now() - (tl.blackAt || Date.now())) / 1000; // 黑屏
   else t = (segs[tl.idx] ? segs[tl.idx].start : 0) + (video.currentTime || 0);
   music.volume = tlMusicVolAt(segs, t, master, tlTransition());
+  tlOverlayTick();
   if (t >= totalSeg + 2 && music.volume <= 0.001) music.pause();
 }
 async function tlMusicStart(fromId) {
@@ -1784,6 +1808,49 @@ function tlMusicStop() {
   const music = $('#tlMusic');
   if (music) music.pause();
 }
+
+const TRANSITIONS = { cut: '硬切', fade: '叠化', fadewhite: '闪白', zoomin: '推镜' };
+const subStyleOf = () => Object.assign({ on: true, yellowOn: true, font: 'Microsoft YaHei', fontCustom: '', size: 40, margin: 42, yellowSize: 46 }, timelineCfg().subStyle || {});
+const transOf = () => Object.assign({ type: 'cut', dur: 0.6 }, timelineCfg().transition || {});
+const subsOf = (n) => Array.isArray(n.subtitles) ? n.subtitles : [...String(n.prompt || '').matchAll(/<d>\s*(?:\[[^\]]*\])?\s*([^<]+)<\/d>/g)].map(x => x[1].trim()).filter(Boolean);
+function tlSubtitleListText() {
+  const nodes = timelineNodes().filter(tlIncluded);
+  const lines = [`# ${proj.name} 字幕清单核对（导出前逐句看错别字）`, ''];
+  for (const n of nodes) {
+    lines.push(`## ${n.title}`);
+    if (n.yellowCard) lines.push(`- 黄字卡：${n.yellowCard}`);
+    const subs = subsOf(n);
+    if (!subs.length) lines.push('- （无对白字幕）');
+    subs.forEach((t, i) => lines.push(`- 字幕${i + 1}：${t}`));
+    lines.push('');
+  }
+  const cfg = timelineCfg();
+  lines.push(`黑屏结尾：${cfg.endLine1 || ''} / ${cfg.endLine2 || ''}`);
+  return lines.join('\n');
+}
+function tlOverlayTick() {
+  const subEl = $('#tlSubtitle'), yEl = $('#tlYellow'), video = $('#tlVideo');
+  if (!subEl || !tl.playing || tl.idx >= tl.list.length) { subEl?.classList.add('hidden'); yEl?.classList.add('hidden'); return; }
+  const n = nodeById(tl.list[tl.idx]); if (!n) return;
+  const st = subStyleOf(), dur = tlDur(n) || 1, t = video.currentTime || 0;
+  const font = st.fontCustom || st.font;
+  const subs = subsOf(n);
+  let cur = '';
+  if (st.on && subs.length) {
+    const weights = subs.map(x => Math.max(4, x.length));
+    const totalW = weights.reduce((a, b) => a + b, 0);
+    let acc = 0;
+    for (let i = 0; i < subs.length; i++) { const span = dur * weights[i] / totalW; if (t >= acc && t < acc + span) { cur = subs[i]; break; } acc += span; }
+  }
+  subEl.textContent = cur;
+  subEl.style.fontFamily = font; subEl.style.fontSize = Math.max(16, st.size * 0.7) + 'px';
+  subEl.style.bottom = Math.max(3, st.margin / 10) + '%';
+  subEl.classList.toggle('hidden', !cur);
+  const y = st.yellowOn ? (n.yellowCard || '') : '';
+  yEl.textContent = y;
+  yEl.style.fontFamily = font; yEl.style.fontSize = Math.max(18, st.yellowSize * 0.7) + 'px';
+  yEl.classList.toggle('hidden', !y || t > Math.min(4.5, dur));
+}
 function renderTimeline() {
   const cfg = timelineCfg();
   $('#tlEnd1').value = cfg.endLine1 || '';
@@ -1802,6 +1869,14 @@ function renderTimeline() {
   const audNodes = proj.nodes.filter(n => n.kind === 'audio' && n.rel);
   nodeSel.innerHTML = '<option value="">从音频节点选…</option>' +
     audNodes.map(n => `<option value="${n.id}">${esc(n.title)}</option>`).join('');
+  const st = subStyleOf(), trCfg = transOf();
+  $('#tlSubOn').checked = st.on !== false; $('#tlYellowOn').checked = st.yellowOn !== false;
+  $('#tlFont').value = st.font; $('#tlFontCustom').value = st.fontCustom || '';
+  $('#tlSubSize').value = st.size; $('#tlSubSizeVal').textContent = st.size;
+  $('#tlSubMargin').value = st.margin; $('#tlSubMarginVal').textContent = st.margin;
+  $('#tlYellowSize').value = st.yellowSize; $('#tlYellowSizeVal').textContent = st.yellowSize;
+  $('#tlTransition').value = trCfg.type; $('#tlTransDur').value = trCfg.dur;
+  $('#tlTransDurVal').textContent = (+trCfg.dur).toFixed(1) + '秒';
   const nodes = timelineNodes();
   const box = $('#tlRows');
   box.innerHTML = '';
@@ -1860,6 +1935,20 @@ function renderTimeline() {
       cfg.order = ids; save(); renderTimeline();
     });
     box.appendChild(row);
+    const er = document.createElement('div');
+    er.className = 'tlEditRow';
+    er.innerHTML = `<span class="tLab">${esc(n.title)} 黄字</span><input class="tYellow" placeholder="黄字卡（顶部，留空不烧）" value="${esc(n.yellowCard || '')}">`;
+    er.querySelector('.tYellow').addEventListener('input', (e) => { n.yellowCard = e.target.value; save(); });
+    box.appendChild(er);
+    subsOf(n).forEach((txt, si) => {
+      const sr = document.createElement('div');
+      sr.className = 'tlEditRow';
+      sr.innerHTML = `<span class="tLab">字幕${si + 1}</span><input class="tSub" value="${esc(txt)}">`;
+      sr.querySelector('.tSub').addEventListener('input', (e) => {
+        n.subtitles = subsOf(n); n.subtitles[si] = e.target.value; save();
+      });
+      box.appendChild(sr);
+    });
   });
   const total = nodes.filter(tlIncluded).reduce((s, n) => s + tlDur(n), 0) + (+cfg.endSeconds || 7);
   $('#tlTotal').textContent = `拼播总时长约 ${total.toFixed(1)} 秒（段 ${nodes.filter(tlIncluded).length} 个 + 黑屏 ${+cfg.endSeconds || 7} 秒）`;
@@ -1905,6 +1994,7 @@ async function tlPlayFrom(startId) {
   tl.idx = Math.max(0, tl.list.indexOf(startId));
   tl.playing = true;
   await tlMusicStart(tl.list[tl.idx]);
+  clearInterval(tl.subTimer); tl.subTimer = setInterval(tlOverlayTick, 120);
   await tlPlayCurrent();
 }
 async function tlPlayCurrent() {
@@ -1926,12 +2016,19 @@ async function tlPlayCurrent() {
   card.classList.add('hidden');
   $('#tlNow').textContent = `${n.title}（${tl.idx + 1}/${tl.list.length}）· 音乐：${CUE_MODES[cueOf(n).mode] || ''}`;
   video.src = await assetUrl(n.rel);
+  const tr = transOf();
+  video.className = '';
+  if (tr.type !== 'cut' && tl.idx > 0) {
+    video.classList.add(tr.type === 'fadewhite' ? 'transWhite' : tr.type === 'zoomin' ? 'transZoom' : 'transFade');
+    setTimeout(() => { video.className = ''; }, Math.max(200, tr.dur * 1000));
+  }
   renderTimeline();
   video.play().catch(() => {});
 }
 function tlStop() {
   tl.playing = false; tl.idx = -1;
-  clearTimeout(tl.timer);
+  clearTimeout(tl.timer); clearInterval(tl.subTimer);
+  $('#tlSubtitle')?.classList.add('hidden'); $('#tlYellow')?.classList.add('hidden');
   tlMusicStop();
   const video = $('#tlVideo');
   if (video) { video.pause(); }
@@ -2015,29 +2112,59 @@ function initTimeline() {
     const r = await window.api.exportText({ text: tlCueListText(), name: `${proj.name}-音乐点清单.md` });
     if (!r.canceled) toast('音乐点清单已导出到 ' + r.path);
   };
-  $('#tlMixExport').onclick = async () => {
+  const bindSub = () => {
+    const cfg = timelineCfg();
+    cfg.subStyle = { on: $('#tlSubOn').checked, yellowOn: $('#tlYellowOn').checked,
+      font: $('#tlFont').value, fontCustom: $('#tlFontCustom').value.trim(),
+      size: +$('#tlSubSize').value, margin: +$('#tlSubMargin').value, yellowSize: +$('#tlYellowSize').value };
+    $('#tlSubSizeVal').textContent = $('#tlSubSize').value;
+    $('#tlSubMarginVal').textContent = $('#tlSubMargin').value;
+    $('#tlYellowSizeVal').textContent = $('#tlYellowSize').value;
+    save(); tlOverlayTick();
+  };
+  ['#tlSubOn','#tlYellowOn','#tlFont','#tlFontCustom','#tlSubSize','#tlSubMargin','#tlYellowSize']
+    .forEach(id => $(id).addEventListener('input', bindSub));
+  const bindTrans = () => {
+    timelineCfg().transition = { type: $('#tlTransition').value, dur: +$('#tlTransDur').value };
+    $('#tlTransDurVal').textContent = (+$('#tlTransDur').value).toFixed(1) + '秒';
+    save();
+  };
+  $('#tlTransition').addEventListener('change', bindTrans);
+  $('#tlTransDur').addEventListener('input', bindTrans);
+  $('#tlSubCheck').onclick = async () => {
+    const r = await window.api.exportText({ text: tlSubtitleListText(), name: `${proj.name}-字幕清单.md` });
+    if (!r.canceled) toast('字幕清单已导出，逐句核对错别字后回时间线改字');
+  };
+  async function tlExportFinal(btn, label) {
     const cfg = timelineCfg();
     const nodes = timelineNodes().filter(tlIncluded);
     if (!nodes.length) { toast('没有可导出的段（先生成并勾选）'); return; }
-    if (!cfg.musicRel) { toast('还没选音乐，先把音乐拖进音乐轨'); return; }
-    const btn = $('#tlMixExport'); btn.disabled = true; btn.textContent = '混音导出中…';
+    if (!(await askConfirm('导出前核对字幕（错别字回时间线逐句改）：\n' +
+      nodes.map(n => `${n.title}：${subsOf(n).join(' / ') || '（无字幕）'}${n.yellowCard ? '；黄字：' + n.yellowCard : ''}`).join('\n')))) return;
+    btn.disabled = true; const old = btn.textContent; btn.textContent = '成片导出中…';
     try {
       let t = 0;
       const segs = nodes.map(n => {
         const cue = cueOf(n), d = tlDur(n);
-        const s = { rel: n.rel, title: n.title, start: t, dur: d, mode: cue.mode, vol: cue.vol != null ? cue.vol : DEFAULT_CUE_VOL };
+        const s = { rel: n.rel, title: n.title, start: t, dur: d, mode: cue.mode,
+          vol: cue.vol != null ? cue.vol : DEFAULT_CUE_VOL,
+          subtitles: subsOf(n), yellowCard: n.yellowCard || '' };
         t += d; return s;
       });
       const r = await window.api.exportMix({
-        projectName: proj.name, segments: segs, musicRel: cfg.musicRel,
+        projectName: proj.name, segments: segs, musicRel: cfg.musicRel || '',
         musicVol: cfg.musicVol != null ? cfg.musicVol : DEFAULT_MUSIC_VOL,
-        endSeconds: +cfg.endSeconds || 7, transition: tlTransition(),
+        endSeconds: +cfg.endSeconds || 7, endLine1: cfg.endLine1 || '', endLine2: cfg.endLine2 || '',
+        transition: tlTransition(), subStyle: subStyleOf(), segTransition: transOf(),
+        ambRel: cfg.ambRel || '', ambVol: cfg.ambVol != null ? cfg.ambVol : 0.12,
       });
-      if (!r.canceled) toast('混音 MP4 已导出到 ' + r.path);
+      if (!r.canceled) toast(label + '已导出到 ' + r.path);
     } catch (err) {
-      toast('混音导出失败：' + (err.message || err), 6000);
-    } finally { btn.disabled = false; btn.textContent = '导出混音 MP4'; }
-  };
+      toast('导出失败：' + (err.message || err), 9000);
+    } finally { btn.disabled = false; btn.textContent = old; }
+  }
+  $('#tlMixExport').onclick = () => tlExportFinal($('#tlMixExport'), '混音 MP4');
+  $('#tlOneClick').onclick = () => tlExportFinal($('#tlOneClick'), '成品 MP4');
 }
 
 // ---- 画布交互 ----

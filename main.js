@@ -1,5 +1,6 @@
 const { app, BrowserWindow, ipcMain, dialog, safeStorage, nativeImage, shell, net } = require('electron');
 const fs = require('fs');
+const os = require('os');
 const crypto = require('crypto');
 const path = require('path');
 
@@ -486,10 +487,51 @@ function mixVolExpr(segments, musicVol, transition, endSec) {
   }
   return terms.length ? terms.join('+') : '0';
 }
+function assTime(sec) {
+  sec = Math.max(0, sec);
+  const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), ss = sec % 60;
+  return `${h}:${String(m).padStart(2, '0')}:${ss.toFixed(2).padStart(5, '0')}`;
+}
+const assEsc = (t) => String(t || '').replace(/\\/g, '\\\\').replace(/\{/g, '\\{').replace(/\}/g, '\\}').replace(/\r?\n/g, '\\N');
+function buildAss(job, segs, totalSeg, endSec) {
+  const st = Object.assign({ on: true, yellowOn: true, font: 'Microsoft YaHei', fontCustom: '', size: 40, margin: 42, yellowSize: 46 }, job.subStyle || {});
+  const font = (st.fontCustom || st.font || 'Microsoft YaHei').replace(/,/g, ' ');
+  const lines = [
+    '[Script Info]', 'ScriptType: v4.00+', 'PlayResX: 1280', 'PlayResY: 720', 'WrapStyle: 0', '',
+    '[V4+ Styles]',
+    'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+    `Style: Sub,${font},${st.size},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,3,1,2,60,60,${st.margin},1`,
+    `Style: Yellow,${font},${st.yellowSize},&H003DD8FF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,3,1,8,60,60,36,1`,
+    `Style: End1,${font},54,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,2,0,5,80,80,0,1`,
+    `Style: End2,${font},30,&H00CCCCCC,&H000000FF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,2,0,5,80,80,0,1`,
+    '', '[Events]',
+    'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+  ];
+  for (const sg of segs) {
+    if (st.yellowOn && sg.yellowCard) {
+      lines.push(`Dialogue: 1,${assTime(sg.start + 0.3)},${assTime(sg.start + Math.min(4.5, sg.dur))},Yellow,,0,0,0,,${assEsc(sg.yellowCard)}`);
+    }
+    if (st.on && Array.isArray(sg.subtitles) && sg.subtitles.length) {
+      const weights = sg.subtitles.map(x => Math.max(4, String(x).length));
+      const totalW = weights.reduce((a, b) => a + b, 0);
+      let acc = sg.start;
+      sg.subtitles.forEach((txt, i) => {
+        const span = sg.dur * weights[i] / totalW;
+        if (String(txt).trim()) lines.push(`Dialogue: 0,${assTime(acc)},${assTime(acc + span)},Sub,,0,0,0,,${assEsc(txt)}`);
+        acc += span;
+      });
+    }
+  }
+  if (endSec > 0 && (job.endLine1 || job.endLine2)) {
+    if (job.endLine1) lines.push(`Dialogue: 2,${assTime(totalSeg + 0.3)},${assTime(totalSeg + endSec)},End1,,0,0,40,,${assEsc(job.endLine1)}`);
+    if (job.endLine2) lines.push(`Dialogue: 2,${assTime(totalSeg + 0.8)},${assTime(totalSeg + endSec)},End2,,0,0,-70,,${assEsc(job.endLine2)}`);
+  }
+  return lines.join('\n');
+}
 ipcMain.handle('timeline:exportMix', async (_e, job) => {
   const { spawn } = require('child_process');
-  const segs = job.segments || [];
-  if (!segs.length) throw new Error('没有可导出的段');
+  const segsIn = job.segments || [];
+  if (!segsIn.length) throw new Error('没有可导出的段');
   const root = path.resolve(assetsDir());
   const inside = (rel) => {
     const t = path.resolve(root, String(rel || ''));
@@ -497,51 +539,92 @@ ipcMain.handle('timeline:exportMix', async (_e, job) => {
     if (!fs.existsSync(t)) throw new Error('素材文件不存在：' + rel);
     return t;
   };
-  const segPaths = segs.map(s => inside(s.rel));
-  const musicPath = inside(job.musicRel);
+  const segPaths = segsIn.map(s => inside(s.rel));
+  const musicPath = job.musicRel ? inside(job.musicRel) : '';
+  const ambPath = job.ambRel ? inside(job.ambRel) : '';
   const endSec = Math.min(30, Math.max(0, +job.endSeconds || 0));
-  const total = segs.reduce((sum, s) => sum + s.dur, 0) + endSec;
+  const tr = job.segTransition || { type: 'cut', dur: 0.6 };
+  const td = tr.type === 'cut' ? 0 : Math.min(2, Math.max(0.2, +tr.dur || 0.6));
+  // 转场重叠 td 秒：段起始整体前移，字幕/音乐点同步
+  const segs = segsIn.map((s, i) => ({ ...s, start: Math.max(0, s.start - i * td) }));
+  const totalSeg = segs.length ? segs[segs.length - 1].start + segs[segs.length - 1].dur : 0;
+  const total = totalSeg + (endSec > 0 ? Math.max(0, endSec - td) : 0);
   const r = await dialog.showSaveDialog(win, {
-    defaultPath: `${safeName(job.projectName) || '故事'}-混音版.mp4`,
+    defaultPath: `${safeName(job.projectName) || '故事'}-成品.mp4`,
     filters: [{ name: 'MP4', extensions: ['mp4'] }],
   });
   if (r.canceled || !r.filePath) return { canceled: true };
   const args = ['-y'];
   segPaths.forEach(p => args.push('-i', p));
-  const musicIdx = segPaths.length;
-  args.push('-stream_loop', '-1', '-i', musicPath);
+  let nextIdx = segPaths.length;
+  const musicIdx = musicPath ? nextIdx++ : -1;
+  if (musicPath) args.push('-stream_loop', '-1', '-i', musicPath);
+  const ambIdx = ambPath ? nextIdx++ : -1;
+  if (ambPath) args.push('-stream_loop', '-1', '-i', ambPath);
   const filters = [];
   segs.forEach((s, i) => {
-    filters.push(`[${i}:v]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,fps=30,setsar=1,trim=duration=${s.dur.toFixed(3)},setpts=PTS-STARTPTS[v${i}]`);
+    filters.push(`[${i}:v]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,fps=30,format=yuv420p,setsar=1,trim=duration=${s.dur.toFixed(3)},setpts=PTS-STARTPTS[v${i}]`);
     filters.push(`[${i}:a]aresample=48000,atrim=duration=${s.dur.toFixed(3)},asetpts=PTS-STARTPTS[a${i}]`);
   });
-  let concatInputs = segs.map((s, i) => `[v${i}][a${i}]`).join('');
-  let nSeg = segs.length;
+  const parts = segs.map((s, i) => ({ v: `v${i}`, a: `a${i}`, dur: s.dur }));
   if (endSec > 0) {
-    filters.push(`color=c=black:s=1280x720:r=30:d=${endSec.toFixed(3)}[vend]`);
+    filters.push(`color=c=black:s=1280x720:r=30:d=${endSec.toFixed(3)},format=yuv420p[vend]`);
     filters.push(`anullsrc=r=48000:cl=stereo,atrim=duration=${endSec.toFixed(3)}[aend]`);
-    concatInputs += '[vend][aend]'; nSeg++;
+    parts.push({ v: 'vend', a: 'aend', dur: endSec, isEnd: true });
   }
-  filters.push(`${concatInputs}concat=n=${nSeg}:v=1:a=1[vout][adlg]`);
-  const expr = mixVolExpr(segs, job.musicVol != null ? job.musicVol : 0.8, job.transition, endSec); // 未调总音量默认80%，过渡时长由前端滑杆传入
-  filters.push(`[${musicIdx}:a]aresample=48000,atrim=duration=${total.toFixed(3)},asetpts=PTS-STARTPTS,volume='${expr}':eval=frame[amus]`);
-  filters.push('[adlg][amus]amix=inputs=2:duration=first:dropout_transition=0[aout]');
+  let vLabel, aLabel;
+  if (td > 0 && parts.length > 1) {
+    let curV = parts[0].v, curA = parts[0].a, acc = parts[0].dur;
+    for (let i = 1; i < parts.length; i++) {
+      const off = Math.max(0, acc - td);
+      const trans = parts[i].isEnd ? 'fade' : (['fade', 'fadewhite', 'zoomin'].includes(tr.type) ? tr.type : 'fade');
+      filters.push(`[${curV}][${parts[i].v}]xfade=transition=${trans}:duration=${td.toFixed(3)}:offset=${off.toFixed(3)}[vx${i}]`);
+      filters.push(`[${curA}][${parts[i].a}]acrossfade=d=${td.toFixed(3)}[ax${i}]`);
+      curV = `vx${i}`; curA = `ax${i}`;
+      acc = acc + parts[i].dur - td;
+    }
+    vLabel = curV; aLabel = curA;
+  } else {
+    const concatInputs = parts.map(p => `[${p.v}][${p.a}]`).join('');
+    filters.push(`${concatInputs}concat=n=${parts.length}:v=1:a=1[vcat][acat]`);
+    vLabel = 'vcat'; aLabel = 'acat';
+  }
+  // 字幕/黄字/黑屏字烧录（ASS 临时文件，导出后删）
+  const assPath = path.join(os.tmpdir(), 'canvas-sub-' + Date.now() + '.ass');
+  fs.writeFileSync(assPath, buildAss(job, segs, totalSeg - (endSec > 0 ? td : 0), endSec), 'utf8');
+  const assArg = assPath.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
+  filters.push(`[${vLabel}]ass='${assArg}'[vout]`);
+  const audioIns = [`[${aLabel}]`];
+  if (musicPath) {
+    const expr = mixVolExpr(segs, job.musicVol != null ? job.musicVol : 0.8, job.transition, endSec);
+    filters.push(`[${musicIdx}:a]aresample=48000,atrim=duration=${total.toFixed(3)},asetpts=PTS-STARTPTS,volume='${expr}':eval=frame[amus]`);
+    audioIns.push('[amus]');
+  }
+  if (ambPath) {
+    const av = Math.min(1, Math.max(0, +job.ambVol != null ? +job.ambVol : 0.12));
+    filters.push(`[${ambIdx}:a]aresample=48000,atrim=duration=${total.toFixed(3)},asetpts=PTS-STARTPTS,volume=${av.toFixed(3)},afade=t=in:st=0:d=1,afade=t=out:st=${Math.max(0, total - 2).toFixed(3)}:d=2[aamb]`);
+    audioIns.push('[aamb]');
+  }
+  if (audioIns.length > 1) filters.push(`${audioIns.join('')}amix=inputs=${audioIns.length}:duration=first:dropout_transition=0:normalize=0[aout]`);
+  else filters.push(`[${aLabel}]anull[aout]`);
   args.push('-filter_complex', filters.join(';'), '-map', '[vout]', '-map', '[aout]',
     '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-c:a', 'aac', '-b:a', '192k',
     '-t', total.toFixed(3), r.filePath);
-  await new Promise((resolve, reject) => {
-    const ff = spawn('ffmpeg', args, { windowsHide: true });
-    let err = '';
-    ff.stderr.on('data', d => { err += d; if (err.length > 20000) err = err.slice(-20000); });
-    ff.on('error', (e) => {
-      if (e.code === 'ENOENT') reject(new Error('本机没检测到 ffmpeg，混音导出用不了。装法：Windows 打开 PowerShell 执行 winget install ffmpeg，装完重启画布再导。预览混音不受影响。'));
-      else reject(e);
+  try {
+    await new Promise((resolve, reject) => {
+      const ff = spawn('ffmpeg', args, { windowsHide: true });
+      let err = '';
+      ff.stderr.on('data', d => { err += d; if (err.length > 20000) err = err.slice(-20000); });
+      ff.on('error', (e) => {
+        if (e.code === 'ENOENT') reject(new Error('本机没检测到 ffmpeg，成片导出用不了。装法：Windows 打开 PowerShell 执行 winget install ffmpeg，装完重启画布再导。预览不受影响。'));
+        else reject(e);
+      });
+      ff.on('close', (code) => {
+        if (code === 0) resolve();
+        else reject(new Error('ffmpeg 退出码 ' + code + '：' + err.split('\n').filter(Boolean).slice(-3).join(' | ')));
+      });
     });
-    ff.on('close', (code) => {
-      if (code === 0) resolve();
-      else reject(new Error('ffmpeg 退出码 ' + code + '：' + err.split('\n').filter(Boolean).slice(-3).join(' | ')));
-    });
-  });
+  } finally { try { fs.unlinkSync(assPath); } catch {} }
   return { path: r.filePath };
 });
 

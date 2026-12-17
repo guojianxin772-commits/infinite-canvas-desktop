@@ -197,3 +197,15 @@ select,input,textarea{background:#1a1a1a;color:#f2f2f2;border:1px solid #333;bor
 #gridPanel.hidden{display:none}
 #gridPanel .panel{width:min(1100px,96vw);max-height:94vh;overflow:auto}
 #gridCanvas{width:100%;height:auto;display:block}
+
+#tlSubBar,#tlTransBar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:#1a1a1a;border:1px dashed #5a4a2a;border-radius:10px;padding:9px 12px;font-size:13px;color:#bfbfbf}
+#tlTransBar{border-color:#3a5a4a}
+#tlSubBar select,#tlTransBar select,#tlSubBar input[type=text]{background:#232323;color:#eee;border:1px solid #444;border-radius:7px;padding:3px 6px}
+#tlSubtitle,#tlYellow{position:absolute;left:4%;right:4%;text-align:center;pointer-events:none;font-weight:700;text-shadow:2px 2px 0 #000,-2px 2px 0 #000,2px -2px 0 #000,-2px -2px 0 #000,0 3px 8px #000;z-index:3;line-height:1.35}
+#tlSubtitle{bottom:7%;color:#fff;font-size:28px}
+#tlYellow{top:5%;color:#ffd83d;font-size:32px}
+#tlVideo{transition:opacity .6s ease,filter .6s ease,transform .6s ease}
+#tlVideo.transFade{opacity:.15}#tlVideo.transWhite{filter:brightness(3)}#tlVideo.transZoom{transform:scale(1.08)}
+.tlEditRow{display:flex;gap:8px;align-items:center;background:#141414;border:1px solid #2c2c2c;border-radius:10px;padding:7px 12px;font-size:13px;flex-wrap:wrap}
+.tlEditRow .tLab{color:#ffd83d;min-width:86px}
+.tlEditRow input{flex:1;min-width:220px;background:#232323;color:#eee;border:1px solid #444;border-radius:7px;padding:5px 8px}

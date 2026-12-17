@@ -101,12 +101,12 @@
 <div id="timelinePanel" class="hidden">
   <div class="panel">
     <div class="histHead"><h3>时间线预览</h3><span class="spacer"></span>
-      <span class="histTip">段间硬切拼播 · 音乐轨自动配乐预览混音 · 混音导出需本机 ffmpeg</span>
+      <span class="histTip">字幕黄字可改字选字体 · 段间转场可选 · 一键成片导出需本机 ffmpeg</span>
       <button id="tlClose">关闭</button></div>
     <div id="tlStage">
       <video id="tlVideo" controls playsinline></video>
       <div id="tlEndCard" class="hidden"><div id="tlEndLine1"></div><div id="tlEndLine2"></div></div>
-      <div id="tlNow"></div>
+      <div id="tlYellow" class="hidden"></div><div id="tlSubtitle" class="hidden"></div><div id="tlNow"></div>
     </div>
     <div class="batchCtl">
       <button id="tlPlay" class="primary">▶ 从头拼播</button>
@@ -127,6 +127,25 @@
       <button id="tlCueExport">导出音乐点清单</button>
       <button id="tlMixExport" title="用本机 ffmpeg 把各段+黑屏+音乐混成一个 MP4（没装 ffmpeg 会明说）">导出混音 MP4</button>
       <audio id="tlMusic" loop preload="auto"></audio>
+    </div>
+    <div id="tlSubBar">
+      <span class="tlMusicTitle">💬 字幕黄字</span>
+      <label><input id="tlSubOn" type="checkbox" checked> 烧对白字幕</label>
+      <label><input id="tlYellowOn" type="checkbox" checked> 烧黄字卡</label>
+      <label>字体 <select id="tlFont"><option>Microsoft YaHei</option><option>SimHei</option><option>SimSun</option><option>KaiTi</option><option>FangSong</option><option>DengXian</option><option>Noto Sans SC</option><option>Source Han Sans SC</option><option>思源黑体</option></select></label>
+      <input id="tlFontCustom" placeholder="或填本机字体名" style="width:130px">
+      <label>字幕字号 <input id="tlSubSize" type="range" min="24" max="64" value="40"></label><span id="tlSubSizeVal">40</span>
+      <label>底距 <input id="tlSubMargin" type="range" min="10" max="140" value="42"></label><span id="tlSubMarginVal">42</span>
+      <label>黄字字号 <input id="tlYellowSize" type="range" min="28" max="72" value="46"></label><span id="tlYellowSizeVal">46</span>
+      <button id="tlSubCheck">字幕清单核对</button>
+    </div>
+    <div id="tlTransBar">
+      <span class="tlMusicTitle">🎬 转场</span>
+      <label>段间 <select id="tlTransition"><option value="cut">硬切</option><option value="fade">叠化</option><option value="fadewhite">闪白</option><option value="zoomin">推镜</option></select></label>
+      <label>时长 <input id="tlTransDur" type="range" min="0.2" max="2" step="0.1" value="0.6"></label><span id="tlTransDurVal">0.6秒</span>
+      <span class="histTip">黑屏结尾前自动淡出；预览与导出一致</span>
+      <span class="spacer"></span>
+      <button id="tlOneClick" class="primary" title="拼段+配乐+环境音+字幕黄字+转场+黑屏，一键导出成品MP4">一键成片导出</button>
     </div>
     <div id="tlRows"></div>
     <div class="subjNew">
