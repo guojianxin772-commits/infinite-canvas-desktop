@@ -1075,6 +1075,19 @@ ipcMain.handle('autodl:generate', async (e, job) => {
   }
   return out;
 });
+// 成片手动超分：任意来源成片（真真文戏/通用版/机器）满意后再放大。
+// 走机器 SeedVR2（M10 优先，同生成后超清注入）；机器没开机只提示，绝不自动开机。
+ipcMain.handle('autodl:upscale', async (e, job) => {
+  const send = (msg) => { try { e.sender.send('gen:progress', { nodeId: job.nodeId, msg }); } catch {} };
+  if (!['1080p', '1440p'].includes(job.target)) throw new Error('超分目标只能选 1080p 或 1440p。');
+  const abs = path.resolve(assetsDir(), job.rel || '');
+  if (!abs.startsWith(path.resolve(assetsDir()) + path.sep) || !fs.existsSync(abs))
+    throw new Error('要超分的成片文件不存在（可能已被删除），原版历史记录保留。');
+  await requireMachineReady(); // 没开机/未就绪在这里报错提示点顶栏开机，不自动开机计费
+  const q0 = await comfyQueueInfo().catch(() => ({ running: 0, pending: 0 }));
+  if (q0.running || q0.pending) send(`队列里已有 ${q0.running} 发在跑、${q0.pending} 发排队，本发超分排在后面（不清队列）…`);
+  return runMachineUpscale({ rel: job.rel, target: job.target, ratio: job.ratio || '16:9', projectId: job.projectId, nodeId: job.nodeId, send });
+});
 ipcMain.handle('autodl:requery', async (_e, job) => {
   const view = await refreshMachine();
   if (view.status !== 'running' || !view.comfyReady) throw new Error(`机器当前状态 ${view.status}${view.status === 'running' ? '（ComfyUI 未就绪）' : ''}，查不了任务。开机后先等 ComfyUI 就绪。`);

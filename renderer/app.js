@@ -479,6 +479,7 @@ async function renderHistory() {
       <div class="histOps">
         <label><input type="checkbox" class="cmp" ${compareIds.includes(h.id) ? 'checked' : ''}> 对比</label>
         <button class="hDl">下载</button>
+        ${n.kind === 'video' ? `<select class="hUpTarget" title="超分目标"><option value="1440p">1440p</option><option value="1080p">1080p</option></select><button class="hUp" ${n.generating ? 'disabled' : ''}>${n.generating ? '超分中…' : '超分'}</button>` : ''}
         <button class="hDel">删除</button>
       </div>`;
     const vid = card.querySelector('video, audio');
@@ -504,6 +505,8 @@ async function renderHistory() {
       const r = await window.api.saveAs({ rel: h.rel, title: `${n.title}-第${ver}版${h.label ? '-' + h.label : ''}`, projectId: proj.id, projectName: proj.name });
       if (!r.canceled) toast('已保存到 ' + r.path);
     });
+    const upBtn = card.querySelector('.hUp');
+    if (upBtn) upBtn.addEventListener('click', () => manualUpscale(n, h, ver, card.querySelector('.hUpTarget').value));
     card.querySelector('.hDel').addEventListener('click', async () => {
       if (!(await askConfirm(`删除第${ver}版？文件一并删除，不能恢复。`))) return;
       const wasCurrent = h.id === n.currentId;
@@ -554,6 +557,34 @@ async function renderCompare(n) {
     box.querySelector('#cmpPlay').onclick = () => syncPlay(false);
     box.querySelector('#cmpRestart').onclick = () => syncPlay(true);
     box.querySelector('#cmpPause').onclick = () => vids.forEach(v => v.pause());
+  }
+}
+
+// 成片手动超分：生成完满意了再放大（真真文戏/通用版/机器成片都行）。
+// 走机器 SeedVR2，超清版回填新历史版本并标注来源版，原版保留；
+// 机器没开机只提示点顶栏开机，绝不自动开机；失败透传不丢原版；账本记机器时长。
+async function manualUpscale(n, h, ver, target) {
+  if (n.generating) { toast('这一段正在生成/超分中，等它跑完再超分'); return; }
+  await refreshMachine();
+  if (!(machineState.status === 'running' && machineState.comfyReady)) {
+    toast(`机器${machineState.status === 'running' ? '运行中但 ComfyUI 还没就绪，等一两分钟' : '没开机'}。超分走机器 SeedVR2，先点顶栏「开机」等变绿再超分——画布不会自动开机计费。`, 10000);
+    return;
+  }
+  if (!(await askConfirm(`把第${ver}版超分到 ${target}？走机器 SeedVR2 放大（¥1.88/小时开机费，约几分钟），超清版存为新一版，原版保留可对比。`))) return;
+  n.generating = true; n.status = `超分放大到 ${target}：提交中…`; save(); render(); renderHistory();
+  try {
+    const r = await window.api.autodlUpscale({ nodeId: n.id, projectId: proj.id, rel: h.rel, target, ratio: n.ratio || '16:9' });
+    const label = `超清${target}·源第${ver}版`;
+    addHistory(n, r.rel, { seconds: h.seconds || n.seconds, taskId: r.taskId, label });
+    recordLedger(n, 'success', r.usage, r.taskId, '', { model: 'autodl', estimate: 0, resolution: target, nodeTitle: n.title + '（手动' + label + '）' });
+    if (r.usage) n.lastUsage = r.usage;
+    delete assetCache[n.rel];
+    toast(`超分完成，${label} 已存为第 ${n.history[n.history.length - 1].ver} 版并切为当前版，原版在历史里可对比${r.usage?.amount != null ? `，机器时长约 ¥${r.usage.amount}` : ''}`, 9000);
+  } catch (e) {
+    recordLedger(n, 'failed', null, '', e.message, { model: 'autodl', estimate: 0, resolution: target, nodeTitle: n.title + `（手动超清${target}·源第${ver}版）` });
+    toast(`超分失败（原版已保留）：${e.message || e}`, 12000);
+  } finally {
+    n.generating = false; n.status = ''; save(); render(); renderHistory();
   }
 }
 
@@ -911,7 +942,7 @@ async function doRequery() {
 
 window.api.onProgress(({ nodeId, msg }) => {
   const n = nodeById(nodeId);
-  if (n && n.generating) { n.status = msg; if (nodeById(selId) === n) { $('#genStatus').textContent = msg; const s = $('#genImgStatus'); if (s) s.textContent = msg; const s2 = $('#genAudioStatus'); if (s2) s2.textContent = msg; } render(); }
+  if (n && n.generating) { n.status = msg; if (nodeById(selId) === n) { $('#genStatus').textContent = msg; const s = $('#genImgStatus'); if (s) s.textContent = msg; const s2 = $('#genAudioStatus'); if (s2) s2.textContent = msg; } if (histNodeId === nodeId) $('#histTitle').textContent = `生成历史 · ${n.title}（共 ${n.history.length} 版）· ${msg}`; render(); }
 });
 
 // ---- 全套包导入 + 批量队列 ----
