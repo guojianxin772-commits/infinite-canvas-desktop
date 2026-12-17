@@ -1812,16 +1812,99 @@ function tlMusicStop() {
 const TRANSITIONS = { cut: '硬切', fade: '叠化', fadewhite: '闪白', zoomin: '推镜' };
 const subStyleOf = () => Object.assign({ on: true, yellowOn: true, font: 'Microsoft YaHei', fontCustom: '', size: 40, margin: 42, yellowSize: 46 }, timelineCfg().subStyle || {});
 const transOf = () => Object.assign({ type: 'cut', dur: 0.6 }, timelineCfg().transition || {});
-const subsOf = (n) => Array.isArray(n.subtitles) ? n.subtitles : [...String(n.prompt || '').matchAll(/<d>\s*(?:\[[^\]]*\])?\s*([^<]+)<\/d>/g)].map(x => x[1].trim()).filter(Boolean);
+const rawSubsOf = (n) => (Array.isArray(n.subtitles) && n.subtitles.length ? n.subtitles : [...String(n.prompt || '').matchAll(/<d>\s*(?:\[[^\]]*\])?\s*([^<]+)<\/d>/g)].map(x => x[1].trim()).filter(Boolean));
+// 一条 <d> 里常有好几句：按句末标点拆开，长句再按逗号断成短句，绝不整段堆屏。
+function splitSubtitleText(text) {
+  const src = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!src) return [];
+  const chunks = src.match(/[^。！？!?；;\n]+[。！？!?；;]?/g) || [src];
+  const out = [];
+  for (let chunk of chunks) {
+    chunk = chunk.trim();
+    if (!chunk) continue;
+    while (chunk.length > 20) {
+      const win = chunk.slice(0, 20);
+      let cut = Math.max(win.lastIndexOf('，'), win.lastIndexOf('、'), win.lastIndexOf(','), win.lastIndexOf('……'), win.lastIndexOf('——'));
+      if (cut < 7) cut = 17;
+      else cut += chunk[cut] === '…' || chunk[cut] === '—' ? 2 : 1;
+      out.push(chunk.slice(0, cut).trim());
+      chunk = chunk.slice(cut).trim();
+    }
+    if (chunk) out.push(chunk);
+  }
+  return out.filter(Boolean);
+}
+const wrapSubtitleText = (text) => {
+  const t = String(text || '').trim();
+  if (t.length <= 18 || t.includes('\n')) return t;
+  const mid = Math.floor(t.length / 2);
+  let cut = -1;
+  for (let d = 0; d < t.length; d++) {
+    for (const i of [mid + d, mid - d]) {
+      if (i > 5 && i < t.length - 5 && /[，、；：,;:]/.test(t[i])) { cut = i + 1; break; }
+    }
+    if (cut > 0) break;
+  }
+  if (cut < 0) cut = mid;
+  return t.slice(0, cut).trim() + '\n' + t.slice(cut).trim();
+};
+function estimateSpeechSeconds(text) {
+  const t = String(text || '');
+  const chars = (t.match(/[\u3400-\u9fffA-Za-z0-9]/g) || []).length;
+  const pauses = ((t.match(/……|\.\.\./g) || []).length * 0.35)
+    + ((t.match(/[，、,]/g) || []).length * 0.14)
+    + ((t.match(/[。！？!?；;]/g) || []).length * 0.22);
+  return Math.min(6.5, Math.max(0.9, chars / 3.8 + pauses));
+}
+// 自动排时：按每句字数/停顿估说话时长，在段内留头尾气口；句前 0.2 秒入、说完即出。
+// 用户在时间线改过文字或起止时间后，n.subtitleCues 固化保存，预览与导出共用同一份。
+function subtitleCuesOf(n, durIn) {
+  const dur = Math.max(0.5, +durIn || tlDur(n) || n.seconds || 12);
+  if (Array.isArray(n.subtitleCues) && n.subtitleCues.length) {
+    return n.subtitleCues.filter(c => c && String(c.text || '').trim()).map(c => {
+      const start = Math.min(dur - 0.1, Math.max(0, +c.start || 0));
+      const end = Math.min(dur, Math.max(start + 0.2, +c.end || start + 1));
+      return { text: String(c.text).trim(), start: +start.toFixed(2), end: +end.toFixed(2) };
+    }).sort((a, b) => a.start - b.start);
+  }
+  const groups = rawSubsOf(n).map(splitSubtitleText).filter(g => g.length);
+  const flat = [];
+  groups.forEach((g, gi) => g.forEach((text, si) => flat.push({ text, gi, si, speech: estimateSpeechSeconds(text) })));
+  if (!flat.length) return [];
+  const gapOf = (i) => i >= flat.length - 1 ? 0 : (flat[i + 1].gi !== flat[i].gi ? 0.55 : 0.15);
+  const rawTotal = flat.reduce((sum, c, i) => sum + c.speech + gapOf(i), 0);
+  const headPad = Math.min(1, Math.max(0.5, dur * 0.06));
+  const avail = Math.max(1, dur - headPad - 0.5);
+  let scale = Math.min(1.28, Math.max(0.72, avail / rawTotal));
+  if (rawTotal * scale > avail) scale = avail / rawTotal;
+  let cursor = headPad;
+  const slack = Math.max(0, avail - rawTotal * scale);
+  if (slack > 0) cursor += Math.min(2.5, slack * 0.45);
+  const interGaps = flat.filter((c, i) => i < flat.length - 1 && flat[i + 1].gi !== c.gi).length;
+  const extraInter = interGaps ? Math.max(0, slack - Math.min(2.5, slack * 0.45)) * 0.55 / interGaps : 0;
+  const cues = flat.map((c, i) => {
+    const speechStart = cursor;
+    const speechEnd = Math.min(dur - 0.15, speechStart + c.speech * scale);
+    cursor = speechEnd + gapOf(i) * scale + (i < flat.length - 1 && flat[i + 1].gi !== c.gi ? extraInter : 0);
+    return {
+      text: c.text,
+      start: +Math.max(0, speechStart - 0.2).toFixed(2),
+      end: +Math.min(dur, speechEnd + 0.12).toFixed(2),
+    };
+  });
+  cues.forEach((c, i) => { if (cues[i + 1]) c.end = Math.min(c.end, +(cues[i + 1].start - 0.02).toFixed(2)); });
+  return cues;
+}
+const subsOf = (n) => subtitleCuesOf(n).map(c => c.text);
 function tlSubtitleListText() {
   const nodes = timelineNodes().filter(tlIncluded);
   const lines = [`# ${proj.name} 字幕清单核对（导出前逐句看错别字）`, ''];
   for (const n of nodes) {
     lines.push(`## ${n.title}`);
     if (n.yellowCard) lines.push(`- 黄字卡：${n.yellowCard}`);
-    const subs = subsOf(n);
-    if (!subs.length) lines.push('- （无对白字幕）');
-    subs.forEach((t, i) => lines.push(`- 字幕${i + 1}：${t}`));
+    const cues = subtitleCuesOf(n);
+    if (!cues.length) lines.push('- （无对白字幕）');
+    cues.forEach((c, i) => lines.push(`- 字幕${i + 1} [${c.start.toFixed(1)}-${c.end.toFixed(1)}秒]：${c.text}`));
     lines.push('');
   }
   const cfg = timelineCfg();
@@ -1834,13 +1917,10 @@ function tlOverlayTick() {
   const n = nodeById(tl.list[tl.idx]); if (!n) return;
   const st = subStyleOf(), dur = tlDur(n) || 1, t = video.currentTime || 0;
   const font = st.fontCustom || st.font;
-  const subs = subsOf(n);
   let cur = '';
-  if (st.on && subs.length) {
-    const weights = subs.map(x => Math.max(4, x.length));
-    const totalW = weights.reduce((a, b) => a + b, 0);
-    let acc = 0;
-    for (let i = 0; i < subs.length; i++) { const span = dur * weights[i] / totalW; if (t >= acc && t < acc + span) { cur = subs[i]; break; } acc += span; }
+  if (st.on) {
+    const cue = subtitleCuesOf(n, dur).find(c => t >= c.start && t < c.end);
+    if (cue) cur = wrapSubtitleText(cue.text);
   }
   subEl.textContent = cur;
   subEl.style.fontFamily = font; subEl.style.fontSize = Math.max(16, st.size * 0.7) + 'px';
@@ -1958,15 +2038,29 @@ function renderTimeline() {
     er.innerHTML = `<span class="tLab">${esc(n.title)} 黄字</span><input class="tYellow" placeholder="黄字卡（顶部，留空不烧）" value="${esc(n.yellowCard || '')}">`;
     er.querySelector('.tYellow').addEventListener('input', (e) => { n.yellowCard = e.target.value; save(); });
     box.appendChild(er);
-    subsOf(n).forEach((txt, si) => {
+    const cues = subtitleCuesOf(n);
+    cues.forEach((cue, si) => {
       const sr = document.createElement('div');
-      sr.className = 'tlEditRow';
-      sr.innerHTML = `<span class="tLab">字幕${si + 1}</span><input class="tSub" value="${esc(txt)}">`;
-      sr.querySelector('.tSub').addEventListener('input', (e) => {
-        n.subtitles = subsOf(n); n.subtitles[si] = e.target.value; save();
-      });
+      sr.className = 'tlEditRow tlSubRow';
+      sr.innerHTML = `<span class="tLab">字幕${si + 1}</span><input class="tSub" value="${esc(cue.text)}" title="字幕文字，可改错别字">
+        <label class="tTimeLab">入 <input class="tSubStart" type="number" min="0" step="0.1" value="${cue.start.toFixed(1)}"> 秒</label>
+        <label class="tTimeLab">出 <input class="tSubEnd" type="number" min="0" step="0.1" value="${cue.end.toFixed(1)}"> 秒</label>
+        <button class="tSubAdd" title="在这一句后加一句">+句</button><button class="tSubDel" title="删除这一句">删</button>`;
+      const materialize = () => { if (!Array.isArray(n.subtitleCues) || !n.subtitleCues.length) n.subtitleCues = subtitleCuesOf(n); return n.subtitleCues; };
+      sr.querySelector('.tSub').addEventListener('input', (e) => { materialize()[si].text = e.target.value; save(); tlOverlayTick(); });
+      sr.querySelector('.tSubStart').addEventListener('change', (e) => { materialize()[si].start = Math.max(0, +e.target.value || 0); save(); renderTimeline(); tlOverlayTick(); });
+      sr.querySelector('.tSubEnd').addEventListener('change', (e) => { materialize()[si].end = Math.max(0.2, +e.target.value || 0); save(); renderTimeline(); tlOverlayTick(); });
+      sr.querySelector('.tSubAdd').onclick = () => { const cs = materialize(); cs.splice(si + 1, 0, { text: '新字幕', start: cue.end, end: Math.min(tlDur(n) || cue.end + 1, cue.end + 1.5) }); save(); renderTimeline(); };
+      sr.querySelector('.tSubDel').onclick = () => { materialize().splice(si, 1); save(); renderTimeline(); tlOverlayTick(); };
       box.appendChild(sr);
     });
+    if (cues.length) {
+      const ar = document.createElement('div');
+      ar.className = 'tlEditRow';
+      ar.innerHTML = `<span class="tLab">${esc(n.title)} 字幕时序</span><span class="tHint">已按句拆分自动排时（句前0.2秒入、说完出），起止秒可微调</span><button class="tSubAuto">重新自动排时</button>`;
+      ar.querySelector('.tSubAuto').onclick = () => { delete n.subtitleCues; save(); renderTimeline(); tlOverlayTick(); toast(n.title + ' 字幕已重新按句自动排时'); };
+      box.appendChild(ar);
+    }
   });
   const total = nodes.filter(tlIncluded).reduce((s, n) => s + tlDur(n), 0) + (+cfg.endSeconds || 7);
   $('#tlTotal').textContent = `拼播总时长约 ${total.toFixed(1)} 秒（段 ${nodes.filter(tlIncluded).length} 个 + 黑屏 ${+cfg.endSeconds || 7} 秒）`;
@@ -2174,7 +2268,7 @@ function initTimeline() {
         const cue = cueOf(n), d = tlDur(n);
         const s = { rel: n.rel, title: n.title, start: t, dur: d, mode: cue.mode,
           vol: cue.vol != null ? cue.vol : DEFAULT_CUE_VOL,
-          subtitles: subsOf(n), yellowCard: n.yellowCard || '' };
+          subtitles: subsOf(n), subtitleCues: subtitleCuesOf(n, d), yellowCard: n.yellowCard || '' };
         t += d; return s;
       });
       const r = await window.api.exportMix({

@@ -493,6 +493,64 @@ function assTime(sec) {
   return `${h}:${String(m).padStart(2, '0')}:${ss.toFixed(2).padStart(5, '0')}`;
 }
 const assEsc = (t) => String(t || '').replace(/\\/g, '\\\\').replace(/\{/g, '\\{').replace(/\}/g, '\\}').replace(/\r?\n/g, '\\N');
+
+function splitSubtitleText(text) {
+  const src = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!src) return [];
+  const chunks = src.match(/[^。！？!?；;\n]+[。！？!?；;]?/g) || [src];
+  const out = [];
+  for (let chunk of chunks) {
+    chunk = chunk.trim();
+    while (chunk.length > 20) {
+      const win = chunk.slice(0, 20);
+      let cut = Math.max(win.lastIndexOf('，'), win.lastIndexOf('、'), win.lastIndexOf(','), win.lastIndexOf('……'), win.lastIndexOf('——'));
+      if (cut < 7) cut = 17; else cut += chunk[cut] === '…' || chunk[cut] === '—' ? 2 : 1;
+      out.push(chunk.slice(0, cut).trim()); chunk = chunk.slice(cut).trim();
+    }
+    if (chunk) out.push(chunk);
+  }
+  return out.filter(Boolean);
+}
+function wrapSubtitleText(text) {
+  const t = String(text || '').trim();
+  if (t.length <= 18 || t.includes('\n')) return t;
+  const mid = Math.floor(t.length / 2); let cut = -1;
+  for (let d = 0; d < t.length && cut < 0; d++) for (const i of [mid + d, mid - d]) {
+    if (i > 5 && i < t.length - 5 && /[，、；：,;:]/.test(t[i])) { cut = i + 1; break; }
+  }
+  if (cut < 0) cut = mid;
+  return t.slice(0, cut).trim() + '\n' + t.slice(cut).trim();
+}
+function autoSubtitleCues(subtitles, durIn) {
+  const dur = Math.max(0.5, +durIn || 12);
+  const groups = (subtitles || []).map(splitSubtitleText).filter(g => g.length);
+  const flat = [];
+  groups.forEach((g, gi) => g.forEach(text => {
+    const chars = (text.match(/[\u3400-\u9fffA-Za-z0-9]/g) || []).length;
+    const pauses = ((text.match(/……|\.\.\./g) || []).length * 0.35) + ((text.match(/[，、,]/g) || []).length * 0.14) + ((text.match(/[。！？!?；;]/g) || []).length * 0.22);
+    flat.push({ text, gi, speech: Math.min(6.5, Math.max(0.9, chars / 3.8 + pauses)) });
+  }));
+  if (!flat.length) return [];
+  const gapOf = i => i >= flat.length - 1 ? 0 : (flat[i + 1].gi !== flat[i].gi ? 0.55 : 0.15);
+  const rawTotal = flat.reduce((sum, c, i) => sum + c.speech + gapOf(i), 0);
+  const headPad = Math.min(1, Math.max(0.5, dur * 0.06));
+  const avail = Math.max(1, dur - headPad - 0.5);
+  let scale = Math.min(1.28, Math.max(0.72, avail / rawTotal));
+  if (rawTotal * scale > avail) scale = avail / rawTotal;
+  let cursor = headPad;
+  const slack = Math.max(0, avail - rawTotal * scale);
+  const headExtra = Math.min(2.5, slack * 0.45); cursor += headExtra;
+  const interGaps = flat.filter((c, i) => i < flat.length - 1 && flat[i + 1].gi !== c.gi).length;
+  const extraInter = interGaps ? Math.max(0, slack - headExtra) * 0.55 / interGaps : 0;
+  const cues = flat.map((c, i) => {
+    const speechStart = cursor;
+    const speechEnd = Math.min(dur - 0.15, speechStart + c.speech * scale);
+    cursor = speechEnd + gapOf(i) * scale + (i < flat.length - 1 && flat[i + 1].gi !== c.gi ? extraInter : 0);
+    return { text: c.text, start: +Math.max(0, speechStart - 0.2).toFixed(2), end: +Math.min(dur, speechEnd + 0.12).toFixed(2) };
+  });
+  cues.forEach((c, i) => { if (cues[i + 1]) c.end = Math.min(c.end, +(cues[i + 1].start - 0.02).toFixed(2)); });
+  return cues;
+}
 function buildAss(job, segs, totalSeg, endSec) {
   const st = Object.assign({ on: true, yellowOn: true, font: 'Microsoft YaHei', fontCustom: '', size: 40, margin: 42, yellowSize: 46 }, job.subStyle || {});
   const font = (st.fontCustom || st.font || 'Microsoft YaHei').replace(/,/g, ' ');
@@ -511,15 +569,18 @@ function buildAss(job, segs, totalSeg, endSec) {
     if (st.yellowOn && sg.yellowCard) {
       lines.push(`Dialogue: 1,${assTime(sg.start + 0.3)},${assTime(sg.start + Math.min(4.5, sg.dur))},Yellow,,0,0,0,,${assEsc(sg.yellowCard)}`);
     }
-    if (st.on && Array.isArray(sg.subtitles) && sg.subtitles.length) {
-      const weights = sg.subtitles.map(x => Math.max(4, String(x).length));
-      const totalW = weights.reduce((a, b) => a + b, 0);
-      let acc = sg.start;
-      sg.subtitles.forEach((txt, i) => {
-        const span = sg.dur * weights[i] / totalW;
-        if (String(txt).trim()) lines.push(`Dialogue: 0,${assTime(acc)},${assTime(acc + span)},Sub,,0,0,0,,${assEsc(txt)}`);
-        acc += span;
-      });
+    if (st.on) {
+      // 与预览共用 renderer 算好的逐句 cues（句前0.2秒入、说完出）；旧调用没传 cues 时才在主进程同法拆句排时。
+      const cues = Array.isArray(sg.subtitleCues) && sg.subtitleCues.length
+        ? sg.subtitleCues
+        : autoSubtitleCues(sg.subtitles || [], sg.dur);
+      for (const cue of cues) {
+        const text = wrapSubtitleText(cue.text);
+        if (!text.trim()) continue;
+        const start = sg.start + Math.min(sg.dur - 0.1, Math.max(0, +cue.start || 0));
+        const end = sg.start + Math.min(sg.dur, Math.max((+cue.start || 0) + 0.2, +cue.end || 0));
+        lines.push(`Dialogue: 0,${assTime(start)},${assTime(end)},Sub,,0,0,0,,${assEsc(text)}`);
+      }
     }
   }
   if (endSec > 0 && (job.endLine1 || job.endLine2)) {

@@ -1,11 +1,11 @@
 {
-  "version": "1.16.1",
-  "commit": "2b236fcec318268f242dd94e9723e14fdb32616b",
-  "notes": "修复时间线预览播放器消失：v1.14-v1.16新增设置条把预览框挤成0高，现预览置顶粘住、设置区下移滚动，拼播画面恢复。",
+  "version": "1.16.2",
+  "commit": "",
+  "notes": "字幕逐句出现：一条台词按句拆分，按字数停顿估时逐句显示（句前0.2秒入、说完出），不再整段堆屏；每句可改字并微调入/出秒，长句自动断行，预览与导出同一时间轴。",
   "files": [
     {
       "path": "main.js",
-      "sha256": "91c170cc978a045d6e51dba9375ca66712cb7119c44d58882b32992e3f4644d3"
+      "sha256": "8a02f5438512ef5976307f452068be91c13dc4071d1018bbc1ed101ee22e93f4"
     },
     {
       "path": "preload.js",
@@ -13,7 +13,7 @@
     },
     {
       "path": "package.json",
-      "sha256": "fc853ab91c186a6fb7452b158e00ce6c9553b99385c4885b86fcfe1d3bb78bf8"
+      "sha256": "cd4506324fcb85a0e4bf98c7dc5148e3a0276f7423dc6f5031d299ff56c7c2ea"
     },
     {
       "path": "renderer/index.html",
@@ -21,11 +21,11 @@
     },
     {
       "path": "renderer/style.css",
-      "sha256": "d5fb64e36bd4f03883ae2271c129c715067feeb5e1594cfff8152af24cd46527"
+      "sha256": "385c71330425329db585f09b7646fd8938506d0d739e9f2cfe34a6f6a8677bf4"
     },
     {
       "path": "renderer/app.js",
-      "sha256": "6e6dbc98b552ce38fb0c89b162dca6d871b75fc2bc699796b55df3707f759bb4"
+      "sha256": "5936774bf61745187b35a8d8c340aae93db1d9dd5343cd1f01267bf89ba9fed1"
     }
   ]
 }
