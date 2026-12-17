@@ -165,14 +165,17 @@ function createWindow() {
           await window.api.saveSettings({autodlToken:'bad-token', instanceId:'pro-79019c264c72'});
           try { await window.api.autodlStatus(); out.push('BADTOKEN_NOERR'); }
           catch(e){ out.push('BADTOKEN_ERR:'+e.message); }
-          await window.api.saveSettings({autodlToken:'good-token'});
+          await window.api.saveSettings({autodlToken:'good-token', manualComfyUrl:'${process.env.CANVAS_TEST_COMFY||''}'});
           let s = await window.api.autodlStatus(); out.push('STATUS1:'+s.status);
           try { await window.api.autodlGenerate({nodeId:'n1',projectId:'testproj',prompt:'x',seconds:12,ratio:'16:9',images:[],audios:[]}); out.push('GEN_OFF_NOERR'); }
           catch(e){ out.push('GEN_OFF_ERR:'+e.message); }
           let p = await window.api.autodlPowerOn(); out.push('POWERON:'+p.status);
           s = await window.api.autodlStatus(); out.push('STATUS2:'+s.status+'/ready='+s.comfyReady+'/gpu='+s.gpu+'/elapsed>0='+(s.elapsedSec>0)+'/cost='+s.costYuan);
-          const g = await window.api.autodlGenerate({nodeId:'n1',projectId:'testproj',prompt:'<Picture 1> test (S1) says hi',seconds:12,ratio:'16:9',images:['testproj/f01.png','testproj/board.png'],audios:['testproj/voice.mp3']});
+          const g = await window.api.autodlGenerate({nodeId:'n1',projectId:'testproj',prompt:'<Picture 1> test (S1) says hi',seconds:12,ratio:'16:9',upscale:'1440p',images:['testproj/f01.png','testproj/board.png'],audios:['testproj/voice.mp3']});
           out.push('GEN_OK:'+g.taskId+'/'+g.rel+'/usage='+JSON.stringify(g.usage));
+          out.push('UPSCALE:'+JSON.stringify(g.upscale||null)+'/err='+(g.upscaleError||''));
+          const g2 = await window.api.autodlGenerate({nodeId:'n2',projectId:'testproj',prompt:'<Picture 1> test (S1) says hi',seconds:12,ratio:'16:9',upscale:'1080p',images:['testproj/f01.png'],audios:['testproj/voice.mp3']});
+          out.push('UPSCALE_FAIL_KEEP:'+g2.rel+'/up='+(g2.upscale?'yes':'no')+'/err='+(g2.upscaleError||''));
           await refreshMachine();
           const off = await window.api.autodlPowerOff({}); out.push('POWEROFF:'+(off.needsConfirm?'needsConfirm':off.status));
           s = await window.api.autodlStatus(); out.push('STATUS3:'+s.status);
@@ -673,6 +676,87 @@ async function fetchH3Workflow() {
   if (!wf || !Array.isArray(wf.nodes)) throw new Error('机器上没找到工作流「七爷-全能-首帧参考音频」，确认 ZEALMAN 面板里这个工作流还在。');
   return wf;
 }
+
+// ---- 机器超清放大（SeedVR2 优先）----
+// 盘点实证工作流名（2026-12-14 470 个工作流清单）：
+// M10 视频高清放大-补帧-SeedVR2 / M05 SeedVR2.5-FlashVSR视频修复放大 / M15 FlashVSR视频超分
+const UPSCALE_WORKFLOWS = [
+  'M高清放大去水印/M10-视频高清放大-补帧-SeedVR2.json',
+  'M高清放大去水印/M05-视频修复-SeedVR2.5-FlashVSR视频修复放大.json',
+  'M高清放大去水印/M15-FlashVSR视频超分.json',
+  'M超分类/M15-FlashVSR视频超分.json',
+];
+async function fetchWorkflowByName(name) {
+  const tryGet = async (p) => {
+    const r = await comfyFetch('/userdata/' + encodeURIComponent(p), {}, 30000);
+    if (!r.ok) return null;
+    return JSON.parse(await r.text());
+  };
+  let wf = await tryGet('workflows/' + name).catch(() => null);
+  if (!wf) {
+    const base = name.split('/').pop().replace(/\.json$/, '');
+    const list = await comfyJson('/userdata?dir=workflows&recurse=true', {}, 30000).catch(() => []);
+    const hit = (Array.isArray(list) ? list : []).find(x => String(x).includes(base));
+    if (hit) wf = await tryGet(hit.startsWith('workflows/') ? hit : 'workflows/' + hit).catch(() => null);
+  }
+  return wf && Array.isArray(wf.nodes) ? wf : null;
+}
+function upscaleDims(target, ratio) {
+  const short = target === '1440p' ? 1440 : 1080;
+  if (ratio === '9:16') return { width: short, height: Math.round(short * 16 / 9) };
+  if (ratio === '1:1') return { width: short, height: short };
+  if (ratio === '4:3') return { width: Math.round(short * 4 / 3), height: short };
+  if (ratio === '3:4') return { width: short, height: Math.round(short * 4 / 3) };
+  return { width: Math.round(short * 16 / 9), height: short };
+}
+// 通用注入：视频加载节点换成刚上传的成片；尺寸/倍率类 widget 按目标分辨率写。
+// 真机工作流节点名未逐一核对，注入不到关键项时报错透传、不瞎提交。
+function injectUpscale(prompt, { videoName, target, ratio }) {
+  const dims = upscaleDims(target, ratio);
+  const scale = +(dims.height / (ratio === '9:16' ? 1344 : 768)).toFixed(3);
+  let loaderHit = 0, sizeHit = 0;
+  for (const node of Object.values(prompt)) {
+    const ct = node.class_type || '', inp = node.inputs || {};
+    if (/LoadVideo|VHS_LoadVideo|LoadImage|VideoLoader/i.test(ct)) {
+      for (const k of ['video', 'file', 'path', 'image', 'filename']) if (k in inp) { inp[k] = videoName; loaderHit++; }
+    }
+    const sizeNode = /seedvr|flashvsr|upscal|resize|vsr/i.test(ct);
+    for (const k of Object.keys(inp)) {
+      if (typeof inp[k] !== 'number') continue;
+      if (/^(width|target_width|out_width|output_width)$/i.test(k) && sizeNode) { inp[k] = dims.width; sizeHit++; }
+      else if (/^(height|target_height|out_height|output_height)$/i.test(k) && sizeNode) { inp[k] = dims.height; sizeHit++; }
+      else if (/^(resolution|max_resolution|target_resolution|short_side)$/i.test(k) && sizeNode) { inp[k] = Math.min(dims.width, dims.height); sizeHit++; }
+      else if (/^(scale|scale_by|upscale_by|factor|upscale_factor)$/i.test(k) && sizeNode) { inp[k] = scale; sizeHit++; }
+    }
+    // 字符串型分辨率档位（如 "1080p"/"1440p"）
+    for (const k of Object.keys(inp)) if (typeof inp[k] === 'string' && /^\d{3,4}p$/i.test(inp[k]) && /resol|size/i.test(k)) { inp[k] = target; sizeHit++; }
+  }
+  if (!loaderHit) throw new Error('超清工作流里没找到视频加载节点（LoadVideo 类），注入不了成片，已停超清（原版保留）。真机验收时把工作流名发我对节点。');
+  return { dims, scale, loaderHit, sizeHit };
+}
+async function runMachineUpscale({ rel, target, ratio, projectId, nodeId, send }) {
+  const startedAt = Date.now();
+  send(`超清放大到 ${target}：上传成片到机器…`);
+  const videoName = await comfyUpload(path.join(assetsDir(), rel), '成片');
+  let wf = null, wfName = '';
+  for (const name of UPSCALE_WORKFLOWS) { wf = await fetchWorkflowByName(name); if (wf) { wfName = name; break; } }
+  if (!wf) throw new Error('机器上没找到超清工作流（试过 ' + UPSCALE_WORKFLOWS.join('、') + '），原版保留。');
+  send(`超清放大到 ${target}：用工作流 ${wfName.split('/').pop()}…`);
+  const classes = [...(wf.nodes || []).map(n => n.type), 'LoadImage', 'LoadVideo'];
+  const objectInfo = await fetchObjectInfo(classes);
+  const { prompt, warnings } = convertWorkflow(wf, objectInfo);
+  const inj = injectUpscale(prompt, { videoName, target, ratio });
+  if (process.env.CANVAS_DEBUG_PROMPT) fs.writeFileSync(process.env.CANVAS_DEBUG_PROMPT.replace(/(\.json)?$/, '-upscale.json'), JSON.stringify({ prompt, warnings, inj, wfName }, null, 2));
+  const sub = await comfyJson('/prompt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, client_id: 'canvas-desktop' }) }, 60000);
+  const promptId = sub.prompt_id;
+  if (!promptId) throw new Error('超清提交后没拿到任务号：' + JSON.stringify(sub).slice(0, 400));
+  const file = await comfyWaitResult(promptId, send, startedAt, 30 * 60 * 1000, `超清放大 ${target} 中`);
+  send(`超清 ${target} 完成，下载中…`);
+  const upRel = await comfyDownloadOutput(file, projectId, nodeId, '-up' + target.replace('p', ''));
+  const sec = (Date.now() - startedAt) / 1000;
+  return { taskId: promptId, rel: upRel, label: '超清' + target, workflow: wfName,
+    usage: { amount: +(sec / 3600 * AUTODL_RATE).toFixed(3), currency: '元（超清机器时长约）' } };
+}
 async function fetchObjectInfo(classes) {
   const out = {};
   await Promise.all([...new Set(classes)].map(async (c) => {
@@ -779,7 +863,7 @@ async function comfyQueueInfo() {
   const q = await comfyJson('/queue', {}, 15000);
   return { running: (q.queue_running || []).length, pending: (q.queue_pending || []).length };
 }
-async function comfyWaitResult(promptId, send, startedAt, timeoutMs = 30 * 60 * 1000) {
+async function comfyWaitResult(promptId, send, startedAt, timeoutMs = 30 * 60 * 1000, label = '机器生成中') {
   const deadline = startedAt + timeoutMs;
   while (Date.now() < deadline) {
     await sleep(5000);
@@ -789,7 +873,7 @@ async function comfyWaitResult(promptId, send, startedAt, timeoutMs = 30 * 60 * 
       const status = entry.status || {};
       if (status.status_str === 'error') {
         const msgs = (status.messages || []).filter(m => m[0] === 'execution_error').map(m => m[1]?.exception_message || '').join(' ');
-        throw new Error('机器生成失败：' + (msgs || JSON.stringify(status).slice(0, 600)));
+        throw new Error(label.replace(/中$/, '') + '失败：' + (msgs || JSON.stringify(status).slice(0, 600)));
       }
       if (status.completed || status.status_str === 'success') {
         for (const out of Object.values(entry.outputs || {})) {
@@ -804,19 +888,19 @@ async function comfyWaitResult(promptId, send, startedAt, timeoutMs = 30 * 60 * 
     const el = Math.floor((Date.now() - startedAt) / 1000);
     let qNote = '';
     try { const q = await comfyQueueInfo(); if (q.pending) qNote = `，队列还有 ${q.pending} 发排队`; } catch {}
-    send(`机器生成中… 已用 ${Math.floor(el / 60)}分${String(el % 60).padStart(2, '0')}秒${qNote}`);
+    send(`${label}… 已用 ${Math.floor(el / 60)}分${String(el % 60).padStart(2, '0')}秒${qNote}`);
   }
-  const err = new Error(`机器生成超过 ${timeoutMs / 60000} 分钟未完成（任务号 ${promptId}），可点「重新查询」再查一次。机器还在计费，查完记得关机。`);
+  const err = new Error(`${label.replace(/中$/, '')}超过 ${timeoutMs / 60000} 分钟未完成（任务号 ${promptId}），可点「重新查询」再查一次。机器还在计费，查完记得关机。`);
   err.taskId = promptId; throw err;
 }
-async function comfyDownloadOutput(file, projectId, nodeId) {
+async function comfyDownloadOutput(file, projectId, nodeId, suffix = '') {
   const qs = new URLSearchParams({ filename: file.filename, type: file.type || 'output', subfolder: file.subfolder || '' });
   const r = await comfyFetch('/view?' + qs, {}, 180000);
   if (!r.ok) throw new Error('成片从机器下载失败 HTTP ' + r.status);
   const buf = Buffer.from(await r.arrayBuffer());
   const dir = path.join(assetsDir(), projectId);
   fs.mkdirSync(dir, { recursive: true });
-  const name = nodeId + '-machine-' + Date.now() + path.extname(file.filename || '.mp4');
+  const name = nodeId + '-machine' + suffix + '-' + Date.now() + path.extname(file.filename || '.mp4');
   fs.writeFileSync(path.join(dir, name), buf);
   return path.join(projectId, name);
 }
@@ -848,7 +932,13 @@ ipcMain.handle('autodl:generate', async (e, job) => {
   send('从机器下载成片…');
   const rel = await comfyDownloadOutput(file, job.projectId, job.nodeId);
   const genSec = (Date.now() - startedAt) / 1000;
-  return { taskId: promptId, rel, usage: { amount: +(genSec / 3600 * AUTODL_RATE).toFixed(3), currency: '元（机器时长约，整机开机费另计）' } };
+  const out = { taskId: promptId, rel, usage: { amount: +(genSec / 3600 * AUTODL_RATE).toFixed(3), currency: '元（机器时长约，整机开机费另计）' } };
+  // 生成后超清：失败不丢原版，错误原文带回前端提示
+  if (['1080p', '1440p'].includes(job.upscale)) {
+    try { out.upscale = await runMachineUpscale({ rel, target: job.upscale, ratio: job.ratio, projectId: job.projectId, nodeId: job.nodeId, send }); }
+    catch (e) { out.upscaleError = e.message || String(e); }
+  }
+  return out;
 });
 ipcMain.handle('autodl:requery', async (_e, job) => {
   const view = await refreshMachine();

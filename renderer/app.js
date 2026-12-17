@@ -76,7 +76,7 @@ function newProject(name) {
   return p;
 }
 function addNode(p, kind, x, y, title) {
-  const n = { id: uid(), kind, x, y, title: title || KIND_LABEL[kind], body: '', prompt: '', rel: '', fileName: '', duration: 0, refOrder: [], seconds: 14, ratio: '16:9', resolution: '768p', model: 'wenxi', status: '', taskId: '', history: [], currentId: '' };
+  const n = { id: uid(), kind, x, y, title: title || KIND_LABEL[kind], body: '', prompt: '', rel: '', fileName: '', duration: 0, refOrder: [], seconds: 14, ratio: '16:9', resolution: '768p', model: 'wenxi', upscale: 'off', status: '', taskId: '', history: [], currentId: '' };
   p.nodes.push(n); return n;
 }
 async function assetUrl(rel) {
@@ -106,7 +106,7 @@ function ensureHistory(n) {
 }
 function addHistory(n, rel, meta = {}) {
   ensureHistory(n);
-  const entry = { id: uid(), ver: Math.max(0, ...n.history.map(h => h.ver || 0)) + 1, rel, at: Date.now(), seconds: meta.seconds || n.seconds || 0, taskId: meta.taskId || '' };
+  const entry = { id: uid(), ver: Math.max(0, ...n.history.map(h => h.ver || 0)) + 1, rel, at: Date.now(), seconds: meta.seconds || n.seconds || 0, taskId: meta.taskId || '', label: meta.label || '' };
   n.history.push(entry);
   n.currentId = entry.id; n.rel = rel; n.duration = 0;
   return entry;
@@ -440,7 +440,7 @@ async function renderHistory() {
     const url = await assetUrl(h.rel);
     card.innerHTML = `
       <video src="${url}#t=0.1" preload="metadata" muted playsinline title="点选切换为当前版"></video>
-      <div class="histMeta"><b>第${ver}版</b>${isCur ? '<span class="curBadge">当前版</span>' : ''}
+      <div class="histMeta"><b>第${ver}版${h.label ? ' · ' + esc(h.label) : ''}</b>${isCur ? '<span class="curBadge">当前版</span>' : ''}
         <span>${fmtHistTime(h.at)}</span><span class="histDur">${h.seconds ? h.seconds + '秒' : ''}</span></div>
       <div class="histOps">
         <label><input type="checkbox" class="cmp" ${compareIds.includes(h.id) ? 'checked' : ''}> 对比</label>
@@ -466,7 +466,7 @@ async function renderHistory() {
       await renderHistory();
     });
     card.querySelector('.hDl').addEventListener('click', async () => {
-      const r = await window.api.saveAs({ rel: h.rel, title: `${n.title}-第${ver}版`, projectId: proj.id, projectName: proj.name });
+      const r = await window.api.saveAs({ rel: h.rel, title: `${n.title}-第${ver}版${h.label ? '-' + h.label : ''}`, projectId: proj.id, projectName: proj.name });
       if (!r.canceled) toast('已保存到 ' + r.path);
     });
     card.querySelector('.hDel').addEventListener('click', async () => {
@@ -507,7 +507,7 @@ async function renderCompare(n) {
       <button id="cmpPause">⏸ 同步暂停</button>
       <button id="cmpRestart">↺ 从头同步播</button></div>
     <div class="cmpGrid">${picked.map(({ ver }) =>
-      `<figure><video controls preload="metadata" playsinline></video><figcaption>第${ver}版</figcaption></figure>`).join('')}
+      `<figure><video controls preload="metadata" playsinline></video><figcaption>第${ver}版${picked.find(p=>p.ver===ver)?.h.label ? ' · '+esc(picked.find(p=>p.ver===ver).h.label) : ''}</figcaption></figure>`).join('')}
     </div>`;
   const vids = [...box.querySelectorAll('video')];
   for (let i = 0; i < 2; i++) vids[i].src = await assetUrl(picked[i].h.rel);
@@ -609,7 +609,7 @@ async function renderGenerator() {
   const isMachine = n.model === 'autodl';
   const cost = (mdl.rates[n.resolution] ?? 0.036) * (n.seconds || 14);
   $('#genCost').textContent = (isMachine
-    ? '机器 ¥1.88/小时开机费（一条约几分钟，折几毛钱）'
+    ? '机器 ¥1.88/小时开机费（一条约几分钟，折几毛钱' + (['1080p','1440p'].includes(n.upscale) ? '，超清 ' + n.upscale + ' 再加几分钟' : '') + '）'
     : `预估约 ¥${cost.toFixed(2)}`) +
     (n.lastUsage?.amount != null ? ` · 上次实扣 ${n.lastUsage.amount} ${n.lastUsage.currency || ''}` : '');
   // 机器行：状态 + 开关入口（顶栏也有常驻开关）
@@ -620,6 +620,7 @@ async function renderGenerator() {
     const running = machineState.status === 'running';
     $('#genMachinePower').textContent = running ? '关机' : '开机';
     $('#genMachinePower').disabled = machineBusy || ['starting', 'stopping'].includes(machineState.status);
+    $('#genUpscale').value = ['1080p', '1440p'].includes(n.upscale) ? n.upscale : 'off';
   } else gm.classList.add('hidden');
   ensureHistory(n);
   $('#genHistory').textContent = `历史 ${n.history.length}版`;
@@ -640,12 +641,12 @@ function estCost(n) {
 }
 // 成本账本记账（面板在账本功能里看）：每次生成成功/失败都记一笔，
 // 真真记实扣 usage，机器记时长折算，失败记 0。旧数据无 ledger 自动建。
-function recordLedger(n, status, usage, taskId, errMsg) {
+function recordLedger(n, status, usage, taskId, errMsg, opts = {}) {
   if (!Array.isArray(data.ledger)) data.ledger = [];
   data.ledger.push({
     id: uid(), at: Date.now(), projectId: proj.id, projectName: proj.name,
-    nodeId: n.id, nodeTitle: n.title, model: MODELS[n.model] ? n.model : 'wenxi',
-    seconds: n.seconds || 0, resolution: n.resolution || '', status,
+    nodeId: n.id, nodeTitle: opts.nodeTitle || n.title, model: MODELS[n.model] ? n.model : 'wenxi',
+    seconds: n.seconds || 0, resolution: opts.resolution || n.resolution || '', status,
     amount: usage?.amount != null ? +usage.amount : (status === 'success' ? null : 0),
     currency: usage?.currency || '元', estimate: +estCost(n).toFixed(3),
     taskId: taskId || '', error: errMsg ? String(errMsg).slice(0, 200) : '',
@@ -662,14 +663,21 @@ async function generateNode(n) {
     const job = {
       nodeId: n.id, projectId: proj.id, prompt: n.prompt, seconds: n.seconds,
       ratio: n.ratio, resolution: n.resolution, model: MODELS[n.model] ? n.model : 'wenxi',
-      images: pf.images.map(x => x.rel), audios: pf.audios.map(x => x.rel),
+      images: pf.images.map(x => x.rel), audios: pf.audios.map(x => x.rel), upscale: n.model === 'autodl' ? (n.upscale || 'off') : 'off',
       idempotencyKey: 'canvas-' + n.id + '-' + (++genSeq) + '-' + Date.now(),
     };
     const r = n.model === 'autodl' ? await window.api.autodlGenerate(job) : await window.api.generate(job);
     n.taskId = r.taskId; n.pendingTaskId = ''; n.status = ''; if (r.usage) n.lastUsage = r.usage;
     addHistory(n, r.rel, { seconds: n.seconds, taskId: r.taskId });
-    delete assetCache[n.rel];
     recordLedger(n, 'success', r.usage, r.taskId);
+    if (r.upscale?.rel) { // 超清版作为新历史版本回填，原版保留对比
+      addHistory(n, r.upscale.rel, { seconds: n.seconds, taskId: r.upscale.taskId, label: r.upscale.label || '超清' });
+      recordLedger(n, 'success', r.upscale.usage, r.upscale.taskId, '', { nodeTitle: n.title + '（' + (r.upscale.label || '超清') + '）', resolution: n.upscale });
+      if (r.upscale.usage) n.lastUsage = r.upscale.usage;
+    } else if (r.upscaleError) {
+      recordLedger(n, 'failed', null, '', r.upscaleError, { nodeTitle: n.title + '（超清' + (n.upscale || '') + '）', resolution: n.upscale });
+    }
+    delete assetCache[n.rel];
     return r;
   } catch (e) {
     n.status = '';
@@ -687,7 +695,7 @@ async function doGenerate() {
   try {
     const r = await generateNode(n);
     const amt = r.usage?.amount;
-    toast(`生成完成，已存为第 ${n.history[n.history.length - 1].ver} 版（点节点「历史」可对比旧版）` + (amt != null ? `，实际扣费 ${amt} ${r.usage.currency || ''}` : ''));
+    toast(`生成完成，已存为第 ${n.history[n.history.length - 1].ver} 版${r.upscale ? '（超清版，原版在历史里可对比）' : ''}（点节点「历史」可对比旧版）` + (amt != null ? `，实际扣费 ${amt} ${r.usage.currency || ''}` : '') + (r.upscaleError ? `；超清失败（原版已保留）：${r.upscaleError}` : ''), r.upscaleError ? 12000 : 6000);
   } catch (e) { toast(e.message || String(e), 9000); }
 }
 
@@ -885,6 +893,9 @@ function openBatch() {
   renderBatch();
 }
 function syncBatchRes() {
+  const isM = $('#batchModel').value === 'autodl';
+  $('#batchUpscaleWrap').classList.toggle('hidden', !isM);
+  if (isM) { const f = batchNodes()[0]; if (f && ['off','1080p','1440p'].includes(f.upscale)) $('#batchUpscale').value = f.upscale; }
   const mdl = MODELS[$('#batchModel').value] || MODELS.wenxi;
   const sel = $('#batchRes');
   const cur = sel.value;
@@ -937,7 +948,7 @@ async function runBatch(list, isRetry = false) {
   if (batch.running) return;
   const model = $('#batchModel').value;
   // 通道统一套到本批段上
-  list.forEach(n => { n.model = model; if (model !== 'autodl') n.resolution = $('#batchRes').value; });
+  list.forEach(n => { n.model = model; if (model !== 'autodl') n.resolution = $('#batchRes').value; else n.upscale = $('#batchUpscale').value; });
   save();
   if (model === 'autodl' && !(machineState.status === 'running' && machineState.comfyReady)) {
     toast(`机器没开机或 ComfyUI 没就绪（当前：${machineLabel()}）。点顶栏「开机」等变绿再跑——批量不会自动开机计费。`, 10000);
@@ -946,7 +957,7 @@ async function runBatch(list, isRetry = false) {
   const total = list.reduce((s, n) => s + estCost(n), 0);
   const ok = await askConfirm(isRetry
     ? `重试 ${list[0].title}？通道 ${MODELS[model].label}，预估约 ¥${total.toFixed(2)}。`
-    : `批量生成 ${list.length} 段？通道 ${MODELS[model].label}${model === 'autodl' ? '（¥1.88/小时开机费）' : `，总预估约 ¥${total.toFixed(2)}`}。逐段排队跑，失败段可单独重试。`);
+    : `批量生成 ${list.length} 段？通道 ${MODELS[model].label}${model === 'autodl' ? '（¥1.88/小时开机费' + ($('#batchUpscale').value !== 'off' ? '，每段生成后超清 ' + $('#batchUpscale').value : '') + '）' : `，总预估约 ¥${total.toFixed(2)}`}。逐段排队跑，失败段可单独重试。`);
   if (!ok) { renderBatch(); return; }
   batch.running = true; batch.stop = false;
   renderBatch();
@@ -959,7 +970,7 @@ async function runBatch(list, isRetry = false) {
       const r = await generateNode(n);
       done++;
       batch.rows.set(n.id, { ...batch.rows.get(n.id), status: 'done',
-        msg: `完成 第${n.history[n.history.length - 1].ver}版${r.usage?.amount != null ? ' · 实扣 ' + r.usage.amount : ''}` });
+        msg: `完成 第${n.history[n.history.length - 1].ver}版${r.upscale ? '（超清版）' : ''}${r.usage?.amount != null ? ' · 实扣 ' + r.usage.amount : ''}${r.upscaleError ? ' · 超清失败原版保留：' + r.upscaleError : ''}` });
     } catch (e) {
       failed++;
       batch.rows.set(n.id, { ...batch.rows.get(n.id), status: 'failed', msg: '失败：' + (e.message || e) });
@@ -977,7 +988,11 @@ function initBatch() {
   $('#batchModel').addEventListener('change', () => {
     syncBatchRes();
     const model = $('#batchModel').value;
-    batchNodes().forEach(n => { n.model = model; if (model !== 'autodl') n.resolution = $('#batchRes').value; });
+    batchNodes().forEach(n => { n.model = model; if (model !== 'autodl') n.resolution = $('#batchRes').value; else n.upscale = $('#batchUpscale').value; });
+    save(); renderBatch();
+  });
+  $('#batchUpscale').addEventListener('change', () => {
+    batchNodes().forEach(n => n.upscale = $('#batchUpscale').value);
     save(); renderBatch();
   });
   $('#batchRes').addEventListener('change', () => {
@@ -1679,6 +1694,7 @@ function initChrome() {
   $('#genPrompt').addEventListener('input', (e) => { const n = nodeById(selId); if (n) { n.prompt = e.target.value; save(); renderGenerator(); } });
   $('#genRatio').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.ratio = e.target.value; save(); } });
   $('#genModel').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.model = e.target.value; save(); renderGenerator(); } });
+  $('#genUpscale').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.upscale = e.target.value; save(); renderGenerator(); } });
   $('#genRes').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.resolution = e.target.value; save(); renderGenerator(); } });
   $('#genSeconds').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.seconds = +e.target.value; save(); renderGenerator(); } });
   $('#genBtn').onclick = doGenerate;

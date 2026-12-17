@@ -1,11 +1,11 @@
 {
-  "version": "1.5.0",
+  "version": "1.6.0",
   "commit": "fd2e8830e723241ca5e9e95415c708dd51730253",
-  "notes": "成本账本+时间线预览：按故事统计发数/真真实扣/机器折算/每段花费，可导出CSV；各段按G01排序硬切拼播+黑屏结尾两行字预览，只预览不导出。",
+  "notes": "机器H3生成后超清放大：生成器/批量可选关/1080p/1440p，SeedVR2工作流放大，超清版进历史可与原版对比，失败保留原版，账本记超清时长。",
   "files": [
     {
       "path": "main.js",
-      "sha256": "903c7f2457c6bb1563593319c1addeafdd75970e06310ff969c47aa30fda048a"
+      "sha256": "063e6186d20cf46158d91becbb4d70abb882a820f70a39b78df2fc13d8dc3abd"
     },
     {
       "path": "preload.js",
@@ -13,11 +13,11 @@
     },
     {
       "path": "package.json",
-      "sha256": "0a04a6deb252881baeb8868d66b50ec51c7dd684afcb4f7e8a20a47cb5299c8a"
+      "sha256": "8c32141ac665e3e7b995f252343e6ef821b6025a0c26eac8c8c18e6dc4273a56"
     },
     {
       "path": "renderer/index.html",
-      "sha256": "0bca2fe7f15f29bb4a209b73cf1ad3c4efbe14b7cda8294a2bc4bf194a4a9df8"
+      "sha256": "9f3b376edd490cb62ae30f117ebb3ecf5b84945468106429e3aff8f905cea6ef"
     },
     {
       "path": "renderer/style.css",
@@ -25,7 +25,7 @@
     },
     {
       "path": "renderer/app.js",
-      "sha256": "098cd9e2d8502118b2a76bb267c3211475ded845845f0716cf1a3f8979721fa2"
+      "sha256": "b88578baa45ce36b6361fe7dbd0e2910eaea8510527a5b6e214ad8ccbe05f06d"
     }
   ]
 }

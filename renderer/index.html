@@ -42,7 +42,7 @@
   <div id="genRefs"></div>
   <textarea id="genPrompt" placeholder="提示词：图1首帧、图2起定版板按说话顺序；(S1)第一说话人、(S2)第二说话人，定义行不要写 (Sx)"></textarea>
   <div id="preflight"></div>
-  <div id="genMachine" class="hidden"><span id="genMachineText"></span><button id="genMachinePower">开机</button></div>
+  <div id="genMachine" class="hidden"><span id="genMachineText"></span><label>生成后超清 <select id="genUpscale"><option value="off">关（768p原版）</option><option value="1080p">超清1080p</option><option value="1440p">超清1440p</option></select></label><button id="genMachinePower">开机</button></div>
   <div id="genRow">
     <select id="genModel"><option value="wenxi">真真 H3 文戏</option><option value="max">真真 H3 通用版</option><option value="autodl">机器 H3（AutoDL）</option></select>
     <select id="genRatio"><option>16:9</option><option>9:16</option><option>1:1</option><option>4:3</option><option>3:4</option></select>
@@ -123,6 +123,7 @@
     <div class="batchCtl">
       <label>通道 <select id="batchModel"><option value="wenxi">真真 H3 文戏</option><option value="max">真真 H3 通用版</option><option value="autodl">机器 H3（AutoDL）</option></select></label>
       <label>分辨率 <select id="batchRes"></select></label>
+      <label id="batchUpscaleWrap" class="hidden">生成后超清 <select id="batchUpscale"><option value="off">关</option><option value="1080p">超清1080p</option><option value="1440p">超清1440p</option></select></label>
       <span id="batchTotal"></span>
       <span class="spacer"></span>
       <button id="batchStop" class="hidden">停止（当前段跑完停）</button>
