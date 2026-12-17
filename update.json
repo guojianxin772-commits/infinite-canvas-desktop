@@ -1,7 +1,7 @@
 {
-  "version": "1.9.2",
-  "commit": "dcf2423138f9d22eaf1cc8b5cf0dd5558acdddf1",
-  "notes": "修音频节点拖不动：音频改自定义播放条（播放钮/进度条/时间），卡身整块可拖；禁用节点内原生拖拽，拖图片/视频/音频不再拖出副本。",
+  "version": "1.9.3",
+  "commit": "c1471a9e1fe02dbcc96f251ecc7466c0dae43ead",
+  "notes": "深修拖动复制：render原子化（离线建DOM一次性替换+序号守卫），并发渲染不再交错出同id重复节点；画布drop只接受外部文件/主体拖拽，内部拖拽一律忽略。",
   "files": [
     {
       "path": "main.js",
@@ -13,7 +13,7 @@
     },
     {
       "path": "package.json",
-      "sha256": "0b76cb4762bd3b5cb89998918c2b09164048fe7baa8e4eb47f807782c5c122a4"
+      "sha256": "8497373670533768f81d0486d90b3361c0fbf6c3a2806d402d9614debf872dc9"
     },
     {
       "path": "renderer/index.html",
@@ -25,7 +25,7 @@
     },
     {
       "path": "renderer/app.js",
-      "sha256": "4a71b18e79f5345c90487cb88cf20ec58cb0fd3d2fad054331c349b515caaabb"
+      "sha256": "3146660e4476b65c39db054e4c143b83a0faae9177a3c712444af897f2c31c9c"
     }
   ]
 }
