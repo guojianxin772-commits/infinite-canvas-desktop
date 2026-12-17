@@ -1,19 +1,19 @@
 {
-  "version": "1.9.3",
-  "commit": "c1471a9e1fe02dbcc96f251ecc7466c0dae43ead",
-  "notes": "深修拖动复制：render原子化（离线建DOM一次性替换+序号守卫），并发渲染不再交错出同id重复节点；画布drop只接受外部文件/主体拖拽，内部拖拽一律忽略。",
+  "version": "1.10.0",
+  "commit": "2de01eb1728d7f0d8cddee0cf81a89e8761b2990",
+  "notes": "成片手动超分：任意已生成视频历史版本卡加「超分」按钮（1080p/1440p可选），生成完满意了再走机器SeedVR2放大，超清版回填新历史版本标注来源版、原版保留；机器没开机提示先点顶栏开机、绝不自动开机，失败透传不丢原版，账本记机器时长。生成器自动超清开关保留。",
   "files": [
     {
       "path": "main.js",
-      "sha256": "47041da0452a6a94fc5f8e216639e3ce95ba4f110187e1dd2119aa39adbbaeaf"
+      "sha256": "85a1c55849a268bacf233b8e1f03f45501f3819d13d9e5c5b8db9ebaf1819b45"
     },
     {
       "path": "preload.js",
-      "sha256": "91fb25ea45c3f37e09bcc1b25bc8456de19f97e52a9b69052f91bb5fd1d5f3ef"
+      "sha256": "a5569cc325d87af1e284585c3f2692a8cec676677cf1dfeea057f6fad695c97a"
     },
     {
       "path": "package.json",
-      "sha256": "8497373670533768f81d0486d90b3361c0fbf6c3a2806d402d9614debf872dc9"
+      "sha256": "4a5871c9dc2c6a1c2740cf3325a7af73edf0f4d3362563c92a6f3c601846c753"
     },
     {
       "path": "renderer/index.html",
@@ -25,7 +25,7 @@
     },
     {
       "path": "renderer/app.js",
-      "sha256": "3146660e4476b65c39db054e4c143b83a0faae9177a3c712444af897f2c31c9c"
+      "sha256": "500599a9a7e0a227bde3776d42f810f596905a360dc9e75aa99a52152618a147"
     }
   ]
 }
