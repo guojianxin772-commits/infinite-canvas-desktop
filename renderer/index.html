@@ -9,6 +9,7 @@
   <button id="renameProject">重命名</button>
   <button id="delProject">删除画布</button>
   <button id="importPackBtn" title="拖入全套包 md + 图包/音频，自动建段节点">导入全套包</button>
+  <button id="subjectsBtn" title="人物定版板+参考声音，跨画布复用">主体库</button>
   <button id="batchBtn" title="全部段排队生成，先报总价确认">批量生成</button>
   <input id="importPackFiles" type="file" multiple accept=".md,.markdown,image/*,audio/*" class="hidden">
   <span class="spacer"></span>
@@ -62,6 +63,22 @@
     <div id="histStrip"></div>
   </div>
 </div>
+<div id="subjectsPanel" class="hidden">
+  <div class="panel">
+    <div class="histHead"><h3>主体资产库</h3><span class="spacer"></span>
+      <span class="histTip">定版板+参考声音存主体，跨画布复用 · 拖到画布建节点 · 拖到视频节点自动挂图挂声</span>
+      <button id="subjectsClose">关闭</button></div>
+    <div class="subjNew">
+      <input id="subjName" placeholder="主体名称（如 吴春苗）">
+      <label>定版板 <input id="subjImage" type="file" accept="image/*"></label>
+      <label>参考声 <input id="subjAudio" type="file" accept="audio/*"></label>
+      <button id="subjCreate" class="primary">新建主体</button>
+      <button id="subjFromSel" title="选中一个图片节点+一个音频节点后点这里">存选中为主体</button>
+    </div>
+    <div id="subjList"></div>
+  </div>
+</div>
+<div id="idleBanner" class="hidden"><span id="idleText"></span><button id="idleCancel">取消关机</button></div>
 <div id="batchPanel" class="hidden">
   <div class="panel">
     <div class="histHead"><h3>批量生成</h3><span class="spacer"></span>
@@ -92,6 +109,9 @@
     <label>ComfyUI 手动地址（兜底，留空自动获取 6006）</label>
     <input id="autodlManualUrl" type="text" placeholder="https://…（一般不用填）">
     <div class="row"><button id="testAutodl">测试机器连接（不开机）</button><span id="autodlResult"></span></div>
+    <label>机器闲置自动关机（防忘关烧钱）</label>
+    <div class="row"><label><input id="idleEnabled" type="checkbox"> 开启</label>
+      <span>无生成任务闲置</span><input id="idleMinutes" type="number" min="1" max="120" style="width:64px"><span>分钟后自动关机（关机前 1 分钟弹窗可取消；队列里有任务不关）</span></div>
     <label>下载自动编号（每个故事独立计数，文件名「故事名-节点名-编号」）</label>
     <div id="dlCounterList"></div>
     <label>版本与升级</label>

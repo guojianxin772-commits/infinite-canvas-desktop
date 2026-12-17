@@ -261,6 +261,12 @@ async function nodeEl(n) {
   el.addEventListener('dragover', (e) => e.preventDefault());
   el.addEventListener('drop', async (e) => {
     e.preventDefault(); e.stopPropagation();
+    const subjId = (e.dataTransfer.getData('text/plain') || '').replace(/^subject:/, '');
+    if (subjId && subjects().some(x => x.id === subjId)) {
+      if (n.kind === 'video') placeSubject(subjId, null, n);
+      else placeSubject(subjId, { x: n.x + 360, y: n.y });
+      return;
+    }
     const f = e.dataTransfer.files[0];
     if (f) await importToNode(n, f);
   });
@@ -995,6 +1001,174 @@ function initBatch() {
   });
 }
 
+// ---- 主体资产库 ----
+// data.subjects: [{id,name,imageRel,audioRel,at}] 全局存，跨画布复用。
+// 素材文件在 assets/_subjects/ 下。拖到画布建图+音频节点；
+// 拖到视频节点自动挂图挂声（板排下一个图号、声排下一个 Audio 号）。
+const subjects = () => (Array.isArray(data.subjects) ? data.subjects : (data.subjects = []));
+async function createSubject(name, imagePath, audioPath) {
+  name = String(name || '').trim();
+  if (!name) throw new Error('主体名称不能为空');
+  if (!imagePath && !audioPath) throw new Error('定版板和参考声至少选一个');
+  const subj = { id: uid(), name, imageRel: '', audioRel: '', at: Date.now() };
+  if (imagePath) subj.imageRel = (await window.api.importAsset({ srcPath: imagePath, projectId: '_subjects', nodeId: subj.id + '-board' })).rel;
+  if (audioPath) subj.audioRel = (await window.api.importAsset({ srcPath: audioPath, projectId: '_subjects', nodeId: subj.id + '-voice' })).rel;
+  subjects().push(subj); save();
+  return subj;
+}
+async function subjectFromSelection() {
+  const picked = proj.nodes.filter(n => selIds.has(n.id) && n.rel);
+  const img = picked.find(n => n.kind === 'image');
+  const aud = picked.find(n => n.kind === 'audio');
+  if (!img && !aud) { toast('先选中一个图片节点（定版板）和/或一个音频节点（参考声），再点存选中为主体', 8000); return; }
+  const name = await askText('主体名称', (img || aud).title.replace(/\s*(定版板|参考声)$/, ''));
+  if (!name) return;
+  const subj = { id: uid(), name, imageRel: img ? img.rel : '', audioRel: aud ? aud.rel : '', at: Date.now() };
+  subjects().push(subj); save(); renderSubjects();
+  toast(`主体「${name}」已存${img ? '（定版板）' : ''}${aud ? '（参考声）' : ''}，跨画布可用`);
+}
+function placeSubject(subjId, pos, videoNode) {
+  const subj = subjects().find(s => s.id === subjId);
+  if (!subj) return null;
+  const made = [];
+  let x = videoNode ? videoNode.x - 380 : pos.x;
+  let y = videoNode ? videoNode.y : pos.y;
+  if (subj.imageRel) {
+    const n = addNode(proj, 'image', x, y, subj.name + ' 定版板');
+    n.rel = subj.imageRel; n.importKey = subj.name; made.push(n); y += 340;
+  }
+  if (subj.audioRel) {
+    const n = addNode(proj, 'audio', x, y, subj.name + ' 参考声');
+    n.rel = subj.audioRel; n.importKey = subj.name; made.push(n);
+  }
+  if (videoNode) {
+    for (const n of made) {
+      if (!proj.edges.some(e => e.from === n.id && e.to === videoNode.id))
+        proj.edges.push({ id: uid(), from: n.id, to: videoNode.id });
+      if (!videoNode.refOrder.includes(n.id)) videoNode.refOrder.push(n.id);
+    }
+    const refs = refsOf(videoNode);
+    const imgNo = refs.filter(r => r.kind === 'image' && r.rel).length;
+    const audNo = refs.filter(r => r.kind === 'audio' && r.rel).length;
+    toast(`主体「${subj.name}」已挂到 ${videoNode.title}：板是图${imgNo}、声是 Audio${audNo}，顺序不对在生成器里左右调`);
+  } else toast(`主体「${subj.name}」已放到画布，连线到视频节点即可挂图挂声`);
+  save(); render();
+  return made;
+}
+async function deleteSubject(subjId) {
+  const subj = subjects().find(s => s.id === subjId);
+  if (!subj) return;
+  if (!(await askConfirm(`删除主体「${subj.name}」？画布上已放的节点不受影响。`))) return;
+  data.subjects = subjects().filter(s => s.id !== subjId);
+  save(); renderSubjects();
+  // 文件没被任何画布/主体引用才删
+  for (const rel of [subj.imageRel, subj.audioRel]) {
+    if (rel && relRefCount(rel) === 0 && !subjects().some(s => s.imageRel === rel || s.audioRel === rel)) {
+      try { await window.api.deleteAsset(rel); } catch {}
+    }
+  }
+  toast(`主体「${subj.name}」已删除`);
+}
+async function renderSubjects() {
+  const box = $('#subjList');
+  const list = subjects();
+  if (!list.length) { box.innerHTML = '<div class="histEmpty">还没有主体。上面填名称、选定版板和参考声新建，或选中画布上的图+音频节点存为主体。</div>'; return; }
+  box.innerHTML = '';
+  for (const s of list) {
+    const card = document.createElement('div');
+    card.className = 'subjCard'; card.draggable = true; card.dataset.subj = s.id;
+    card.title = '拖到画布建节点，拖到视频节点自动挂图挂声';
+    card.innerHTML = `${s.imageRel ? `<img src="${await assetUrl(s.imageRel)}" draggable="false">` : '<div class="noImg">无定版板</div>'}
+      <div class="sMeta"><b>${esc(s.name)}</b> <span>${s.imageRel ? '有板' : '无板'} · ${s.audioRel ? '有声' : '无声'}</span></div>
+      <div class="sOps"><button class="sPlace">放到画布</button><button class="sAttach">挂到选中视频</button>
+      <button class="sRename">改名</button><button class="sDel">删除</button></div>`;
+    card.addEventListener('dragstart', (e) => {
+      e.dataTransfer.setData('text/plain', 'subject:' + s.id);
+      e.dataTransfer.effectAllowed = 'copy';
+    });
+    card.querySelector('.sPlace').onclick = () => { $('#subjectsPanel').classList.add('hidden'); placeSubject(s.id, screenToWorld(innerWidth / 2 - 160, innerHeight / 2 - 160)); };
+    card.querySelector('.sAttach').onclick = () => {
+      const v = nodeById(selId);
+      if (!v || v.kind !== 'video') { toast('先在画布上选中一个视频节点，再点挂到选中视频'); return; }
+      $('#subjectsPanel').classList.add('hidden'); placeSubject(s.id, null, v);
+    };
+    card.querySelector('.sRename').onclick = async () => {
+      const name = await askText('主体名称', s.name);
+      if (name) { s.name = name; save(); renderSubjects(); }
+    };
+    card.querySelector('.sDel').onclick = () => deleteSubject(s.id);
+    box.appendChild(card);
+  }
+}
+function initSubjects() {
+  $('#subjectsBtn').onclick = () => { $('#subjectsPanel').classList.remove('hidden'); renderSubjects(); };
+  $('#subjectsClose').onclick = () => $('#subjectsPanel').classList.add('hidden');
+  $('#subjectsPanel').addEventListener('pointerdown', (e) => { if (e.target.id === 'subjectsPanel') $('#subjectsPanel').classList.add('hidden'); });
+  $('#subjCreate').onclick = async () => {
+    const name = $('#subjName').value.trim();
+    const imgF = $('#subjImage').files[0], audF = $('#subjAudio').files[0];
+    try {
+      const subj = await createSubject(name,
+        imgF ? window.api.getPathForFile(imgF) : '', audF ? window.api.getPathForFile(audF) : '');
+      $('#subjName').value = ''; $('#subjImage').value = ''; $('#subjAudio').value = '';
+      renderSubjects();
+      toast(`主体「${subj.name}」已建，拖到画布或视频节点上用`);
+    } catch (e) { toast(e.message || String(e), 8000); }
+  };
+  $('#subjFromSel').onclick = subjectFromSelection;
+}
+
+// ---- 机器闲置自动关机 ----
+// 队列跑完且无生成任务闲置 N 分钟（默认开、10 分钟）自动关机防忘关烧钱；
+// 关机前 1 分钟横幅倒计时可取消（取消后顺延一个周期）；
+// 关机走 autodlPowerOff 队列核查，队列里有任务（可能是用户自己的）就不关。
+const prefs = () => (data.prefs && typeof data.prefs === 'object' ? data.prefs : (data.prefs = {}));
+const idleCfg = () => ({ enabled: prefs().idleShutdownEnabled !== false, minutes: Math.max(0.05, +prefs().idleMinutes || 10) });
+let idleSince = 0, idleSnoozeUntil = 0, idleFiring = false;
+function machineBusyNow() {
+  return batch.running || proj.nodes.some(n => n.generating);
+}
+async function idleTick() {
+  const cfg = idleCfg();
+  const banner = $('#idleBanner');
+  if (!cfg.enabled || machineState.status !== 'running' || machineBusyNow() || idleFiring) {
+    idleSince = 0; banner.classList.add('hidden'); return;
+  }
+  const now = Date.now();
+  if (!idleSince) idleSince = now;
+  const deadline = Math.max(idleSince + cfg.minutes * 60000, idleSnoozeUntil);
+  const remainMs = deadline - now;
+  if (remainMs > 60000) { banner.classList.add('hidden'); return; }
+  if (remainMs > 0) {
+    banner.classList.remove('hidden');
+    $('#idleText').textContent = `机器闲置已久，${Math.ceil(remainMs / 1000)} 秒后自动关机停止计费（¥1.88/小时）`;
+    return;
+  }
+  // 到点关机：先核队列，有任务不关并顺延
+  idleFiring = true; banner.classList.add('hidden');
+  try {
+    const r = await window.api.autodlPowerOff({});
+    if (r.needsConfirm) {
+      idleSnoozeUntil = Date.now() + cfg.minutes * 60000;
+      toast(`闲置自动关机已取消：队列里还有 ${r.running} 发在跑、${r.pending} 发排队，不冲任务`, 10000);
+    } else {
+      machineState = r; renderMachine();
+      toast('机器闲置超时，已自动关机停止计费', 10000);
+    }
+  } catch (e) {
+    idleSnoozeUntil = Date.now() + cfg.minutes * 60000;
+    toast('闲置自动关机失败：' + (e.message || e), 10000);
+  } finally { idleFiring = false; idleSince = 0; refreshMachine(); }
+}
+function initIdle() {
+  $('#idleCancel').onclick = () => {
+    idleSnoozeUntil = Date.now() + idleCfg().minutes * 60000;
+    $('#idleBanner').classList.add('hidden');
+    toast('已取消本次自动关机，机器继续运行计费中');
+  };
+  setInterval(idleTick, 1000);
+}
+
 // ---- 画布交互 ----
 function initCanvas() {
   const wrap = $('#canvasWrap');
@@ -1085,6 +1259,8 @@ function initCanvas() {
   wrap.addEventListener('drop', async (e) => {
     e.preventDefault();
     const pos = screenToWorld(e.clientX, e.clientY);
+    const subjId = (e.dataTransfer.getData('text/plain') || '').replace(/^subject:/, '');
+    if (subjId && subjects().some(x => x.id === subjId)) { placeSubject(subjId, pos); return; }
     await handleCanvasDrop([...e.dataTransfer.files], pos);
   });
   document.querySelectorAll('#toolbar button').forEach(b => b.addEventListener('click', () => {
@@ -1258,6 +1434,8 @@ function initChrome() {
     $('#autodlInstance').value = settings.instanceId || 'pro-79019c264c72';
     $('#autodlManualUrl').value = settings.manualComfyUrl || '';
     $('#autodlResult').textContent = '';
+    $('#idleEnabled').checked = idleCfg().enabled;
+    $('#idleMinutes').value = idleCfg().minutes;
     $('#settings').classList.remove('hidden');
     renderDlCounters(); };
   // 下载编号按故事（画布）独立：设置里逐个故事显示下一次编号、可单独重置
@@ -1283,6 +1461,9 @@ function initChrome() {
   $('#settingsSave').onclick = async () => {
     settings = await window.api.saveSettings({ zzaiKey: $('#zzaiKey').value || undefined, autodlToken: $('#autodlToken').value || undefined,
       instanceId: $('#autodlInstance').value, manualComfyUrl: $('#autodlManualUrl').value });
+    prefs().idleShutdownEnabled = $('#idleEnabled').checked;
+    prefs().idleMinutes = Math.min(120, Math.max(1, +$('#idleMinutes').value || 10));
+    save();
     $('#settings').classList.add('hidden');
     toast('设置已保存');
     renderGenerator(); refreshBalance(); refreshMachine();
@@ -1336,7 +1517,7 @@ async function refreshBalance() {
   proj = data.projects.find(p => p.id === data.activeId) || data.projects[0];
   data.projects.forEach(pr => pr.nodes.forEach(n => { n.generating = false; n.status = ''; ensureHistory(n); }));
   settings = await window.api.getSettings();
-  initCanvas(); initChrome(); initUpdate(); initMachine(); initBatch();
+  initCanvas(); initChrome(); initUpdate(); initMachine(); initBatch(); initSubjects(); initIdle();
   await render();
   refreshBalance();
 })();
