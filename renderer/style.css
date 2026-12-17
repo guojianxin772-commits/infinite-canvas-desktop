@@ -41,7 +41,12 @@ select,input,textarea{background:#1a1a1a;color:#f2f2f2;border:1px solid #333;bor
 .node .card{cursor:grab;background:#1f1f1f;border-radius:10px;overflow:hidden;position:relative}
 .node.sel .card{outline:1.5px solid #fff}
 .node .card img,.node .card video{width:100%;display:block;max-height:300px;object-fit:contain;background:#000}
-.node .card audio{width:100%;padding:10px}
+.node .card audio{display:none}
+.audioPlayer{display:flex;align-items:center;gap:8px;padding:14px 12px;cursor:grab}
+.audioPlayer .aPlay{flex:none;width:34px;height:34px;border-radius:50%;padding:0;font-size:13px}
+.audioPlayer .aSeek{flex:1;min-width:0;padding:0;accent-color:#2ea8ff;cursor:pointer}
+.audioPlayer .aTime{flex:none;font-size:12px;color:#bfbfbf;font-variant-numeric:tabular-nums}
+.node .card video{-webkit-user-drag:none}
 .node textarea{width:100%;min-height:130px;border:none;background:#1f1f1f;resize:vertical;border-radius:10px}
 .node .empty{padding:34px 12px;text-align:center;color:#8a8a8a;font-size:13px}
 .node .status{position:absolute;left:8px;bottom:8px;background:rgba(0,0,0,.7);padding:2px 8px;border-radius:6px;font-size:12px}

@@ -1,7 +1,7 @@
 {
-  "version": "1.9.1",
-  "commit": "6f0b239b0a1c4a5746bfea6802e79fb469c626de",
-  "notes": "修参考音频填不进占位：占位名含中文人名/称呼（小柒/奶奶/邻居/爷爷等）自动配拼音文件名，旧占位没存别名也能现算；同人物多段占位一并填同一条7秒版；「填入占位」对游离音频同样归位并报还缺名单。",
+  "version": "1.9.2",
+  "commit": "",
+  "notes": "修音频节点拖不动：音频改自定义播放条（播放钮/进度条/时间），卡身整块可拖；禁用节点内原生拖拽，拖图片/视频/音频不再拖出副本。",
   "files": [
     {
       "path": "main.js",
@@ -13,7 +13,7 @@
     },
     {
       "path": "package.json",
-      "sha256": "d3a0deb2d4af25af2a9f8c4d2076a7487c841fde4098518ff614223e1c4cdf10"
+      "sha256": "0b76cb4762bd3b5cb89998918c2b09164048fe7baa8e4eb47f807782c5c122a4"
     },
     {
       "path": "renderer/index.html",
@@ -21,11 +21,11 @@
     },
     {
       "path": "renderer/style.css",
-      "sha256": "f92c62cb885bea104da86da0d2f7af289a693da48c6ec5d82c3f9a42ed8fdcd8"
+      "sha256": "c32626be59c7bc1ffe56fd866319e577c182b2095b567cedfea31b540fae7bb4"
     },
     {
       "path": "renderer/app.js",
-      "sha256": "158b7b8d4f6069ebd5db994b1be2be236cf5266b67d8f8d38c298b8a829c72f4"
+      "sha256": "4a71b18e79f5345c90487cb88cf20ec58cb0fd3d2fad054331c349b515caaabb"
     }
   ]
 }

@@ -173,8 +173,10 @@ async function nodeEl(n) {
   let inner = '';
   if (n.kind === 'text') inner = `<textarea placeholder="输入文本…">${esc(n.body)}</textarea>`;
   else if (n.rel && n.kind === 'image') inner = `<img src="${await assetUrl(n.rel)}" draggable="false">`;
-  else if (n.rel && n.kind === 'video') inner = `<video src="${await assetUrl(n.rel)}" controls preload="metadata"></video>`;
-  else if (n.rel && n.kind === 'audio') inner = `<audio src="${await assetUrl(n.rel)}" controls preload="metadata"></audio>`;
+  else if (n.rel && n.kind === 'video') inner = `<video src="${await assetUrl(n.rel)}" controls preload="metadata" draggable="false"></video>`;
+  // 音频用自定义播放条：原生 controls 占满整卡且拖动会触发浏览器原生拖放（拖出副本），
+  // 自定义后只有播放钮/进度条是控件区，卡身其余位置都能拖节点。
+  else if (n.rel && n.kind === 'audio') inner = `<div class="audioPlayer"><button class="aPlay" title="播放/暂停">▶</button><input class="aSeek" type="range" min="0" max="1000" value="0" title="进度"><span class="aTime">0:00 / 0:00</span><audio src="${await assetUrl(n.rel)}" preload="metadata" draggable="false"></audio></div>`;
   else inner = `<div class="empty">把${KIND_LABEL[n.kind]}文件拖到这里<br>或拖进画布</div>`;
   el.innerHTML = `
     <div class="ntitle"><span>${{ text: 'T', image: '▦', video: '▶', audio: '∿' }[n.kind]}</span>
@@ -191,8 +193,8 @@ async function nodeEl(n) {
     if (!selIds.has(n.id)) select(n.id); else { selId = n.id; renderGenerator(); }
     el.style.zIndex = ++zTop;
     if (e.target.closest('button, textarea, input, select, .port')) return;
-    const media = e.target.closest('video, audio');
-    if (media && e.clientY > media.getBoundingClientRect().bottom - 44) return; // 播放控件区留给控件
+    const media = e.target.closest('video');
+    if (media && e.clientY > media.getBoundingClientRect().bottom - 44) return; // 视频底部播放控件区留给控件
     const sx = e.clientX, sy = e.clientY;
     const group = proj.nodes.filter(x => selIds.has(x.id)).map(x => ({ x, ox: x.x, oy: x.y }));
     let dragging = false;
@@ -237,6 +239,22 @@ async function nodeEl(n) {
       n.duration = media.duration; save(); renderGenerator();
     }
   });
+  // 禁用节点内原生 HTML5 拖拽：拖图片/视频/音频不许拖出副本，节点移动只走 pointer 拖动
+  el.addEventListener('dragstart', (e) => e.preventDefault());
+  // 自定义音频播放条接线
+  const aPlay = el.querySelector('.aPlay'), aSeek = el.querySelector('.aSeek'), aTime = el.querySelector('.aTime');
+  if (aPlay && media && media.tagName === 'AUDIO') {
+    const fmt = (s) => isFinite(s) ? Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0') : '0:00';
+    const sync = () => {
+      aPlay.textContent = media.paused ? '▶' : '⏸';
+      if (media.duration) aSeek.value = Math.round(media.currentTime / media.duration * 1000);
+      aTime.textContent = fmt(media.currentTime) + ' / ' + fmt(media.duration || 0);
+    };
+    aPlay.addEventListener('click', () => { media.paused ? media.play() : media.pause(); });
+    aSeek.addEventListener('input', () => { if (media.duration) media.currentTime = aSeek.value / 1000 * media.duration; });
+    for (const ev of ['play', 'pause', 'timeupdate', 'loadedmetadata', 'ended']) media.addEventListener(ev, sync);
+    sync();
+  }
   // 端口拖连线
   el.querySelector('.port.out').addEventListener('pointerdown', (e) => {
     e.stopPropagation();
