@@ -169,6 +169,17 @@
       <button data-copy="body">复制简介</button>
       <button id="tlPubCopyAll" class="primary">一键复制全部</button>
     </div>
+    <div id="tlCoverBar">
+      <span class="tlMusicTitle">🖼 封面</span>
+      <label><input id="tlCoverOn" type="checkbox"> 要封面（不勾不用）</label>
+      <label><input id="tlCoverAutoTitle" type="checkbox" checked> 用全套包封面字/标题</label>
+      <input id="tlCoverTitle" placeholder="封面标题（可改，留空=无字封面）" style="flex:1;min-width:200px">
+      <label>尺寸 <select id="tlCoverSize"><option value="1080x1440">竖版3:4</option><option value="1080x1920">竖版9:16</option><option value="1280x720">横版16:9</option></select></label>
+      <button id="tlCoverGen" class="primary">出4张候选</button>
+      <button id="tlCoverDownload" disabled>下载选中封面</button>
+      <span class="histTip">不同段首帧+不同标题排版，点一张选中；都不喜欢可不用</span>
+    </div>
+    <div id="tlCoverCands"></div>
     <div id="tlRows"></div>
     <div class="subjNew">
       <span>黑屏结尾</span>

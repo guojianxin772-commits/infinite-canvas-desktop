@@ -1,7 +1,7 @@
 {
-  "version": "1.15.0",
-  "commit": "91348654350448878c9ee8b126b8fb34d5bb05f0",
-  "notes": "环境音轨+发布文案+一键成片：环境音独立开关默认关，拖入或选音频节点、套垫底模板12%，预览与导出同步混入；发布文案导入全套包自动带出标题话题简介，可改字逐项复制或一键复制全部，不用就不复制；一键成片导出前列明字幕黄字转场音乐环境音各开关状态，每项可单独关。",
+  "version": "1.16.0",
+  "commit": "",
+  "notes": "封面候选：独立开关默认关，勾选后一键出4张候选（不同段首帧×顶部黄字/底部白字/左上大字/中部横幅四种排版），点选下载；可不用自动标题手动填、可留空无字封面、可整项不用；尺寸竖版3:4/9:16/横版可选。字幕黄字转场环境音一键成片发布文案均已在v1.14/v1.15，每项独立开关。",
   "files": [
     {
       "path": "main.js",
@@ -13,19 +13,19 @@
     },
     {
       "path": "package.json",
-      "sha256": "470250658feb19cea79eaa40b4a82090de2440e9a754e8f0ce1bc1ee6e347872"
+      "sha256": "e267359cea4bb32f00d3210f206e932c9ddea95c0ec4dd1a25b8f5e69377e7e6"
     },
     {
       "path": "renderer/index.html",
-      "sha256": "509d59a0a971d1222bccaa3783df894d691850392d9f75f00d961bb692bf80e4"
+      "sha256": "df87df2f646ec53272ce4e4f575bf16a03170823b1649341be7ccee97df26cbd"
     },
     {
       "path": "renderer/style.css",
-      "sha256": "58e3db5f896d3daaa3748d82c249436e27a195414eb32cbed8ebad3e5907e387"
+      "sha256": "843f23d4e0dd83d6e0ace83252acaefc10a7bfd9ee7e91459b95a6eec7f68626"
     },
     {
       "path": "renderer/app.js",
-      "sha256": "cc9e001849238f703b7d569e7ec4e7b23ea2eba6b4f94f07bbe7fbc3ab353a77"
+      "sha256": "6e6dbc98b552ce38fb0c89b162dca6d871b75fc2bc699796b55df3707f759bb4"
     }
   ]
 }

@@ -1887,6 +1887,14 @@ function renderTimeline() {
   if (document.activeElement !== $('#tlPubTitle')) $('#tlPubTitle').value = pub.title || '';
   if (document.activeElement !== $('#tlPubTopics')) $('#tlPubTopics').value = pub.topics || '';
   if (document.activeElement !== $('#tlPubBody')) $('#tlPubBody').value = pub.body || '';
+  const cov = cfg.cover || {};
+  $('#tlCoverOn').checked = !!cov.on;
+  $('#tlCoverAutoTitle').checked = cov.autoTitle !== false;
+  if (document.activeElement !== $('#tlCoverTitle')) {
+    const pubC = cfg.publish || {};
+    $('#tlCoverTitle').value = cov.title != null ? cov.title : (cov.autoTitle === false ? '' : (pubC.coverText || pubC.title || ''));
+  }
+  if (cov.size) $('#tlCoverSize').value = cov.size;
   const nodes = timelineNodes();
   const box = $('#tlRows');
   box.innerHTML = '';
@@ -2233,6 +2241,110 @@ function initTimeline() {
   });
   $('#tlPubCopyAll').onclick = () => copyText(
     [$('#tlPubTitle').value, $('#tlPubBody').value, $('#tlPubTopics').value].filter(x => x.trim()).join('\n\n'), '发布文案全部');
+  // 封面候选：独立开关默认关；4张=不同段首帧×不同标题排版，点选下载；可无字、可不用
+  let coverSel = -1;
+  const coverSave = () => {
+    const cfg = timelineCfg();
+    cfg.cover = { on: $('#tlCoverOn').checked, autoTitle: $('#tlCoverAutoTitle').checked,
+      title: $('#tlCoverTitle').value, size: $('#tlCoverSize').value };
+    save();
+  };
+  ['#tlCoverOn', '#tlCoverAutoTitle', '#tlCoverTitle', '#tlCoverSize'].forEach(id => $(id).addEventListener('input', coverSave));
+  $('#tlCoverAutoTitle').addEventListener('change', () => {
+    if ($('#tlCoverAutoTitle').checked) {
+      const pubC = timelineCfg().publish || {};
+      $('#tlCoverTitle').value = pubC.coverText || pubC.title || '';
+      coverSave();
+    }
+  });
+  function drawCover(ctx, W, H, img, title, layout) {
+    ctx.fillStyle = '#111'; ctx.fillRect(0, 0, W, H);
+    if (img) {
+      const sc = Math.max(W / img.naturalWidth, H / img.naturalHeight);
+      const dw = img.naturalWidth * sc, dh = img.naturalHeight * sc;
+      ctx.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
+    }
+    if (!title.trim()) return;
+    const font = (subStyleOf().fontCustom || subStyleOf().font || 'Microsoft YaHei');
+    const wrap = (text, maxW, size) => {
+      ctx.font = `bold ${size}px ${font}`;
+      const lines = []; let line = '';
+      for (const ch of text) {
+        if (ctx.measureText(line + ch).width > maxW && line) { lines.push(line); line = ch; }
+        else line += ch;
+      }
+      if (line) lines.push(line);
+      return lines;
+    };
+    let size = Math.round(W * 0.11);
+    let lines = wrap(title, W * 0.86, size);
+    while (lines.length > 3 && size > 36) { size -= 8; lines = wrap(title, W * 0.86, size); }
+    ctx.font = `bold ${size}px ${font}`;
+    ctx.textAlign = layout === 2 ? 'left' : 'center';
+    ctx.lineWidth = Math.max(6, size / 8); ctx.strokeStyle = '#000'; ctx.lineJoin = 'round';
+    const lh = size * 1.25;
+    let y;
+    if (layout === 0) { // 顶部黄字
+      const g = ctx.createLinearGradient(0, 0, 0, H * 0.42);
+      g.addColorStop(0, 'rgba(0,0,0,.72)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H * 0.42);
+      ctx.fillStyle = '#ffd83d'; y = H * 0.08 + size;
+    } else if (layout === 1) { // 底部白字
+      const g = ctx.createLinearGradient(0, H * 0.58, 0, H);
+      g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.78)');
+      ctx.fillStyle = g; ctx.fillRect(0, H * 0.58, W, H * 0.42);
+      ctx.fillStyle = '#fff'; y = H - H * 0.07 - lh * (lines.length - 1);
+    } else if (layout === 2) { // 左上竖排感大字左对齐
+      ctx.fillStyle = 'rgba(0,0,0,.45)'; ctx.fillRect(0, 0, W * 0.72, lh * lines.length + H * 0.1);
+      ctx.fillStyle = '#fff'; y = H * 0.07 + size;
+    } else { // 中部横幅
+      const bh = lh * lines.length + size * 0.7;
+      ctx.fillStyle = 'rgba(0,0,0,.62)'; ctx.fillRect(0, H / 2 - bh / 2, W, bh);
+      ctx.fillStyle = '#ffd83d'; y = H / 2 - lh * (lines.length - 1) / 2 + size * 0.35;
+    }
+    const x = layout === 2 ? W * 0.06 : W / 2;
+    lines.forEach((ln, i) => { ctx.strokeText(ln, x, y + i * lh); ctx.fillText(ln, x, y + i * lh); });
+    ctx.textAlign = 'left';
+  }
+  $('#tlCoverGen').onclick = async () => {
+    if (!$('#tlCoverOn').checked) { toast('封面开关没开：先勾「要封面」，不想要就不用管它'); return; }
+    const nodes = timelineNodes().filter(tlIncluded);
+    const pool = nodes.length ? nodes : batchNodes();
+    if (!pool.length) { toast('还没有段节点，先导入全套包'); return; }
+    const [W, H] = $('#tlCoverSize').value.split('x').map(Number);
+    const title = $('#tlCoverTitle').value;
+    // 4张候选取不同段：首段/中段/高潮段(倒数第二)/末段，去重补齐
+    const picks = [0, Math.floor(pool.length / 2), Math.max(0, pool.length - 2), pool.length - 1];
+    const box = $('#tlCoverCands'); box.innerHTML = ''; coverSel = -1;
+    $('#tlCoverDownload').disabled = true;
+    const layoutNames = ['顶部黄字', '底部白字', '左上大字', '中部横幅'];
+    for (let i = 0; i < 4; i++) {
+      const n = pool[picks[i] % pool.length];
+      const img = await firstFrameImage(n);
+      const wrapEl = document.createElement('div');
+      wrapEl.className = 'coverCand';
+      const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+      drawCover(cv.getContext('2d'), W, H, img, title, i);
+      wrapEl.appendChild(cv);
+      const cap = document.createElement('div');
+      cap.textContent = `候选${i + 1} · ${n.title}首帧 · ${layoutNames[i]}${img ? '' : '（无首帧图）'}`;
+      wrapEl.appendChild(cap);
+      wrapEl.onclick = () => {
+        coverSel = i;
+        box.querySelectorAll('.coverCand').forEach((el, j) => el.classList.toggle('sel', j === i));
+        $('#tlCoverDownload').disabled = false;
+      };
+      box.appendChild(wrapEl);
+    }
+    toast('4张封面候选已出，点一张选中再下载；都不喜欢可不用封面');
+  };
+  $('#tlCoverDownload').onclick = async () => {
+    const cvs = document.querySelectorAll('#tlCoverCands canvas');
+    if (coverSel < 0 || !cvs[coverSel]) { toast('先点一张候选封面选中'); return; }
+    const saved = await window.api.saveDataUrl({ dataUrl: cvs[coverSel].toDataURL('image/png'), projectId: proj.id, nodeId: 'cover', suffix: '-c' + (coverSel + 1) });
+    const r = await window.api.saveAs({ rel: saved.rel, title: '封面候选' + (coverSel + 1), projectId: proj.id, projectName: proj.name });
+    if (!r.canceled) toast('封面已下载到 ' + r.path);
+  };
   $('#tlMixExport').onclick = () => tlExportFinal($('#tlMixExport'), '混音 MP4');
   $('#tlOneClick').onclick = () => tlExportFinal($('#tlOneClick'), '成品 MP4');
 }
