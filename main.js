@@ -1328,7 +1328,7 @@ function pruneUnlinkedLoadNodes(prompt) {
     if ((node.class_type === 'LoadImage' || node.class_type === 'LoadAudio') && !referenced.has(id)) { delete prompt[id]; pruned++; }
   return pruned;
 }
-function injectH3(prompt, { promptText, seconds, ratio, imageNames, audioNames }) {
+function injectH3(prompt, { promptText, seconds, ratio, imageNames, audioNames, objectInfo = {} }) {
   const condIds = Object.keys(prompt).filter(id => prompt[id].class_type === 'MiniMaxH3AudioConditioningT8');
   if (!condIds.length) throw new Error('工作流里没有 MiniMaxH3AudioConditioningT8 节点，不是预期的 H3 工作流，已停提交。');
   let nextId = Math.max(900000, ...Object.keys(prompt).map(Number)) + 1;
@@ -1339,13 +1339,72 @@ function injectH3(prompt, { promptText, seconds, ratio, imageNames, audioNames }
   const area = (id) => { const i = prompt[id].inputs; return (typeof i.width === 'number' && typeof i.height === 'number') ? i.width * i.height : Infinity; };
   const rank = (id) => { const t = prompt[id]._meta?.title || ''; return /一采|stage\s*1/i.test(t) ? 0 : /二采|stage\s*2/i.test(t) ? 2 : 1; };
   const baseId = [...condIds].sort((a, b) => rank(a) - rank(b) || area(a) - area(b))[0];
+  // 宽高方向按比例纠正（v1.19.1 真机实证）：高清 Conditioning 模板 640x1120 竖屏、
+  // learned latent 1120x640 横屏，shape 转置生成中失败。旧代码只在 width/height
+  // 是数字时比较交换；连线到 Primitive/手动尺寸/upscaler 输出时是数组，比较不成立。
+  // 现解析连线后的实际数值，方向与比例不符就交换 width/height 入口本身
+  // （数字、Primitive 连线、upscaler 输出连线三种形态都成立），并连带纠正
+  // 上游手动尺寸节点自身的宽高（报错原话：不要维护第二套手动尺寸）。
+  const [ra, rb] = String(ratio || '16:9').split(':').map(Number);
+  const wantLandscape = ra > rb, wantPortrait = rb > ra;
+  const numVal = (v) => {
+    if (typeof v === 'number') return v;
+    if (Array.isArray(v)) {
+      const src = prompt[String(v[0])];
+      if (src && /^Primitive(Int|Float)$/.test(src.class_type) && typeof src.inputs?.value === 'number')
+        return src.inputs.value;
+    }
+    return null;
+  };
+  const dimsOf = (inp) => ({ w: numVal(inp?.width), h: numVal(inp?.height) });
+  const mismatched = ({ w, h }) => w != null && h != null && w !== h &&
+    ((wantLandscape && h > w) || (wantPortrait && w > h));
+  const swappedNodes = new Set();
+  const fixPair = (inp) => {
+    if (!inp || !('width' in inp) || !('height' in inp)) return false;
+    if (!mismatched(dimsOf(inp))) return false;
+    [inp.width, inp.height] = [inp.height, inp.width];
+    return true;
+  };
+  // 上游手动尺寸/upscaler/latent 节点：数字宽高方向不符先纠正，
+  // 这样 Conditioning 连它的 width/height 输出时拿到的是对的方向。
+  for (const [id, node] of Object.entries(prompt)) {
+    if (condIds.includes(id)) continue;
+    if (/conditioning|latent|upscal|resize|size/i.test(node.class_type || '') && fixPair(node.inputs))
+      swappedNodes.add(id);
+  }
+  for (const id of condIds) {
+    const inp = prompt[id].inputs;
+    // width/height 连到同一上游节点但接反了输出口（width 接 height 口）：交换连线，
+    // 等于按报错要求把 upscaler 的 width/height 输出直连对位。
+    if (Array.isArray(inp.width) && Array.isArray(inp.height) && String(inp.width[0]) === String(inp.height[0])) {
+      const src = prompt[String(inp.width[0])];
+      const names = objectInfo[src?.class_type]?.output_name || [];
+      const wn = String(names[inp.width[1]] || ''), hn = String(names[inp.height[1]] || '');
+      if (/height/i.test(wn) && /width/i.test(hn)) { [inp.width, inp.height] = [inp.height, inp.width]; swappedNodes.add(id); }
+      // 上游是手动尺寸节点且还没纠正过（类名不在上面名单里）：纠正它本身
+      else if (src && !swappedNodes.has(String(inp.width[0])) && fixPair(src.inputs)) swappedNodes.add(String(inp.width[0]));
+    }
+    if (fixPair(inp)) swappedNodes.add(id);
+  }
+  // 两颗 Conditioning 尺寸互为转置时与一采对齐到完全一致（shape 必须 identical）
+  const baseDims = dimsOf(prompt[baseId].inputs);
+  if (baseDims.w != null && baseDims.h != null) {
+    for (const id of condIds) {
+      if (id === baseId) continue;
+      const d = dimsOf(prompt[id].inputs);
+      if (d.w === baseDims.h && d.h === baseDims.w && d.w !== d.h) {
+        const inp = prompt[id].inputs;
+        [inp.width, inp.height] = [inp.height, inp.width];
+        swappedNodes.add(id);
+      }
+    }
+  }
   for (const id of condIds) {
     const inp = prompt[id].inputs;
     inp.prompt = promptText;
     inp.length = frames;
     if ('strict_prompt_tags' in inp) inp.strict_prompt_tags = true;
-    if (ratio === '9:16' && inp.width > inp.height) [inp.width, inp.height] = [inp.height, inp.width];
-    if (ratio === '16:9' && inp.height > inp.width) [inp.width, inp.height] = [inp.height, inp.width];
     // 清旧参考槽：只清带编号的槽位。ref_image_size 这类参数名不是槽位，
     // 旧正则 /^ref_(image|audio|video)(_|$)/ 把它误删，真机报 required_input_missing（v1.19.0 G01 实证）
     for (const k of Object.keys(inp))
@@ -1358,7 +1417,7 @@ function injectH3(prompt, { promptText, seconds, ratio, imageNames, audioNames }
   }
   if (imgNodeIds.length) prompt[baseId].inputs.first_frame = [imgNodeIds[0], 0];
   const pruned = pruneUnlinkedLoadNodes(prompt);
-  return { condIds, frames, baseId, pruned };
+  return { condIds, frames, baseId, pruned, swappedNodes: [...swappedNodes], condDims: Object.fromEntries(condIds.map(id => [id, dimsOf(prompt[id].inputs)])) };
 }
 async function comfyUpload(absPath, label) {
   const buf = fs.readFileSync(absPath);
@@ -1566,7 +1625,7 @@ ipcMain.handle('autodl:generate', async (e, job) => {
   const classes = [...(wf.nodes || []).map(n => n.type), 'LoadImage', 'LoadAudio'];
   const objectInfo = await fetchObjectInfo(classes);
   const { prompt, warnings } = convertWorkflow(wf, objectInfo);
-  const { frames } = injectH3(prompt, { promptText: job.prompt, seconds: job.seconds, ratio: job.ratio, imageNames, audioNames });
+  const { frames } = injectH3(prompt, { promptText: job.prompt, seconds: job.seconds, ratio: job.ratio, imageNames, audioNames, objectInfo });
   fillRequiredDefaults(prompt, objectInfo, warnings);
   if (process.env.CANVAS_DEBUG_PROMPT) fs.writeFileSync(process.env.CANVAS_DEBUG_PROMPT, JSON.stringify({ prompt, warnings, frames }, null, 2));
   send('提交到机器队列…');

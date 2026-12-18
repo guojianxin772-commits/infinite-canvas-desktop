@@ -1,11 +1,11 @@
 {
-  "version": "1.19.1",
-  "commit": "4e7ed0fefaa1508e0ab924bba77a12dc60d38928",
-  "notes": "紧急修复机器H3真机400：清旧参考槽正则误删ref_image_size参数，两颗Conditioning节点都受影响；现只清带编号槽位，并加提交前全工作流必填兜底（缺失按object_info默认值补、连线必填缺失停提交报错）。升级后完全退出画布再打开，只重试G01一段验证。",
+  "version": "1.19.2",
+  "commit": "",
+  "notes": "紧急修复机器H3宽高转置：高清Conditioning模板640x1120竖屏与learned latent 1120x640横屏shape不一致。宽高连线到Primitive/手动尺寸/upscaler输出时旧代码不交换，现解析实际数值按比例方向纠正、接反输出口交换连线、两颗Conditioning对齐。升级后完全退出画布再打开，只重试G01一段验证。",
   "files": [
     {
       "path": "main.js",
-      "sha256": "f7d22d355c561a351a5023f6f6070aa49db0b22361b49583546518c045d75248"
+      "sha256": "d0aee75ca5be69c9369c87524e9a2f24d313f81e840d2766f81d9ad9e3fc39e6"
     },
     {
       "path": "preload.js",
@@ -13,7 +13,7 @@
     },
     {
       "path": "package.json",
-      "sha256": "31ab55bdeb41c1d7220069fd3778de6ae436d213e0358d87aa25b36f384f3b38"
+      "sha256": "91f2fd925c7f20c181c87544d7de38184927a91b34651d5f8c61e67b3f0aed53"
     },
     {
       "path": "renderer/index.html",
