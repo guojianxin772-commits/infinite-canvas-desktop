@@ -853,7 +853,10 @@ ipcMain.handle('zzai:generate', async (e, job) => {
       throw new Error('ZZAI 生成失败：' + msg);
     }
     const el = Math.floor((Date.now() - startedAt) / 1000);
-    send(`生成中… 已用 ${Math.floor(el / 60)}分${String(el % 60).padStart(2, '0')}秒`);
+    // 真真若返回真实进度字段才显示百分比，没有就不编
+    const rawPct = d.progress ?? d.percent ?? d.percentage ?? d.metadata?.progress;
+    const pct = typeof rawPct === 'number' && rawPct >= 0 ? Math.min(100, Math.round(rawPct <= 1 ? rawPct * 100 : rawPct)) : null;
+    send(`生成中… 已用 ${Math.floor(el / 60)}分${String(el % 60).padStart(2, '0')}秒${pct != null ? ' · 进度 ' + pct + '%' : ''}${status && status !== 'IN_PROGRESS' ? ' · 状态 ' + status : ''}`);
   }
   const err = new Error('生成超过 15 分钟未完成（任务号 ' + taskId + '），可点「重新查询」再查一次。'); err.taskId = taskId; throw err;
 });
@@ -1459,8 +1462,17 @@ async function comfyWaitResult(promptId, send, startedAt, timeoutMs = 30 * 60 * 
       }
     }
     const el = Math.floor((Date.now() - startedAt) / 1000);
+    // 查本发在 ComfyUI 队列的真实位置：排队前面几发 / 已在跑。无百分比数据不编。
     let qNote = '';
-    try { const q = await comfyQueueInfo(); if (q.pending) qNote = `，队列还有 ${q.pending} 发排队`; } catch {}
+    try {
+      const q = await comfyJson('/queue', {}, 15000);
+      const run = q.queue_running || [], pen = q.queue_pending || [];
+      const inRun = run.some(x => Array.isArray(x) && x[1] === promptId);
+      const penIdx = pen.findIndex(x => Array.isArray(x) && x[1] === promptId);
+      if (penIdx >= 0) qNote = `，机器排队中（前面 ${run.length + penIdx} 发）`;
+      else if (inRun) qNote = '，机器正在跑本发' + (pen.length ? `（后面还有 ${pen.length} 发排队）` : '');
+      else if (pen.length) qNote = `，队列还有 ${pen.length} 发排队`;
+    } catch {}
     send(`${label}… 已用 ${Math.floor(el / 60)}分${String(el % 60).padStart(2, '0')}秒${qNote}`);
   }
   const err = new Error(`${label.replace(/中$/, '')}超过 ${timeoutMs / 60000} 分钟未完成（任务号 ${promptId}），可点「重新查询」再查一次。机器还在计费，查完记得关机。`);

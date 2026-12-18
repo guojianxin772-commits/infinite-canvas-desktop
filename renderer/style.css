@@ -289,3 +289,20 @@ select,input,textarea{background:#1a1a1a;color:#f2f2f2;border:1px solid #333;bor
 .tailBtn{color:#7dd8ff}
 
 #askTitle{white-space:pre-line;max-height:50vh;overflow-y:auto}
+
+/* 正在生成任务面板 v1.20.0 */
+#taskBtn.busy{background:#7a4d00;color:#ffd88a;border-color:#b97e10}
+#taskPanel{position:fixed;top:52px;right:12px;width:460px;max-width:92vw;max-height:70vh;overflow:auto;background:#1e1e22;border:1px solid #444;border-radius:10px;z-index:300;padding:10px 12px;box-shadow:0 8px 30px rgba(0,0,0,.5)}
+.taskHead{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.taskHead #taskSummary{color:#aaa;font-size:12px}
+.taskRow{padding:7px 8px;border:1px solid #38383e;border-radius:8px;margin-bottom:6px;cursor:pointer;font-size:13px}
+.taskRow:hover{border-color:#777}
+.taskRow .tMeta{color:#aaa;font-size:12px;margin-top:2px;word-break:break-all}
+.taskRow.running{border-color:#b97e10}.taskRow.queued{opacity:.75}
+.taskRow.done{border-color:#2e6b34}.taskRow.failed{border-color:#8a3333}
+.taskBadge{font-size:11px;padding:1px 6px;border-radius:8px;background:#333;margin-right:6px}
+.taskRow.running .taskBadge{background:#7a4d00;color:#ffd88a}
+.taskRow.done .taskBadge{background:#1d4423;color:#9fe8a8}
+.taskRow.failed .taskBadge{background:#552222;color:#ffb3b3}
+.taskBar{height:5px;background:#333;border-radius:3px;margin-top:5px;overflow:hidden}
+.taskBar i{display:block;height:100%;background:#e8a020}

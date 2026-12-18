@@ -21,6 +21,7 @@
   <button id="reviewBtn" title="成片抽帧查时长/音轨/静音/台词，字幕与POV看抽帧人工判">审片</button>
   <input id="importPackFiles" type="file" multiple accept=".md,.markdown,image/*,audio/*" class="hidden">
   <span class="spacer"></span>
+  <button id="taskBtn" title="正在生成的任务：哪段、通道、已耗时、阶段，点开看全部">任务</button>
   <span id="machineBox" title="AutoDL 纯算力机器（¥1.88/小时，开机才计费）">
     <span id="machineDot" class="mdot gray"></span><span id="machineText">机器：未查</span>
     <button id="machinePowerBtn">开机</button>
@@ -29,6 +30,10 @@
   <span id="versionLabel"></span>
   <button id="updateBtn">检查更新</button>
   <button id="settingsBtn">⚙ 设置</button>
+</div>
+<div id="taskPanel" class="hidden">
+  <div class="taskHead"><b>生成任务</b><span id="taskSummary"></span><span class="spacer"></span><button id="taskClear">清已结束</button><button id="taskClose">关闭</button></div>
+  <div id="taskRows"></div>
 </div>
 <div id="toolbar">
   <button data-add="text" title="文本">T<span>文本</span></button>
@@ -300,6 +305,7 @@
       <label><input type="checkbox" class="featSwitch" data-feat="tailFrame" checked> 尾帧串镜</label>
       <label><input type="checkbox" class="featSwitch" data-feat="budgetGate" checked> 预算闸</label>
       <label><input type="checkbox" class="featSwitch" data-feat="skillWork" checked> 技能包真干活</label>
+      <label><input type="checkbox" class="featSwitch" data-feat="taskPanel" checked> 正在生成任务面板</label>
     </div>
     <label>下载自动编号（每个故事独立计数，文件名「故事名-节点名-编号」）</label>
     <div id="dlCounterList"></div>

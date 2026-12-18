@@ -1,11 +1,11 @@
 {
-  "version": "1.19.2",
+  "version": "1.20.0",
   "commit": "9ec82c470675be7df441e9d05ee46d1624fa2895",
-  "notes": "紧急修复机器H3宽高转置：高清Conditioning模板640x1120竖屏与learned latent 1120x640横屏shape不一致。宽高连线到Primitive/手动尺寸/upscaler输出时旧代码不交换，现解析实际数值按比例方向纠正、接反输出口交换连线、两颗Conditioning对齐。升级后完全退出画布再打开，只重试G01一段验证。",
+  "notes": "新增正在生成任务面板：顶栏常驻显示生成中几段、哪段、已耗时，点开看全部进行中/排队/刚完成/失败，含通道与阶段（机器查ComfyUI队列位置、真真有真实进度才显示百分比），点行定位节点；批量逐段实时更新。设置里可关。升级后完全退出画布再打开。",
   "files": [
     {
       "path": "main.js",
-      "sha256": "d0aee75ca5be69c9369c87524e9a2f24d313f81e840d2766f81d9ad9e3fc39e6"
+      "sha256": "f2f1f997821ed94e226f917615f6d654efad387d1d83ef98db0267a859cd57ce"
     },
     {
       "path": "preload.js",
@@ -13,19 +13,19 @@
     },
     {
       "path": "package.json",
-      "sha256": "91f2fd925c7f20c181c87544d7de38184927a91b34651d5f8c61e67b3f0aed53"
+      "sha256": "54c35b810f93e968172c1f13da1d71b9d3bf19d11fe6ee670bb837225cfac237"
     },
     {
       "path": "renderer/index.html",
-      "sha256": "826948c7630317b5be36dad71188b30a6bbc785f13955c1b7efcc344f5b69c14"
+      "sha256": "1940f44828d35bfbb00524fa3d38f28f570357d523fe228f780e6a7f5d09a055"
     },
     {
       "path": "renderer/style.css",
-      "sha256": "32524d5e09e74e43df6943fd9de208cb715fc55750c9385cb7a15dfd25630c3d"
+      "sha256": "3b18bd1c42f54125486bb791341eda0a27cb87aa4296821c1341a5c24216f79e"
     },
     {
       "path": "renderer/app.js",
-      "sha256": "b031ad2760a302541dc73df2c0ccd64fedd2358ca85ee48f1e3ba74158306599"
+      "sha256": "866efde9bb5a0b0cc5fff132691b68aa8e84f283660ef83f2e768327c9592dc1"
     }
   ]
 }

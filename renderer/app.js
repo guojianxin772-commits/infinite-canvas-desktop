@@ -25,6 +25,71 @@ const modelOf = (n) => MODELS[n.model] || MODELS.wenxi;
 // budgetGate 预算闸 / skillWork 技能包真干活。设置里逐项可关。
 function featOn(key) { try { return prefs()['feat_' + key] !== false; } catch { return true; } }
 
+// ---- 正在生成任务登记表（v1.20.0）：顶栏常驻指示+任务面板 ----
+// 状态只来自真实生成流程与 gen:progress 回报；百分比只在回报里带真实进度时显示，不编。
+const genTasks = new Map(); // nodeId -> {nodeId,title,projectId,channel,status,stage,percent,startedAt,endedAt}
+const fmtTaskElapsed = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return Math.floor(s / 60) + '分' + String(s % 60).padStart(2, '0') + '秒'; };
+function taskUpsert(n, channel, status, stage) {
+  if (!n) return;
+  const old = genTasks.get(n.id);
+  genTasks.set(n.id, { nodeId: n.id, title: n.title || '未命名', projectId: proj ? proj.id : '',
+    channel: channel || (old && old.channel) || '', status, stage: stage || (old && old.stage) || '',
+    percent: old && status === 'running' ? old.percent : null,
+    startedAt: status === 'running' && old && old.status === 'queued' ? Date.now() : (old && old.status !== 'done' && old.status !== 'failed' ? old.startedAt : Date.now()),
+    endedAt: 0 });
+  renderTasks();
+}
+const taskQueue = (n, channel) => taskUpsert(n, channel, 'queued', '排队等待');
+const taskStart = (n, channel) => taskUpsert(n, channel, 'running', '提交中…');
+function taskFinish(n, ok, msg) {
+  if (!n || !genTasks.has(n.id)) return;
+  const t = genTasks.get(n.id);
+  t.status = ok ? 'done' : 'failed'; t.stage = msg || (ok ? '完成' : '失败'); t.endedAt = Date.now(); t.percent = ok ? 100 : t.percent;
+  // 只留最近 20 条已结束
+  const ended = [...genTasks.values()].filter(x => x.status === 'done' || x.status === 'failed').sort((x, y) => y.endedAt - x.endedAt);
+  ended.slice(20).forEach(x => genTasks.delete(x.nodeId));
+  renderTasks();
+}
+function renderTasks() {
+  const btn = document.getElementById('taskBtn'); if (!btn) return;
+  const on = featOn('taskPanel');
+  btn.style.display = on ? '' : 'none';
+  const panel = document.getElementById('taskPanel');
+  if (!on) { if (panel) panel.classList.add('hidden'); return; }
+  const all = [...genTasks.values()];
+  const running = all.filter(t => t.status === 'running'), queued = all.filter(t => t.status === 'queued');
+  btn.classList.toggle('busy', running.length + queued.length > 0);
+  btn.textContent = running.length || queued.length
+    ? `⏳ 生成中 ${running.length} 段${queued.length ? ' · 排队 ' + queued.length : ''}${running[0] ? ' · ' + running[0].title + ' ' + fmtTaskElapsed(Date.now() - running[0].startedAt) : ''}`
+    : '任务';
+  if (!panel || panel.classList.contains('hidden')) return;
+  const done = all.filter(t => t.status === 'done').length, failed = all.filter(t => t.status === 'failed').length;
+  document.getElementById('taskSummary').textContent = `进行中 ${running.length} · 排队 ${queued.length} · 刚完成 ${done} · 失败 ${failed}`;
+  const order = { running: 0, queued: 1, failed: 2, done: 3 };
+  const rows = all.sort((x, y) => order[x.status] - order[y.status] || (y.endedAt || y.startedAt) - (x.endedAt || x.startedAt));
+  const box = document.getElementById('taskRows');
+  box.innerHTML = rows.length ? '' : '<div class="histEmpty">还没有生成任务。点任意一段「生成」或批量生成，这里实时显示。</div>';
+  const badge = { running: '生成中', queued: '排队', done: '完成', failed: '失败' };
+  for (const t of rows) {
+    const row = document.createElement('div');
+    row.className = 'taskRow ' + t.status; row.title = '点此定位到节点';
+    const elapsed = fmtTaskElapsed((t.endedAt || Date.now()) - t.startedAt);
+    row.innerHTML = `<span class="taskBadge">${badge[t.status]}</span><b>${esc(t.title)}</b> <span style="color:#aaa">${esc(t.channel)}</span>` +
+      `<div class="tMeta">${t.status === 'queued' ? '排队等待 · 已等 ' + elapsed : '已耗时 ' + elapsed}${t.percent != null && t.status === 'running' ? ' · 进度 ' + t.percent + '%' : ''}${t.stage ? ' · ' + esc(t.stage) : ''}</div>` +
+      (t.percent != null && t.status === 'running' ? `<div class="taskBar"><i style="width:${t.percent}%"></i></div>` : '');
+    row.addEventListener('click', () => {
+      panel.classList.add('hidden');
+      if (t.projectId && proj && t.projectId !== proj.id) {
+        const p = data.projects.find(x => x.id === t.projectId);
+        if (p) { proj = p; data.activeId = p.id; selId = null; selIds = new Set(); save(); render(); }
+      }
+      const n = nodeById(t.nodeId); if (n) focusNode(n); else toast('节点已不在当前画布');
+    });
+    box.appendChild(row);
+  }
+}
+setInterval(renderTasks, 1000);
+
 function toast(msg, ms = 4200) {
   const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden');
   clearTimeout(t._h); t._h = setTimeout(() => t.classList.add('hidden'), ms);
@@ -680,7 +745,7 @@ async function manualUpscale(n, h, ver, target) {
     return;
   }
   if (!(await askConfirm(`把第${ver}版超分到 ${target}？走机器 SeedVR2 放大（¥1.88/小时开机费，约几分钟），超清版存为新一版，原版保留可对比。`))) return;
-  n.generating = true; n.status = `超分放大到 ${target}：提交中…`; save(); render(); renderHistory();
+  n.generating = true; n.status = `超分放大到 ${target}：提交中…`; taskStart(n, '机器超清' + target); save(); render(); renderHistory();
   try {
     const r = await window.api.autodlUpscale({ nodeId: n.id, projectId: proj.id, rel: h.rel, target, ratio: n.ratio || '16:9' });
     const label = `超清${target}·源第${ver}版`;
@@ -688,8 +753,9 @@ async function manualUpscale(n, h, ver, target) {
     recordLedger(n, 'success', r.usage, r.taskId, '', { model: 'autodl', estimate: 0, resolution: target, nodeTitle: n.title + '（手动' + label + '）' });
     if (r.usage) n.lastUsage = r.usage;
     delete assetCache[n.rel];
+    taskFinish(n, true, '完成');
     toast(`超分完成，${label} 已存为第 ${n.history[n.history.length - 1].ver} 版并切为当前版，原版在历史里可对比${r.usage?.amount != null ? `，机器时长约 ¥${r.usage.amount}` : ''}`, 9000);
-  } catch (e) {
+  } catch (e) { taskFinish(n, false, '失败：' + (e.message || e));
     recordLedger(n, 'failed', null, '', e.message, { model: 'autodl', estimate: 0, resolution: target, nodeTitle: n.title + `（手动超清${target}·源第${ver}版）` });
     toast(`超分失败（原版已保留）：${e.message || e}`, 12000);
   } finally {
@@ -942,7 +1008,7 @@ async function doImageGenerate() {
   const n = nodeById(selId);
   if (!n || n.kind !== 'image' || n.generating) return;
   const mode = n.imgMode || 't2i';
-  n.generating = true; n.status = '提交中…'; save(); render();
+  n.generating = true; n.status = '提交中…'; taskStart(n, '机器 Qwen 生图'); save(); render();
   try {
     let images = refsOf(n).filter(r => r.kind === 'image' && r.rel).map(r => r.rel);
     let prompt = n.prompt;
@@ -959,8 +1025,9 @@ async function doImageGenerate() {
     addHistory(n, r.rel, { taskId: r.taskId, label: mode === 'outpaint' ? '扩图' : mode === 'edit' ? '参考编辑' : '文生图' });
     recordLedger(n, 'success', r.usage, r.taskId, '', { model: 'autodl-qwen', estimate: 0, resolution: (n.imgSize || '1536') + 'px' });
     delete assetCache[n.rel];
+    taskFinish(n, true, '完成');
     toast(`图片已生成，存为第 ${n.history[n.history.length - 1].ver} 版（历史里可对比）`);
-  } catch (e) {
+  } catch (e) { taskFinish(n, false, '失败：' + (e.message || e));
     n.status = '';
     recordLedger(n, 'failed', null, '', e.message, { model: 'autodl-qwen', estimate: 0 });
     toast(e.message || String(e), 9000);
@@ -1003,15 +1070,16 @@ async function doFishGenerate() {
   const n = nodeById(selId);
   if (!n || n.kind !== 'audio' || n.generating) return;
   const ref = refsOf(n).find(r => r.kind === 'audio' && r.rel);
-  n.generating = true; n.status = '提交中…'; save(); render();
+  n.generating = true; n.status = '提交中…'; taskStart(n, '机器 Fish 配音'); save(); render();
   try {
     const r = await window.api.autodlFishGenerate({ nodeId: n.id, projectId: proj.id, text: n.prompt, refAudio: ref ? ref.rel : '' });
     n.taskId = r.taskId; n.status = ''; if (r.usage) n.lastUsage = r.usage;
     addHistory(n, r.rel, { taskId: r.taskId, label: 'Fish配音' });
     recordLedger(n, 'success', r.usage, r.taskId, '', { model: 'autodl-fish', estimate: 0, resolution: '' });
     delete assetCache[n.rel];
+    taskFinish(n, true, '完成');
     toast(`配音已生成，存为第 ${n.history[n.history.length - 1].ver} 版，可试听下载，或点「设为参考声」挂到视频节点`);
-  } catch (e) {
+  } catch (e) { taskFinish(n, false, '失败：' + (e.message || e));
     n.status = '';
     recordLedger(n, 'failed', null, '', e.message, { model: 'autodl-fish', estimate: 0 });
     toast(e.message || String(e), 9000);
@@ -1058,8 +1126,8 @@ async function generateNode(n, opts = {}) {
   if (n.generating) throw new Error('这一段正在生成中');
   const refs = refsOf(n);
   const pf = preflight(n, refs);
-  if (pf.errs.length && !opts.force) throw new Error(pf.errs[0]);
-  n.generating = true; n.status = '提交中…'; save(); render();
+  if (pf.errs.length && !opts.force) { taskFinish(n, false, '预检毙：' + pf.errs[0]); throw new Error(pf.errs[0]); }
+  n.generating = true; n.status = '提交中…'; taskStart(n, modelOf(n).label + (n.model === 'autodl' && n.upscale && n.upscale !== 'off' ? ' + 超清' + n.upscale : '')); save(); render();
   try {
     const job = {
       nodeId: n.id, projectId: proj.id, prompt: n.prompt, seconds: n.seconds,
@@ -1079,9 +1147,11 @@ async function generateNode(n, opts = {}) {
       recordLedger(n, 'failed', null, '', r.upscaleError, { nodeTitle: n.title + '（超清' + (n.upscale || '') + '）', resolution: n.upscale });
     }
     delete assetCache[n.rel];
+    taskFinish(n, true, r.upscaleError ? '完成（超清失败，原版保留）' : '完成');
     return r;
   } catch (e) {
     n.status = '';
+    taskFinish(n, false, '失败：' + (e.message || e));
     const mTask = /任务号\s*([A-Za-z0-9_-]+)/.exec(e.message || '');
     if (mTask && /分钟未完成|超时/.test(e.message)) { n.pendingTaskId = mTask[1]; n.pendingModel = n.model; }
     recordLedger(n, 'failed', null, mTask ? mTask[1] : '', e.message);
@@ -1129,6 +1199,13 @@ async function doRequery() {
 }
 
 window.api.onProgress(({ nodeId, msg }) => {
+  const t = genTasks.get(nodeId);
+  if (t && t.status === 'running') {
+    t.stage = msg;
+    const pm = /(\d{1,3})\s*%/.exec(msg || '');
+    if (pm) t.percent = Math.min(100, +pm[1]);
+    renderTasks();
+  }
   const n = nodeById(nodeId);
   if (n && n.generating) { n.status = msg; if (nodeById(selId) === n) { $('#genStatus').textContent = msg; const s = $('#genImgStatus'); if (s) s.textContent = msg; const s2 = $('#genAudioStatus'); if (s2) s2.textContent = msg; } if (histNodeId === nodeId) $('#histTitle').textContent = `生成历史 · ${n.title}（共 ${n.history.length} 版）· ${msg}`; render(); }
 });
@@ -1567,10 +1644,11 @@ async function runBatch(list, isRetry = false, opts = {}) {
     : `批量生成 ${list.length} 段？通道 ${MODELS[model].label}${model === 'autodl' ? '（¥1.88/小时开机费，粗估约 ¥' + total.toFixed(2) + '，段秒数×3折算' + ($('#batchUpscale').value !== 'off' ? '，每段生成后超清 ' + $('#batchUpscale').value : '') + '）' : `，总预估约 ¥${total.toFixed(2)}`}。逐段排队跑，失败段可单独重试。${forceSegs.length ? '\n⚠ 含预检毙项强制跑 ' + forceSegs.length + ' 段：' + forceSegs.map(n => n.title).join('、') : ''}`);
   if (!ok) { renderBatch(); return; }
   batch.running = true; batch.stop = false;
+  list.forEach(n => taskQueue(n, MODELS[model].label));
   renderBatch();
   let done = 0, failed = 0;
   for (const n of list) {
-    if (batch.stop) { batch.rows.set(n.id, { ...batch.rows.get(n.id), status: '', msg: '已停止，未跑' }); continue; }
+    if (batch.stop) { batch.rows.set(n.id, { ...batch.rows.get(n.id), status: '', msg: '已停止，未跑' }); taskFinish(n, false, '已停止，未跑'); continue; }
     batch.rows.set(n.id, { ...batch.rows.get(n.id), status: 'running', msg: '生成中…' });
     renderBatch();
     try {
@@ -1590,6 +1668,10 @@ async function runBatch(list, isRetry = false, opts = {}) {
 }
 function initBatch() {
   $('#batchBtn').onclick = openBatch;
+  const tb = $('#taskBtn');
+  if (tb) tb.onclick = () => { const p = $('#taskPanel'); p.classList.toggle('hidden'); renderTasks(); };
+  const tc = $('#taskClose'); if (tc) tc.onclick = () => $('#taskPanel').classList.add('hidden');
+  const tcl = $('#taskClear'); if (tcl) tcl.onclick = () => { [...genTasks.values()].filter(t => t.status === 'done' || t.status === 'failed').forEach(t => genTasks.delete(t.nodeId)); renderTasks(); };
   $('#batchClose').onclick = () => $('#batchPanel').classList.add('hidden');
   $('#batchPanel').addEventListener('pointerdown', (e) => { if (e.target.id === 'batchPanel') $('#batchPanel').classList.add('hidden'); });
   $('#batchModel').addEventListener('change', () => {
@@ -3594,6 +3676,7 @@ function initSkillPack() {
 // ---- v1.19.0 五项：预检总闸 / 成片审片 / 尾帧串镜 / 预算闸 / 技能真干活 ----
 function applyFeatVisibility() {
 const map = { gateBtn: 'preflightGate', reviewBtn: 'review'};
+renderTasks();
 for (const [id, key] of Object.entries(map)) {
 const el = document.getElementById(id);
 if (el) el.style.display = featOn(key)? '': 'none';
