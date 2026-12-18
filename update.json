@@ -1,7 +1,7 @@
 {
-  "version": "1.17.1",
-  "commit": "7684d8576b01c2226936f9fc443d46ea6d5f2471",
-  "notes": "剧本流水线追加AI技能包八工种：编剧/导演/武术指导/美术指导/灯光/场记/收音/后期特效，每卡独立开关，含职责模板+检查清单，一键应用到选中分镜或全部分镜（备注注入，不动提示词挂图挂声）；本地生产规则提炼，不接外部平台不需Key；技能包可导出/导入md更新。含v1.17.0剧本流水线。",
+  "version": "1.18.0",
+  "commit": "b8601572ebb03f1625c7b01ba4fe3fd5a6b56429",
+  "notes": "AI技能包八工种重构：编剧/导演/武术指导/美术指导/灯光/场记/收音/后期特效每卡写清四件事（①只负责②不负责归谁③上游接交接物④下游交交接物）UI可见；流水线阶段把关（剧本编剧→分集/分镜导演→角色/场景美术→生成前灯光+武指→场记全程→收音→后期），阶段节点显示负责技能与交接物清单，缺交接物节点与技能卡标红并提示退回对应工种补齐（点缺项可标记已补）；武指文戏段自动标不适用；注入只含本工种内容，不动提示词挂图挂声；技能包导出/导入md含四件事。含v1.17.1。",
   "files": [
     {
       "path": "main.js",
@@ -13,19 +13,19 @@
     },
     {
       "path": "package.json",
-      "sha256": "bd16f51c6b23b1b146bdc623948accbd31b720b49321bb5e2bacfcf5ec67d85d"
+      "sha256": "1b0cf0d542b3be02776c8cc04570266ed1784da8ca9cf7cdb4913fcbc40bf3ca"
     },
     {
       "path": "renderer/index.html",
-      "sha256": "f620fd4c1a6af49fa6cf69ba493803e073f46acc26ed05809269c65daf2eb092"
+      "sha256": "4afd8160d8bb3067db70448e4e2db235bd5caa1ebfeffc152f24ecda3cc63007"
     },
     {
       "path": "renderer/style.css",
-      "sha256": "abc2b8be34f435270a90c745a25598be538e9a818cf554898badcfb16a9f302d"
+      "sha256": "6f23a316e19976645ec3e7f80f3f818dc1d4e38bc372d7c87fffbc63670a4178"
     },
     {
       "path": "renderer/app.js",
-      "sha256": "9982a378bf11dd5cfead7e007d868f1a2d2dda5fdd0334c658692fafa3ab5f28"
+      "sha256": "cb92df742384f45f06dcf5ab088035760bcaece5111715206013a89b74494a50"
     }
   ]
 }
