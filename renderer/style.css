@@ -242,3 +242,26 @@ select,input,textarea{background:#1a1a1a;color:#f2f2f2;border:1px solid #333;bor
 .skillHead{display:flex;align-items:center;gap:6px}
 .skillDuty{font-size:12px;color:#cfcfcf}.skillCheck{font-size:12px;color:#9a9a9a}
 .skillCard button{margin-top:auto}
+
+/* 八工种分工重构 v1.18.0：阶段条/边界四件事/缺交接物标红/节点把关条 */
+#pipeStages{display:flex;flex-wrap:wrap;gap:6px;align-items:stretch}
+.stageChip{background:#1c1c1c;border:1px solid #3a3a3a;border-radius:10px;padding:6px 9px;font-size:12px;display:flex;flex-direction:column;gap:1px}
+.stageChip small{color:#9a9a9a;font-size:11px}
+.stageChip.stageMiss{border-color:#c0392b;color:#ffb3ab}
+.stageArrow{align-self:center;color:#777}
+.skillCard.skillMiss{border-color:#c0392b;box-shadow:0 0 0 1px rgba(192,57,43,.45)}
+.skillStage{font-size:11px;color:#9a9a9a}
+.skillMissBadge{background:rgba(192,57,43,.16);border:1px solid #c0392b;color:#ffb3ab;border-radius:8px;padding:5px 8px;font-size:12px}
+.skillBoundary{display:flex;flex-direction:column;gap:4px;font-size:12px;color:#d8d8d8;background:#161616;border:1px solid #2c2c2c;border-radius:8px;padding:8px}
+.skillBoundary b{color:#ffc93d;margin-right:6px;font-weight:600}
+.gateBar{border-top:1px solid #333;padding:8px;display:flex;flex-direction:column;gap:6px;background:#1a1a1a}
+.gateTitle{font-size:11px;color:#9a9a9a}
+.gateGroup{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+.gateSkill{font-size:12px;font-weight:600;margin-right:2px}
+.gateGroup.gateMiss .gateSkill{color:#ff8a7a}
+.gateItem{font-size:11px;padding:2px 7px;border-radius:999px}
+.gateItem.ok{border-color:#2f6d3a;color:#9fe6a8}
+.gateItem.miss{border-color:#c0392b;color:#ffb3ab;background:rgba(192,57,43,.14)}
+.gateItem.na{color:#888}
+.gateWarn{font-size:12px;color:#ffb3ab}
+.gateOk{font-size:12px;color:#9fe6a8}

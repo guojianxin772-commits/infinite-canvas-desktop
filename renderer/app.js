@@ -267,7 +267,7 @@ async function nodeEl(n) {
   el.className = 'node' + (selIds.has(n.id) ? ' sel' : '') + (n.pipe ? ' pipe pipe-' + n.pipe : '');
   el.style.left = n.x + 'px'; el.style.top = n.y + 'px'; el.dataset.id = n.id;
   let inner = '';
-  if (n.kind === 'text') inner = `<textarea placeholder="输入文本…">${esc(n.body)}</textarea>` +
+  if (n.kind === 'text') inner = `<textarea placeholder="输入文本…">${esc(n.body)}</textarea>` + (n.pipe ? gateBarHtml(n) : '') +
     (n.pipe === 'storyboard' ? '<div class="pipeOps"><button class="pipeToVideo">转生成节点</button></div>' : '') +
     (n.pipe === 'character' ? '<div class="pipeOps"><button class="pipeBind">绑主体库/建定版板占位</button></div>' : '') +
     (n.pipe === 'scene' ? '<div class="pipeOps"><button class="pipeMaster">建母版占位</button></div>' : '');
@@ -336,6 +336,12 @@ async function nodeEl(n) {
     else if (n.pipe === 'character') bindCharacterSubject(n);
     else if (n.pipe === 'scene') sceneMasterPlaceholder(n);
   });
+  el.querySelectorAll('.gateItem').forEach(b => b.addEventListener('click', () => {
+    n.pipeData = n.pipeData || {}; n.pipeData.handoffDone = n.pipeData.handoffDone || {};
+    const k = b.dataset.gateKey;
+    if (n.pipeData.handoffDone[k]) delete n.pipeData.handoffDone[k]; else n.pipeData.handoffDone[k] = true;
+    save(); render(); renderSkillCards();
+  }));
   const img = el.querySelector('.card img');
   if (img) img.addEventListener('load', positionGenerator); // 图片加载完节点高度变，面板重新贴位
   const media = el.querySelector('audio,video');
@@ -3032,7 +3038,7 @@ async function buildScriptPipeline(text) {
   catch (e) { toast('剧本解析失败：' + (e.message || e), 10000); return null; }
   const baseY = proj.nodes.length ? Math.max(...proj.nodes.map(n => n.y)) + 520 : 80;
   const script = pipeNode('script', 80, baseY, '📜 ' + parsed.title,
-    `${parsed.episodes.length} 集 · ${parsed.characters.length} 角色 · ${parsed.scenes.length} 场景 · ${parsed.shots.length} 分镜\n（剧本原文 ${text.length} 字，流水线节点可拖动/改字）`);
+    `${parsed.episodes.length} 集 · ${parsed.characters.length} 角色 · ${parsed.scenes.length} 场景 · ${parsed.shots.length} 分镜\n定稿剧本：原文 ${text.length} 字\n台词表：共 ${parsed.shots.reduce((a, sh) => a + sh.lines.length, 0)} 句（在各分镜节点）\n每集钩子：待编剧补齐（写进本节点即消红）`);
   const charNodes = new Map(), sceneNodes = new Map();
   parsed.characters.forEach((c, i) => {
     const subj = subjects().find(s => s.name === c.name);
@@ -3071,7 +3077,7 @@ async function buildScriptPipeline(text) {
     }
     shotY += 80;
   }
-  save(); await render();
+  save(); await render(); renderSkillCards();
   toast(`流水线建好：${parsed.episodes.length} 集 / ${parsed.characters.length} 角色 / ${parsed.scenes.length} 场景 / ${parsed.shots.length} 分镜。分镜点「转生成节点」进批量队列`, 12000);
   return parsed;
 }
@@ -3157,32 +3163,192 @@ function initScriptPipeline() {
 }
 
 
-// ---- AI技能包：八工种（v1.17.1）----
-// 内容提炼自本地生产规则（story-task-rules.md / narration-craft.md / AGENTS.md），
-// 本地规则引擎生成，不接外部平台、不需API Key；可导出/导入md更新。
+// ---- AI技能包：八工种分工重构（v1.18.0）----
+// 按影视剧组标准分工 + 本地生产规则（story-task-rules.md / narration-craft.md / AGENTS.md）落地，
+// 不接外部平台、不需API Key；可导出/导入md更新。
+// 每卡写清四件事：①只负责什么（边界）②不负责什么（越界归谁）③上游接什么交接物 ④下游交什么交接物。
+// 流水线阶段把关：剧本编剧→分集/分镜导演→角色/场景美术→生成前灯光+武指→场记全程→收音→后期。
+// 节点把关条显示负责技能与交接物清单；缺交接物标红并提示退回对应工种补齐（点交接物可手动标记已补）。
 const SKILL_PACK = [
-  { id: 'writer', name: '编剧', icon: '✍️', duty: '结构与台词：开场3-5秒砸最狠事实（处境不是反转），情绪链愤怒/震惊先行再治愈；对白完整有情绪（称呼+动作+情绪转折+真人标记：重复/抢话/句尾词/吸气抽噎），不干巴巴短句，时长装不下就拉长段不砍情绪；口音写死具体地方+标志词。',
-    check: ['前5秒划走测试过', '每句重台词带表演（表情+身体动作）', '金句不砍、事实数字不动', '煽情点搭真细节不编造'] },
-  { id: 'director', name: '导演', icon: '🎬', duty: '机位运镜表演调度：先推POV站位/眼高/朝向与主体动作目标，景别服从揭示逻辑（远景拉近不贴脸开场）；每段必有物理量运镜（呼吸晃/视线游移/推近cm/秒），禁static shot；人物进场有过程、首帧定动作起点；听者反应链不断，表情句中变、眼神不钉镜头。POV本人不出镜：只声音主体、无外貌服装描述、手只入下缘<15%。',
-    check: ['机位逻辑四项过（站位/朝向/景别/承重）', '运镜写物理量', '末句防抢声：画内人锁嘴低头退后景', '首帧=构图锚点图1'] },
-  { id: 'action', name: '武术指导', icon: '🥋', duty: '动作设计与安全：动作链连续可读，一镜一组连贯动作不贪多；物理承重不悬空、工具尖进缝作支点、行动路径合理（有门不翻墙）；危险动作只作剧情状态呈现（磨破/包扎），不渲染真实伤害过程；动物全程连续可见防复制（一只狗一只猫写死数量）。',
-    check: ['穿模/门墙/路径/表情四关', '动作起止状态与首帧一致', '数量写死不复制', '安全距离与承重合理'] },
-  { id: 'art', name: '美术指导', icon: '🎨', duty: '场景道具色调锚点：空间模型先行（平面+四面展开），母版阳面/阴面反打，首帧只从母版底图编辑派生禁参考重生；人物房子每故事全新、锚点只用大特征不用痣疤小特征；色调中性温润克制、低饱和、肤色保真，禁暖黄舞台光/网红感/2383。',
+  { id: 'writer', name: '编剧', icon: '✍️', stage: '剧本阶段把关',
+    only: '故事结构 / 分集钩子 / 台词 / 情绪链',
+    not: '机位画面归导演；服装道具场景归美术指导；光线归灯光；声音挂载归收音；字幕配乐归后期特效',
+    upstream: '选题与源案核实事实（SEV点选后接）',
+    downstream: '交导演：定稿剧本 + 每集钩子 + 台词表',
+    duty: '开场3-5秒砸最狠事实（处境不是反转），情绪链愤怒/震惊先行再治愈；对白完整有情绪（称呼+情绪转折+真人标记：重复/抢话/句尾词/吸气抽噎），不干巴巴短句，时长装不下就拉长段不砍情绪；口音写死具体地方+标志词。',
+    check: ['前5秒划走测试过', '每集钩子写死', '金句不砍、事实数字不动', '煽情点搭真细节不编造'] },
+  { id: 'director', name: '导演', icon: '🎬', stage: '分集/分镜阶段把关',
+    only: '分镜拆分 / 机位逻辑 / 运镜物理量 / 表演调度 / 景别',
+    not: '服装道具细节归美术指导；光色数值归灯光；台词改写归编剧；编号挂声核对归场记',
+    upstream: '接编剧：定稿剧本 + 每集钩子 + 台词表',
+    downstream: '交美术指导：场景清单；交灯光：光位需求；交武术指导：动作段清单；交场记：分镜表 + 机位推算表',
+    duty: '先推POV站位/眼高/朝向与主体动作目标，景别服从揭示逻辑（远景拉近不贴脸开场）；每段必有物理量运镜（呼吸晃/视线游移/推近cm/秒），禁static shot；人物进场有过程、首帧定动作起点；听者反应链不断，表情句中变、眼神不钉镜头。POV本人不出镜：只声音主体、无外貌服装描述、手只入下缘<15%。',
+    check: ['机位推算表齐（站位/朝向/景别/承重）', '运镜写物理量', '末句防抢声：画内人锁嘴低头退后景', '分镜拆分与台词表逐段对齐'] },
+  { id: 'action', name: '武术指导', icon: '🥋', stage: '生成前把关（与灯光并行）',
+    only: '动作设计 / 打斗与危险动作安全 / 动作节奏与镜头配合',
+    not: '台词归编剧；机位景别定版归导演；服装道具归美术指导；光线归灯光',
+    upstream: '接导演：动作段清单 + 机位/景别',
+    downstream: '交导演与场记：分镜动作链（起止状态+节奏点）；文戏段自动标不适用',
+    duty: '动作链连续可读，一镜一组连贯动作不贪多；物理承重不悬空、工具尖进缝作支点、行动路径合理（有门不翻墙）；危险动作只作剧情状态呈现（磨破/包扎），不渲染真实伤害过程；动作全程连续可见不跳切消失。',
+    check: ['穿模/门墙/路径/表情四关', '动作起止状态与首帧一致', '节奏点与台词错开不抢戏', '安全距离与承重合理'] },
+  { id: 'art', name: '美术指导', icon: '🎨', stage: '角色/场景阶段把关',
+    only: '角色定版板 / 场景母版 / 道具服装色调锚点 / 空间模型',
+    not: '运镜归导演；台词归编剧；光位与色温数值归灯光',
+    upstream: '接导演：场景清单 + 角色/道具清单（分镜表）',
+    downstream: '交灯光：场景基调；交场记：锚点清单（定版板/母版/派生来源）',
+    duty: '空间模型先行（平面+四面展开），母版阳面/阴面反打，首帧只从母版底图编辑派生禁参考重生；人物房子每故事全新、锚点只用大特征不用痣疤小特征；色调基调中性温润克制、低饱和，禁暖黄舞台光/网红感。',
     check: ['定位反推：逐张派生来源可查', '家具身份位置跨镜一致', '比例硬数（人占门洞0.78-0.85）', '成色全屋统一不默认老破旧'] },
-  { id: 'light', name: '灯光', icon: '💡', duty: '光四分法：室内白天/室内夜晚/室外阴天/室外晴天逐段标注主光方向与光源（单光源优先写死位置）；空气层侧逆光悬浮尘；皮肤真实感（毛孔/桃绒毛/皮下血色/眼神光，禁磨皮）；暗部留细节不死黑、肤色不偏黄不偏红。',
-    check: ['每段光时段标注', '光源位置跨镜一致', '无追光/顶灯平光', '首帧词写光不靠后期调色'] },
-  { id: 'continuity', name: '场记', icon: '📋', duty: '连续性与编号：挂图图1首帧、图2起按说话先后排定版板、不说话者最后；提示词(Sx)=说话顺序从S1连续，音频绑定S号=图号，两套差一位不对齐；定义行不许出现(Sx)；每声只挂一次、参考音合计≤15秒（双人各7秒）；[Shot 1]只描述首帧已有画面。',
-    check: ['(Sx)从S1连续', 'Audio序=说话序、绑定S=图号', '定义行无(Sx)', '词图逐项对齐'] },
-  { id: 'sound', name: '收音', icon: '🎙️', duty: '环境音三层：底噪全程垫底8-12%、动作声跟动作走、近场声贴台词气口；金句前抽空、黑屏停；参考音直接挂下载样本借音色不用生成片外词，3-8秒干净人声无笑声无背景音乐；声音锚点逐字复用、串声退片（画内脸越大越锁得住）。',
-    check: ['三层逐段有落点', '参考音原版+7秒版齐', '合计≤15秒', '听者锁嘴防抢声'] },
-  { id: 'post', name: '后期特效', icon: '✨', duty: '字幕逐句在说话前约0.2秒入、说完出，可改字选字体；黄字卡只写已核实事实、白字黑边画面上方避字幕；转场默认硬切（叠化/闪白/推镜可选）；配乐完整打法：逐段2-3点、对话压低渐弱留底、金句抽空、黑屏停，曲目免版权注明出处；黑屏结尾两行约7秒。',
-    check: ['字幕逐句不对位堆屏', '黄字只写核实事实', '音乐默认80%抽空渐弱', '封面/环境音默认关可自选'] },
+  { id: 'light', name: '灯光', icon: '💡', stage: '生成前把关（与武指并行）',
+    only: '光四分法 / 光位方向 / 色温 / 空气层',
+    not: '构图站位归导演；服装道具色调锚点归美术指导；台词归编剧',
+    upstream: '接美术指导：场景基调；接导演：机位表 + 光位需求',
+    downstream: '交生成提示词：光线句（光时段+主光方向+色温+空气层）；交场记：光位一致性清单',
+    duty: '光四分法逐段标注：室内白天/室内夜晚/室外阴天/室外晴天，主光方向与光源位置写死（单光源优先）；空气层侧逆光悬浮尘；皮肤真实感（毛孔/桃绒毛/皮下血色/眼神光，禁磨皮）；暗部留细节不死黑、肤色不偏黄不偏红。',
+    check: ['每段光时段标注', '光源位置跨镜一致', '无追光/顶灯平光', '光线句进提示词不靠后期调色'] },
+  { id: 'continuity', name: '场记', icon: '📋', stage: '全程连续性核对',
+    only: '连续性 / 编号挂图挂声核对 / 词图板三方一致 / 过毙表',
+    not: '不改创作内容：台词归编剧、机位归导演、画面归美术指导与灯光；毙项只退回对应工种',
+    upstream: '接所有上游交接物：定稿剧本 / 分镜表 / 机位推算表 / 锚点清单 / 光线句 / 动作链 / 挂声表',
+    downstream: '交生成前：过毙表（逐项打钩，毙项退回对应工种补齐）',
+    duty: '挂图图1首帧、图2起按说话先后排定版板、不说话者最后；提示词(Sx)=说话顺序从S1连续，音频绑定S号=图号，两套差一位不对齐；定义行不许出现(Sx)；每声只挂一次、参考音合计≤15秒（双人各7秒）；[Shot 1]只描述首帧已有画面。',
+    check: ['(Sx)从S1连续', 'Audio序=说话序、绑定S=图号', '定义行无(Sx)', '词图板三方逐项对齐'] },
+  { id: 'sound', name: '收音', icon: '🎙️', stage: '声音层把关',
+    only: '参考音规范 / 环境音层 / 对白归属防串声',
+    not: '画面构图归导演与美术指导；字幕配乐归后期特效；台词内容归编剧',
+    upstream: '接编剧：台词表；接场记：挂声表（说话顺序/绑定图号）',
+    downstream: '交生成：音频挂载清单（每声挂一次、合计≤15秒）；交后期特效：环境音层清单',
+    duty: '环境音三层：底噪全程垫底8-12%、动作声跟动作走、近场声贴台词气口；金句前抽空、黑屏停；参考音直接挂下载样本借音色不用生成片外词，3-8秒干净人声无笑声无背景音乐；声音锚点逐字复用、串声退片。',
+    check: ['三层逐段有落点', '参考音原版+7秒版齐', '合计≤15秒', '对白归属逐句核对防串声'] },
+  { id: 'post', name: '后期特效', icon: '✨', stage: '后期阶段把关',
+    only: '字幕黄字 / 转场 / 配乐点 / 特效与成片导出清单',
+    not: '生成提示词归导演、灯光与场记把关；台词归编剧；画面内容不回改',
+    upstream: '接全部成片段；接收音：环境音层 + 对白归属表',
+    downstream: '交发布：发布包（成片 + 字幕黄字清单 + 配乐点 + 封面/文案清单）',
+    duty: '字幕逐句在说话前约0.2秒入、说完出，可改字选字体；黄字卡只写已核实事实、白字黑边画面上方避字幕；转场默认硬切（叠化/闪白/推镜可选）；配乐逐段2-3点、对话压低渐弱留底、金句抽空、黑屏停，曲目免版权注明出处；黑屏结尾两行约7秒。',
+    check: ['字幕逐句不堆屏', '黄字只写核实事实', '音乐默认80%抽空渐弱', '封面/环境音默认关可自选'] },
 ];
+const PIPE_STAGES = [
+  { stage: '剧本', skill: 'writer', handoff: '定稿剧本+钩子+台词表' },
+  { stage: '分集/分镜', skill: 'director', handoff: '分镜表+机位推算表' },
+  { stage: '角色/场景', skill: 'art', handoff: '定版板+母版+锚点清单' },
+  { stage: '生成前', skill: 'light', handoff: '光线句' },
+  { stage: '生成前', skill: 'action', handoff: '动作链（文戏不适用）' },
+  { stage: '全程', skill: 'continuity', handoff: '过毙表' },
+  { stage: '声音层', skill: 'sound', handoff: '音频挂载清单' },
+  { stage: '后期', skill: 'post', handoff: '发布包' },
+];
+const skillById = (id) => SKILL_PACK.find(s => s.id === id);
 const skillEnabled = (id) => prefs()['skill_' + id] !== false;
+// 交接物检测只看节点本体内容，剔除已注入的技能备注块（备注里写了不等于交接物已齐）
+function stripSkillNotes(body) {
+  const lines = String(body || '').split('\n'); const out = []; let inNote = false;
+  for (const l of lines) {
+    if (/^【.+】/.test(l)) { inNote = true; continue; }
+    if (inNote && /^(①|②|③|④|职责：|检查：|本段文戏)/.test(l)) continue;
+    inNote = false; out.push(l);
+  }
+  return out.join('\n');
+}
+function gateTextOf(n) {
+  const d = n.pipeData || {};
+  return [stripSkillNotes(n.body), n.title, d.head, d.scene, d.prompt, d.yellow,
+    (d.lines || []).join(' '), (d.subtitles || []).join(' '), d.master, d.name].filter(Boolean).join('\n');
+}
+const ACTION_RE = /打斗|追赶|追逐|摔倒|跌倒|翻越|翻墙|扑向|扑倒|咬住|奔跑|跑向|跑了|跳下|攀爬|格斗|武打|危险动作|刨土|刨开|拖拽|拉扯|推搡|冲进|冲向/;
+function isActionShot(n) { const d = n.pipeData || {}; return ACTION_RE.test([d.head, (d.lines || []).join(' '), stripSkillNotes(n.body)].filter(Boolean).join('\n')); }
+// 每阶段节点的把关清单：[{skill, stage, items:[{name, ok, na}]}]；手动标记 pipeData.handoffDone 可补齐
+function gateGroupsFor(n) {
+  if (!n || !n.pipe) return [];
+  const d = n.pipeData || {}; const t = gateTextOf(n); const done = d.handoffDone || {};
+  const it = (skill, name, ok, na) => ({ name, na: !!na, ok: !!na || !!ok || !!done[skill + ':' + name] });
+  const grp = (skill, stage, items) => ({ skill, stage, items });
+  if (n.pipe === 'script') return [grp('writer', '剧本阶段把关', [
+    it('writer', '定稿剧本', /定稿剧本|原文 \d+ 字/.test(t) || stripSkillNotes(n.body).trim().length > 20),
+    it('writer', '每集钩子', /钩子/.test(t) && !/钩子[：:]?\s*待/.test(t)),
+    it('writer', '台词表', /台词表|台词[：:]/.test(t)),
+  ])];
+  if (n.pipe === 'episode') return [grp('director', '分集阶段把关', [
+    it('director', '分镜拆分', /G\d+/.test(t)),
+    it('director', '机位推算表', /机位推算/.test(t)),
+    it('director', '景别与运镜物理量', /景别|运镜/.test(t)),
+  ])];
+  if (n.pipe === 'character') return [grp('art', '角色阶段把关', [
+    it('art', '角色定版板', !!d.subjectId || /主体库已有/.test(t)),
+    it('art', '锚点清单', /外观[：:]|锚点/.test(t) && !/锚点待补/.test(t)),
+    it('art', '服装色调锚点', /服装|色调|外观[：:]/.test(t)),
+  ])];
+  if (n.pipe === 'scene') return [grp('art', '场景阶段把关', [
+    it('art', '空间模型', /空间模型/.test(t) && !/空间模型备注待补|空间模型待补/.test(t)),
+    it('art', '场景母版', !!String(d.master || '').trim() && !/缺母版/.test(t)),
+    it('art', '锚点清单', /锚点清单|母版[：:]\s*\S/.test(t) && !/缺母版/.test(t)),
+  ])];
+  if (n.pipe === 'storyboard') {
+    const hasLines = (d.lines || []).length > 0;
+    const action = isActionShot(n);
+    return [
+      grp('director', '分镜阶段把关', [
+        it('director', '机位推算表', /机位推算/.test(t)),
+        it('director', '景别', /远景|全景|中景|近景|特写|景别/.test(t)),
+        it('director', '运镜物理量', /运镜|推近|拉远|呼吸晃|视线游移|camera|push|dolly/i.test(t)),
+      ]),
+      grp('light', '生成前把关', [
+        it('light', '光四分标注', /室内白天|室内夜晚|室外阴天|室外晴天|光四分/.test(t)),
+        it('light', '光线句', /主光|光位|色温|空气层|光线句|lighting|side light|window light/i.test(t)),
+      ]),
+      grp('action', '生成前把关', action ? [
+        it('action', '动作段清单', /动作段|动作链/.test(t)),
+        it('action', '动作链（起止+节奏）', /动作链/.test(t)),
+      ] : [it('action', '文戏不适用', true, true)]),
+      grp('continuity', '全程连续性核对', [
+        it('continuity', '挂图清单', (d.images || []).length > 0),
+        it('continuity', '挂声编号核对', (d.audios || []).length > 0 || !hasLines),
+        it('continuity', '过毙表', /过毙表|场记核对/.test(t)),
+      ]),
+      grp('sound', '声音层把关', [
+        it('sound', '音频挂载清单', (d.audios || []).length > 0 || !hasLines),
+        it('sound', '环境音层', /环境音|底噪/.test(t)),
+      ]),
+      grp('post', '后期阶段把关', [
+        it('post', '字幕清单', (d.subtitles || []).length > 0 || hasLines),
+        it('post', '黄字卡', !!String(d.yellow || '').trim() || /黄字/.test(t)),
+        it('post', '配乐点', /配乐|音乐点/.test(t)),
+        it('post', '转场', /转场|硬切|叠化|闪白/.test(t)),
+      ]),
+    ];
+  }
+  return [];
+}
+function gateBarHtml(n) {
+  const groups = gateGroupsFor(n);
+  if (!groups.length) return '';
+  const missing = [];
+  const html = groups.map(g => {
+    const sk = skillById(g.skill); const miss = g.items.filter(i => !i.ok);
+    miss.forEach(i => missing.push(`${i.name}（退回${sk.name}补齐）`));
+    return `<div class="gateGroup${miss.length ? ' gateMiss' : ''}" data-gate-skill="${g.skill}">
+      <span class="gateSkill" title="${esc(sk.stage)}">${sk.icon} ${sk.name}把关</span>` +
+      g.items.map(i => `<button class="gateItem ${i.na ? 'na' : i.ok ? 'ok' : 'miss'}" data-gate-key="${g.skill}:${esc(i.name)}" title="${i.na ? '本段不适用' : i.ok ? '交接物已齐（点此取消标记）' : '缺交接物：补齐后点此标记，或把内容写进节点正文'}">${i.na ? '—' : i.ok ? '✓' : '✗'} ${esc(i.name)}</button>`).join('') +
+      `</div>`;
+  }).join('');
+  return `<div class="gateBar"><div class="gateTitle">阶段把关 · 交接物清单（点缺项标记已补齐）</div>${html}` +
+    (missing.length ? `<div class="gateWarn">⚠ 缺交接物：${esc(missing.join('；'))}</div>` : '<div class="gateOk">✓ 交接物齐，可进下一阶段</div>') + '</div>';
+}
+// 某工种在当前画布所有阶段节点上的缺交接物（技能卡标红用）
+function skillGateMissing(skillId) {
+  if (!proj) return [];
+  const out = [];
+  for (const n of proj.nodes) for (const g of gateGroupsFor(n))
+    if (g.skill === skillId) for (const i of g.items) if (!i.ok) out.push(`${i.name}（${(n.pipeData || {}).code || n.title}）`);
+  return [...new Set(out)];
+}
 function skillNoteFor(skill, node) {
   const d = node.pipeData || {};
   const ctx = [d.code, d.head, d.scene].filter(Boolean).join(' · ');
-  return `【${skill.icon} ${skill.name}】${ctx ? ctx + '\n' : ''}${skill.duty}\n检查：${skill.check.map(c => '☐' + c).join(' ')}`;
+  const head = `【${skill.icon} ${skill.name}】${ctx ? ctx + '\n' : ''}` +
+    `①只负责：${skill.only}\n②不负责：${skill.not}\n③上游接：${skill.upstream}\n④下游交：${skill.downstream}\n`;
+  if (skill.id === 'action' && node.pipe === 'storyboard' && !isActionShot(node))
+    return head + '本段文戏：武术指导不适用，不注入动作设计。';
+  return head + `职责：${skill.duty}\n检查：${skill.check.map(c => '☐' + c).join(' ')}`;
 }
 // 应用到节点备注（不改提示词/挂图挂声）；重复应用同工种只更新不叠加
 function applySkillToNode(skill, node) {
@@ -3216,12 +3382,14 @@ async function applySkill(skillId) {
       applySkillToNode(skill, tmp); n.importNote = tmp.body;
     } else applySkillToNode(skill, n);
   }
-  save(); await render();
-  toast(`${skill.icon} ${skill.name}已应用到 ${targets.length} 个节点（备注注入，提示词/挂图挂声未动）`);
+  save(); await render(); renderSkillCards();
+  const miss = skillGateMissing(skillId);
+  toast(`${skill.icon} ${skill.name}已应用到 ${targets.length} 个节点（备注注入，提示词/挂图挂声未动）` +
+    (miss.length ? `；仍缺交接物：${miss.slice(0, 3).join('、')}` : ''), miss.length ? 9000 : 4200);
 }
 function skillPackMarkdown() {
-  return '# AI技能包（八工种）\n\n> 本地生产规则提炼，可编辑后导入更新。\n\n' +
-    SKILL_PACK.map(s => `## ${s.icon} ${s.name}（${s.id}）\n\n职责：${s.duty}\n\n检查清单：\n${s.check.map(c => '- ' + c).join('\n')}`).join('\n\n') + '\n';
+  return '# AI技能包（八工种）\n\n> 按影视剧组分工+本地生产规则提炼，可编辑后导入更新。每卡四件事：只负责/不负责/上游接/下游交。\n\n' +
+    SKILL_PACK.map(s => `## ${s.icon} ${s.name}（${s.id}）\n\n阶段：${s.stage}\n只负责：${s.only}\n不负责：${s.not}\n上游接：${s.upstream}\n下游交：${s.downstream}\n职责：${s.duty}\n\n检查清单：\n${s.check.map(c => '- ' + c).join('\n')}`).join('\n\n') + '\n';
 }
 function importSkillPackMarkdown(text) {
   let updated = 0;
@@ -3229,25 +3397,50 @@ function importSkillPackMarkdown(text) {
     const re = new RegExp(`##[^\\n]*${s.name}[^\\n]*\\n([\\s\\S]*?)(?=\\n##\\s|$)`);
     const m = re.exec(text);
     if (!m) continue;
+    const field = (label) => { const f = new RegExp(label + '[：:]\\s*([^\\n]+)').exec(m[1]); return f ? f[1].trim() : ''; };
     const duty = /职责[：:]\s*([\s\S]*?)(?=\n检查清单|$)/.exec(m[1]);
-    const checks = [...m[1].matchAll(/^-\s*(.+)$/gm)].map(x => x[1].trim());
-    if (duty && duty[1].trim()) { s.duty = duty[1].trim(); updated++; }
+    const checks = [...m[1].matchAll(/^-\\s*(.+)$/gm)].map(x => x[1].trim());
+    let touched = false;
+    for (const [key, label] of [['stage', '阶段'], ['only', '只负责'], ['not', '不负责'], ['upstream', '上游接'], ['downstream', '下游交']]) {
+      const v = field(label); if (v) { s[key] = v; touched = true; }
+    }
+    if (duty && duty[1].trim()) { s.duty = duty[1].trim(); touched = true; }
     if (checks.length) s.check = checks;
+    if (touched) updated++;
   }
   if (!updated) throw new Error('技能包md里没认出工种（要 ## 编剧（writer）格式，导出的文件改完再导入）');
   return updated;
 }
+function renderPipeStages() {
+  const box = $('#pipeStages');
+  if (!box) return;
+  box.innerHTML = PIPE_STAGES.map((p, i) => {
+    const sk = skillById(p.skill); const miss = skillGateMissing(p.skill);
+    return `${i ? '<span class="stageArrow">→</span>' : ''}<span class="stageChip${miss.length ? ' stageMiss' : ''}" title="交接物：${esc(p.handoff)}${miss.length ? '；缺：' + esc(miss.slice(0, 3).join('、')) : ''}">${p.stage}·${sk.icon}${sk.name}${miss.length ? ' ⚠' : ''}<small>${esc(p.handoff)}</small></span>`;
+  }).join('');
+}
 function renderSkillCards() {
+  renderPipeStages();
   const box = $('#skillCards');
   if (!box) return;
-  box.innerHTML = SKILL_PACK.map(s => `
-    <div class="skillCard">
-      <div class="skillHead"><b>${s.icon} ${s.name}</b><span class="spacer"></span>
+  box.innerHTML = SKILL_PACK.map(s => {
+    const miss = skillGateMissing(s.id);
+    return `
+    <div class="skillCard${miss.length ? ' skillMiss' : ''}" data-skill-card="${s.id}">
+      <div class="skillHead"><b>${s.icon} ${s.name}</b><span class="skillStage">${esc(s.stage)}</span><span class="spacer"></span>
         <label title="关掉后不能应用"><input type="checkbox" data-skill-switch="${s.id}" ${skillEnabled(s.id) ? 'checked' : ''}> 开</label></div>
+      ${miss.length ? `<div class="skillMissBadge">⚠ 缺交接物：${esc(miss.slice(0, 4).join('；'))}${miss.length > 4 ? ' 等' + miss.length + '项' : ''}（退回${s.name}补齐）</div>` : ''}
+      <div class="skillBoundary">
+        <div><b>①只负责</b>${esc(s.only)}</div>
+        <div><b>②不负责</b>${esc(s.not)}</div>
+        <div><b>③上游接</b>${esc(s.upstream)}</div>
+        <div><b>④下游交</b>${esc(s.downstream)}</div>
+      </div>
       <div class="skillDuty">${esc(s.duty)}</div>
       <div class="skillCheck">${s.check.map(c => '☐ ' + esc(c)).join('<br>')}</div>
-      <button data-skill-apply="${s.id}">应用到${'分镜'}</button>
-    </div>`).join('');
+      <button data-skill-apply="${s.id}">应用到分镜</button>
+    </div>`;
+  }).join('');
   box.querySelectorAll('[data-skill-switch]').forEach(sw => sw.addEventListener('change', () => {
     prefs()['skill_' + sw.dataset.skillSwitch] = sw.checked; save();
   }));
