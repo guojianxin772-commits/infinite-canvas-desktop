@@ -3406,15 +3406,15 @@ const SKILL_PACK = [
     not: '机位画面归导演；服装道具场景归美术指导；光线归灯光；声音挂载归收音；字幕配乐归后期特效',
     upstream: '选题与源案核实事实（SEV点选后接）',
     downstream: '交导演：定稿剧本 + 每集钩子 + 台词表',
-    duty: '开场3-5秒砸最狠事实（处境不是反转），情绪链愤怒/震惊先行再治愈；对白完整有情绪（称呼+情绪转折+真人标记：重复/抢话/句尾词/吸气抽噎），不干巴巴短句，时长装不下就拉长段不砍情绪；口音写死具体地方+标志词。',
-    check: ['前5秒划走测试过', '每集钩子写死', '金句不砍、事实数字不动', '煽情点搭真细节不编造'] },
+    duty: '开场3-5秒砸最狠事实（处境不是反转），情绪链愤怒/震惊先行再治愈；对白完整有情绪（称呼+情绪转折+真人标记：重复/抢话/句尾词/吸气抽噎），不干巴巴短句，时长装不下就拉长段不砍情绪；口音写死具体地方+标志词。【秋拾思路借鉴·填空指南】开工先填：一句话创意/源案事实｜POV是谁｜主角想要什么｜阻碍/代价｜最狠事实（前3–5秒）｜锚物件符号链｜金句｜结尾落点｜目标时长与平台；真人改编另填已核实事实与禁编项，缺项先列缺项不许猜。【提问模板】按填空输出完整剧本+逐段台词表（说话人/行动/情绪转折/口音标志词）+每段钩子与情绪曲线点+信息增量表（30秒无新信息/情绪拐点判塌陷）。',
+    check: ['填空指南九项齐（缺项列明不猜）', '前5秒划走测试过', '每集钩子写死', '金句不砍、事实数字不动', '煽情点搭真细节不编造'] },
   { id: 'director', name: '导演', icon: '🎬', stage: '分集/分镜阶段把关',
     only: '分镜拆分 / 机位逻辑 / 运镜物理量 / 表演调度 / 景别',
     not: '服装道具细节归美术指导；光色数值归灯光；台词改写归编剧；编号挂声核对归场记',
     upstream: '接编剧：定稿剧本 + 每集钩子 + 台词表',
     downstream: '交美术指导：场景清单；交灯光：光位需求；交武术指导：动作段清单；交场记：分镜表 + 机位推算表',
-    duty: '先推POV站位/眼高/朝向与主体动作目标，景别服从揭示逻辑（远景拉近不贴脸开场）；每段必有物理量运镜（呼吸晃/视线游移/推近cm/秒），禁static shot；人物进场有过程、首帧定动作起点；听者反应链不断，表情句中变、眼神不钉镜头。POV本人不出镜：只声音主体、无外貌服装描述、手只入下缘<15%。',
-    check: ['机位推算表齐（站位/朝向/景别/承重）', '运镜写物理量', '末句防抢声：画内人锁嘴低头退后景', '分镜拆分与台词表逐段对齐'] },
+    duty: '先推POV站位/眼高/朝向与主体动作目标，景别服从揭示逻辑（远景拉近不贴脸开场）；每段必有物理量运镜（呼吸晃/视线游移/推近cm/秒），禁static shot；人物进场有过程、首帧定动作起点；听者反应链不断，表情句中变、眼神不钉镜头。POV本人不出镜：只声音主体、无外貌服装描述、手只入下缘<15%。【秋拾思路借鉴·交付物链】逐镜分镜表→分镜草图/首帧构图说明（景别/主体占画高/机位站位）→拍摄方案（机位推算表/运镜物理量/进场过程）→剪辑设定（切点/转场/字幕黄字/配乐点）→时间分配表（每段秒数/台词字数验算/总长），五件缺一不进生成。',
+    check: ['交付物链五件齐（分镜表/草图说明/拍摄方案/剪辑设定/时间分配）', '机位推算表齐（站位/朝向/景别/承重）', '运镜写物理量', '末句防抢声：画内人锁嘴低头退后景', '分镜拆分与台词表逐段对齐'] },
   { id: 'action', name: '武术指导', icon: '🥋', stage: '生成前把关（与灯光并行）',
     only: '动作设计 / 打斗与危险动作安全 / 动作节奏与镜头配合',
     not: '台词归编剧；机位景别定版归导演；服装道具归美术指导；光线归灯光',
@@ -3457,6 +3457,13 @@ const SKILL_PACK = [
     downstream: '交发布：发布包（成片 + 字幕黄字清单 + 配乐点 + 封面/文案清单）',
     duty: '字幕逐句在说话前约0.2秒入、说完出，可改字选字体；黄字卡只写已核实事实、白字黑边画面上方避字幕；转场默认硬切（叠化/闪白/推镜可选）；配乐逐段2-3点、对话压低渐弱留底、金句抽空、黑屏停，曲目免版权注明出处；黑屏结尾两行约7秒。',
     check: ['字幕逐句不堆屏', '黄字只写核实事实', '音乐默认80%抽空渐弱', '封面/环境音默认关可自选'] },
+  { id: 'diagnosis', name: '成片诊断', icon: '🩺', stage: '成片后诊断把关',
+    only: '四维评分（镜头语言/叙事结构/故事节奏/音频声音）/ 止损清单 / 修改建议',
+    not: '技术毙项归成片审片（烧字幕/POV出镜/串声）；结构台词改写归编剧；镜头节奏改法归导演；声音改法归收音；剪辑配乐归后期特效',
+    upstream: '接全部成片段 + 诊断前四句（想让谁记住什么/平台与目标时长/最不满意一处带时间点/本轮只许改什么不许动什么）',
+    downstream: '交对应工种：四维评分表 + 最伤完播3项止损清单 + 逐项修改建议（维度/时间点/证据/病根/改法/成本/验收标准）',
+    duty: '【秋拾思路借鉴·自有适配】先填四句缺一不诊断只列缺项；四维各0–5分必须带时间点证据不许只给形容词：镜头语言（景别配比/机位逻辑/运镜物理量/紧张氛围）、叙事结构（钩子/因果/反转位置/结尾落点）、故事节奏（信息增量/情绪曲线/静帧PPT/段长）、音频声音（对白归属/口音/环境音三层/配乐点与ducking）。建议固定格式：维度｜时间点/段号｜证据｜病根｜改法｜成本（重跑/剪辑/只改词）｜验收标准；先止损3项再全表，不凭感觉整包重跑。',
+    check: ['四句必填齐', '四维评分带时间点证据', '止损3项先行', '每条建议有改法/成本/验收标准'] },
 ];
 const PIPE_STAGES = [
   { stage: '剧本', skill: 'writer', handoff: '定稿剧本+钩子+台词表' },
@@ -3467,6 +3474,7 @@ const PIPE_STAGES = [
   { stage: '全程', skill: 'continuity', handoff: '过毙表' },
   { stage: '声音层', skill: 'sound', handoff: '音频挂载清单' },
   { stage: '后期', skill: 'post', handoff: '发布包' },
+  { stage: '成片诊断', skill: 'diagnosis', handoff: '四维评分+止损清单' },
 ];
 const skillById = (id) => SKILL_PACK.find(s => s.id === id);
 const skillEnabled = (id) => prefs()['skill_' + id] !== false;
@@ -3619,7 +3627,7 @@ async function applySkill(skillId) {
     (miss.length ? `；仍缺交接物：${miss.slice(0, 3).join('、')}` : ''), miss.length ? 9000 : 4200);
 }
 function skillPackMarkdown() {
-  return '# AI技能包（八工种）\n\n> 按影视剧组分工+本地生产规则提炼，可编辑后导入更新。每卡四件事：只负责/不负责/上游接/下游交。\n\n' +
+  return '# AI技能包（八工种+成片诊断）\n\n> 按影视剧组分工+本地生产规则提炼，可编辑后导入更新。每卡四件事：只负责/不负责/上游接/下游交。\n\n' +
     SKILL_PACK.map(s => `## ${s.icon} ${s.name}（${s.id}）\n\n阶段：${s.stage}\n只负责：${s.only}\n不负责：${s.not}\n上游接：${s.upstream}\n下游交：${s.downstream}\n职责：${s.duty}\n\n检查清单：\n${s.check.map(c => '- ' + c).join('\n')}`).join('\n\n') + '\n';
 }
 function importSkillPackMarkdown(text) {
@@ -3671,6 +3679,7 @@ function renderSkillCards() {
       <div class="skillCheck">${s.check.map(c => '☐ ' + esc(c)).join('<br>')}</div>
       ${featOn('skillWork') && s.id === 'continuity' ? '<button data-skill-work="continuity" class="primary">自动核对（跑全部段出过毙表）</button>' : ''}
       ${featOn('skillWork') && s.id === 'director' ? '<button data-skill-work="director" class="primary">生成机位推算表</button>' : ''}
+      ${featOn('skillWork') && s.id === 'diagnosis' ? '<button data-skill-work="diagnosis" class="primary">生成四维诊断表</button>' : ''}
       <button data-skill-apply="${s.id}">应用到分镜</button>
     </div>`;
   }).join('');
@@ -3681,6 +3690,7 @@ function renderSkillCards() {
   box.querySelectorAll('[data-skill-work]').forEach(b => b.addEventListener('click', () => {
     if (b.dataset.skillWork === 'continuity') continuityAutoCheck();
     else if (b.dataset.skillWork === 'director') directorCameraTable();
+    else if (b.dataset.skillWork === 'diagnosis') diagnosisTable();
   }));
 }
 function initSkillPack() {
@@ -3688,7 +3698,7 @@ function initSkillPack() {
   $('#skillExport').onclick = () => {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([skillPackMarkdown()], { type: 'text/markdown' }));
-    a.download = 'AI技能包-八工种.md'; a.click(); URL.revokeObjectURL(a.href);
+    a.download = 'AI技能包-八工种加成片诊断.md'; a.click(); URL.revokeObjectURL(a.href);
     toast('技能包已导出md，改完可导入更新');
   };
   $('#skillImport').addEventListener('change', async (e) => {
@@ -3967,6 +3977,28 @@ rows.sort((a, b) => segSort({ title: a.code}, { title: b.code}));
 const node = upsertReportNode('camera', '🎬 机位推算表（草稿）', buildCameraTableText(rows));
 save(); await render(); focusNode(node); renderSkillCards();
 toast(`机位推算表草稿已生成：${rows.length} 段（POV站位/朝向/景别/运镜物理量/承重逐段列明，在节点里直接改；提示词/挂图挂声未动，重复点只更新不叠加）`, 10000);
+}
+function diagnosisTable() {
+if (!featOn('skillWork')) { toast('「技能包真干活」开关已关，先在设置打开'); return; }
+const nodes = batchNodes();
+const lines = [`成片四维诊断表 · ${new Date().toLocaleString('zh-CN')}`, '',
+'诊断前四句（必填，缺一句不诊断）：',
+'①想让谁在看完后做什么/记住什么：',
+'②目标平台与目标时长：',
+'③自己最不满意的一处（带时间点）：',
+'④本轮只许改什么、不许动什么：', '',
+'四维评分（每维0–5分，必须带时间点证据）：',
+'镜头语言 __/5（景别配比/机位逻辑/运镜物理量/紧张氛围）证据：',
+'叙事结构 __/5（钩子/因果/反转位置/结尾落点）证据：',
+'故事节奏 __/5（信息增量/情绪曲线/静帧PPT/段长）证据：',
+'音频声音 __/5（对白归属/口音/环境音三层/配乐点与ducking）证据：', '',
+'止损清单（最伤完播3项先改）：', '1. ', '2. ', '3. ', '',
+'逐项修改建议（维度｜时间点/段号｜证据｜病根｜改法｜成本：重跑/剪辑/只改词｜验收标准）：'];
+if (nodes.length) for (const n of nodes) lines.push(`${n.title}（${n.seconds || '?'}秒）｜时间点：｜证据：｜病根：｜改法：｜成本：｜验收：`);
+else lines.push('（画布还没有视频段，先导入全套包或生成后再逐段填）');
+const node = upsertReportNode('diagnosis', '🩺 成片四维诊断表', lines.join('\n'));
+save(); render().then(() => { focusNode(node); renderSkillCards(); });
+toast('成片四维诊断表已生成：先填四句，再四维评分带时间点证据，止损3项先行（重复点只更新不叠加）', 9000);
 }
 function initGateReview() {
 applyFeatVisibility();
