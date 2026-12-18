@@ -264,10 +264,13 @@ function positionGenerator() {
 }
 async function nodeEl(n) {
   const el = document.createElement('div');
-  el.className = 'node' + (selIds.has(n.id) ? ' sel' : '');
+  el.className = 'node' + (selIds.has(n.id) ? ' sel' : '') + (n.pipe ? ' pipe pipe-' + n.pipe : '');
   el.style.left = n.x + 'px'; el.style.top = n.y + 'px'; el.dataset.id = n.id;
   let inner = '';
-  if (n.kind === 'text') inner = `<textarea placeholder="输入文本…">${esc(n.body)}</textarea>`;
+  if (n.kind === 'text') inner = `<textarea placeholder="输入文本…">${esc(n.body)}</textarea>` +
+    (n.pipe === 'storyboard' ? '<div class="pipeOps"><button class="pipeToVideo">转生成节点</button></div>' : '') +
+    (n.pipe === 'character' ? '<div class="pipeOps"><button class="pipeBind">绑主体库/建定版板占位</button></div>' : '') +
+    (n.pipe === 'scene' ? '<div class="pipeOps"><button class="pipeMaster">建母版占位</button></div>' : '');
   else if (n.rel && n.kind === 'image') inner = `<img src="${await assetUrl(n.rel)}" draggable="false">`;
   else if (n.rel && n.kind === 'video') inner = `<video src="${await assetUrl(n.rel)}" controls preload="metadata" draggable="false"></video>`;
   // 音频用自定义播放条：原生 controls 占满整卡且拖动会触发浏览器原生拖放（拖出副本），
@@ -327,6 +330,12 @@ async function nodeEl(n) {
   });
   const ta = el.querySelector('textarea');
   if (ta) ta.addEventListener('input', () => { n.body = ta.value; save(); });
+  const pBtn = el.querySelector('.pipeToVideo,.pipeBind,.pipeMaster');
+  if (pBtn) pBtn.addEventListener('click', () => {
+    if (n.pipe === 'storyboard') storyboardToVideo(n);
+    else if (n.pipe === 'character') bindCharacterSubject(n);
+    else if (n.pipe === 'scene') sceneMasterPlaceholder(n);
+  });
   const img = el.querySelector('.card img');
   if (img) img.addEventListener('load', positionGenerator); // 图片加载完节点高度变，面板重新贴位
   const media = el.querySelector('audio,video');
@@ -2585,7 +2594,7 @@ function initCanvas() {
   });
   // 全局封死节点内原生拖拽源头（媒体/文本选中拖拽），移动只走 pointer
   wrap.addEventListener('dragstart', (e) => { if (e.target.closest('.node')) e.preventDefault(); });
-  document.querySelectorAll('#toolbar button').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('#toolbar button[data-add]').forEach(b => b.addEventListener('click', () => {
     const c = screenToWorld(innerWidth / 2, innerHeight / 2);
     const n = addNode(proj, b.dataset.add, c.x - 160 + Math.random() * 60, c.y - 80 + Math.random() * 60);
     select(n.id); save(); render();
@@ -2918,6 +2927,235 @@ async function refreshBalance() {
     $('#balanceLabel').textContent = `真真余额 ${b.amount} ${b.currency}`;
   } catch {}
 }
+
+// ---- 剧本流水线：剧本→分集→角色→场景→分镜（v1.17.0）----
+// 节点复用 text kind + pipe 标记（script/episode/character/scene/storyboard），
+// 不改旧数据结构；分镜一键转现有 video 生成节点+占位，复用占位填入/批量队列。
+const PIPE_LABEL = { script: '剧本', episode: '分集', character: '角色', scene: '场景', storyboard: '分镜' };
+function parseScriptPipeline(text) {
+  text = String(text || '');
+  if (!text.trim()) throw new Error('剧本是空的：粘贴剧本或全套包 md 再解析');
+  const pack = parsePack(text);
+  const titleM = /^#\s*(.+)$/m.exec(text);
+  const title = titleM ? titleM[1].replace(/全套包.*$/, '').trim() : '未命名剧本';
+  // 分集：按「第X集」标题切；没有就整本一集
+  const epHeads = [...text.matchAll(/^#{1,3}\s*(第[一二三四五六七八九十百\d]+集[^\n]*)$/gm)];
+  const epSlices = epHeads.length
+    ? epHeads.map((h, i) => ({ name: h[1].trim(), slice: text.slice(h.index, i + 1 < epHeads.length ? epHeads[i + 1].index : text.length) }))
+    : [{ name: title, slice: text }];
+  // 角色：声音锚点卡行 + 外观锚点行 + 合板名单 + 段标题说话人
+  const chars = new Map();
+  const addChar = (name, note) => {
+    name = String(name || '').replace(/[（(].*$/, '').trim();
+    if (!name || name.length > 12 || /锚点|合板|场景|人物|参考|片外/.test(name)) return;
+    if (!chars.has(name)) chars.set(name, { name, notes: [] });
+    if (note && !chars.get(name).notes.includes(note)) chars.get(name).notes.push(note);
+  };
+  const voiceSec = /人物声音锚点卡[\s\S]*?(?=\n#{2,3}\s|\n#\s|$)/.exec(text);
+  if (voiceSec) for (const m of voiceSec[0].matchAll(/^-\s*([^：:\n]{1,14})[：:]\s*(.+)$/gm))
+    m[1].split('/').forEach(n => addChar(n, '声音：' + m[2].trim()));
+  const lookSec = /外观锚点[\s\S]*?(?=\n#{2,3}\s|\n#\s|$)/.exec(text);
+  if (lookSec) {
+    for (const m of lookSec[0].matchAll(/^-\s*([^：:\n]{1,14})[：:]\s*(.+)$/gm)) {
+      if (/合板/.test(m[1])) {
+        const names = /左→右[：:]\s*([^\n；;]+)/.exec(m[0]);
+        if (names) names[1].split(/[／/、]/).forEach(n => addChar(n, '定版板：' + m[2].trim()));
+      } else if (!/场景/.test(m[1])) addChar(m[1], '外观：' + m[2].trim());
+    }
+  }
+  for (const m of text.matchAll(/([^\s，,；;。]+?)说话人\s*\d/g)) addChar(m[1].replace(/^.*[；;]/, ''));
+  // 场景：主场景一/二…；没有就按段标题地点归组
+  const scenes = [];
+  for (const m of text.matchAll(/主场景[一二三四五六七八九十\d]+\s*([^\s（(—\-，,；;+]+)\s*(?:[（(]([^）)]*)[）)])?\s*(?:——|—|-)?\s*([^；;。\n]*)/g)) {
+    if (!scenes.some(s => s.name === m[1]))
+      scenes.push({ name: m[1], master: (m[2] || '').trim(), note: (m[3] || '').trim() });
+  }
+  // 分镜：提示词段（parsePack）+ 脚本段标题（台词/地点）合并
+  const scriptHeads = [...text.matchAll(/^#{2,3}\s*(G\d+)\b\s*([^\n]*)$/gm)];
+  const scriptInfo = {};
+  scriptHeads.forEach((h, i) => {
+    const slice = text.slice(h.index, i + 1 < scriptHeads.length ? scriptHeads[i + 1].index : text.length);
+    if (scriptInfo[h[1]]) return;
+    const lines = [...slice.matchAll(/台词[^：:\n]*[：:]\s*「([^」]+)」/g)].map(x => x[1]);
+    scriptInfo[h[1]] = { head: h[2].trim(), lines, slice: slice.split(/\n##\s/)[0].slice(0, 2500) };
+  });
+  const codes = [...new Set([...pack.segs.map(s => s.code), ...Object.keys(scriptInfo)])]
+    .sort((a, b) => +a.slice(1) - +b.slice(1));
+  if (!codes.length) throw new Error('没解析到分镜段：需要 ### G01（14秒）… 段标题（脚本或全套包提示词单）');
+  const shots = codes.map(code => {
+    const seg = pack.segs.find(s => s.code === code) || {};
+    const info = scriptInfo[code] || { head: '', lines: [], slice: '' };
+    const secM = /(\d+)\s*秒/.exec(info.head);
+    const hay = info.head + '\n' + info.slice;
+    const num = +code.slice(1);
+    const scene = scenes.find(s => { const r = /F(\d+)\s*[–—-]\s*F(\d+)/.exec(s.master || '');
+        return r && num >= +r[1] && num <= +r[2]; }) ||
+      scenes.find(s => hay.includes(s.name)) ||
+      scenes.find(s => [...s.name].filter(c => hay.includes(c)).length >= Math.min(3, s.name.length)) || null;
+    return {
+      code, head: info.head, seconds: seg.seconds || (secM ? +secM[1] : 12),
+      lines: info.lines.length ? info.lines : (seg.subtitles || []),
+      prompt: seg.prompt || '', images: seg.images || [], audios: seg.audios || [],
+      subtitles: seg.subtitles || info.lines, yellow: (pack.yellowCards || {})[code] || '',
+      chars: [...chars.keys()].filter(n => hay.includes(n) ||
+        (seg.audios || []).some(a => a.name.includes(n))),
+      scene: scene ? scene.name : '',
+    };
+  });
+  if (!scenes.length) {
+    for (const sh of shots) {
+      const loc = /(室[内外][^\s，,]*|[^（(\s]{2,8}(?:医院|诊室|客厅|院子|街道|教室|办公室|厨房|卧室))/.exec(sh.head);
+      sh.scene = loc ? loc[1] : '主场景';
+      if (!scenes.some(s => s.name === sh.scene)) scenes.push({ name: sh.scene, master: '', note: '' });
+    }
+  }
+  // 分集归属：段码出现在该集切片里（多集时）；单集全归它
+  const episodes = epSlices.map(ep => ({
+    name: ep.name,
+    shots: epSlices.length === 1 ? shots : shots.filter(sh => ep.slice.includes(sh.code)),
+  })).filter(ep => ep.shots.length);
+  if (!episodes.length) episodes.push({ name: title, shots });
+  return { title, ratio: pack.ratio, episodes, characters: [...chars.values()], scenes, shots };
+}
+function pipeNode(pipe, x, y, title, body, pipeData) {
+  const n = addNode(proj, 'text', x, y, title);
+  n.pipe = pipe; n.body = body || ''; n.pipeData = pipeData || {};
+  return n;
+}
+function linkNodes(from, to) {
+  if (!proj.edges.some(e => e.from === from.id && e.to === to.id))
+    proj.edges.push({ id: uid(), from: from.id, to: to.id });
+}
+async function buildScriptPipeline(text) {
+  let parsed;
+  try { parsed = parseScriptPipeline(text); }
+  catch (e) { toast('剧本解析失败：' + (e.message || e), 10000); return null; }
+  const baseY = proj.nodes.length ? Math.max(...proj.nodes.map(n => n.y)) + 520 : 80;
+  const script = pipeNode('script', 80, baseY, '📜 ' + parsed.title,
+    `${parsed.episodes.length} 集 · ${parsed.characters.length} 角色 · ${parsed.scenes.length} 场景 · ${parsed.shots.length} 分镜\n（剧本原文 ${text.length} 字，流水线节点可拖动/改字）`);
+  const charNodes = new Map(), sceneNodes = new Map();
+  parsed.characters.forEach((c, i) => {
+    const subj = subjects().find(s => s.name === c.name);
+    const n = pipeNode('character', 840, baseY + i * 300, '👤 ' + c.name,
+      (c.notes.join('\n') || '（锚点待补）') + `\n定版板：${subj ? '主体库已有「' + subj.name + '」' : '缺板占位，点下方绑主体/建占位'}`,
+      { name: c.name, subjectId: subj ? subj.id : '' });
+    charNodes.set(c.name, n); linkNodes(script, n);
+  });
+  const sceneY = baseY + Math.max(1, parsed.characters.length) * 300 + 80;
+  parsed.scenes.forEach((s, i) => {
+    const n = pipeNode('scene', 840, sceneY + i * 300, '🏠 ' + s.name,
+      (s.note || '（空间模型备注待补：平面+四面展开，母版派生首帧）') +
+      `\n母版：${s.master || '缺母版占位，点下方建占位挂图'}`,
+      { name: s.name, master: s.master });
+    sceneNodes.set(s.name, n); linkNodes(script, n);
+  });
+  let shotY = baseY;
+  for (const ep of parsed.episodes) {
+    const epNode = pipeNode('episode', 460, shotY, '🎬 ' + ep.name,
+      ep.shots.map(s => `${s.code} ${s.seconds}秒`).join(' · '));
+    linkNodes(script, epNode);
+    for (const sh of ep.shots) {
+      const body = [
+        sh.head, `${sh.seconds}秒` + (sh.scene ? ' · ' + sh.scene : ''),
+        sh.lines.length ? '台词：' + sh.lines.map(l => '「' + l + '」').join(' ') : '',
+        sh.images.length ? '挂图：' + sh.images.map(im => `图${im.slot}=${im.token}`).join('，') : '挂图：待定',
+        sh.audios.length ? '挂声：' + sh.audios.map(a => a.name).join('，') : '',
+        sh.prompt ? '提示词已带入，转生成节点后可直接跑' : '无提示词（纯剧本），转生成节点后补写',
+      ].filter(Boolean).join('\n');
+      const n = pipeNode('storyboard', 1220, shotY, `🎞 ${sh.code} 分镜`, body,
+        { ...sh, ratio: parsed.ratio });
+      linkNodes(epNode, n);
+      sh.chars.forEach(cn => { if (charNodes.has(cn)) linkNodes(charNodes.get(cn), n); });
+      if (sh.scene && sceneNodes.has(sh.scene)) linkNodes(sceneNodes.get(sh.scene), n);
+      shotY += 340;
+    }
+    shotY += 80;
+  }
+  save(); await render();
+  toast(`流水线建好：${parsed.episodes.length} 集 / ${parsed.characters.length} 角色 / ${parsed.scenes.length} 场景 / ${parsed.shots.length} 分镜。分镜点「转生成节点」进批量队列`, 12000);
+  return parsed;
+}
+// 分镜 → 现有视频生成节点（挂图挂声占位同全套包导入，拖素材自动填）
+async function storyboardToVideo(n) {
+  const d = n.pipeData || {};
+  if (d.videoId && nodeById(d.videoId)) { select(d.videoId); toast(d.code + ' 已转过生成节点，已选中'); return nodeById(d.videoId); }
+  const refs = [];
+  let rx = n.x + 400;
+  for (const im of d.images || []) {
+    let r = proj.nodes.find(x => x.kind === 'image' && x.importKey === im.token);
+    if (!r) { r = addNode(proj, 'image', rx, n.y, im.token); r.importKey = im.token; }
+    if (!refs.includes(r)) refs.push(r); rx += 360;
+  }
+  for (const au of d.audios || []) {
+    let r = proj.nodes.find(x => x.kind === 'audio' && x.importKey === au.name);
+    if (!r) {
+      r = addNode(proj, 'audio', rx, n.y, au.name + (au.variant === 'orig' ? '（原版）' : '') + ' 参考声');
+      r.importKey = au.name; r.importAliases = aliasesInText(au.name);
+    }
+    if (!refs.includes(r)) refs.push(r); rx += 360;
+  }
+  const v = addNode(proj, 'video', Math.max(rx, n.x + 760), n.y, d.code || n.title);
+  v.prompt = d.prompt || ''; v.seconds = Math.min(15, Math.max(5, d.seconds || 12));
+  v.ratio = d.ratio || '16:9'; v.subtitles = d.subtitles || []; v.yellowCard = d.yellow || '';
+  for (const r of refs) { linkNodes(r, v); if (!v.refOrder.includes(r.id)) v.refOrder.push(r.id); }
+  linkNodes(n, v);
+  d.videoId = v.id; n.pipeData = d;
+  save(); await render(); select(v.id);
+  toast(`${d.code} 已转生成节点（${refs.length} 个挂图挂声占位），拖图包素材自动填，可进批量生成`);
+  return v;
+}
+async function bindCharacterSubject(n) {
+  const name = (n.pipeData || {}).name || n.title.replace(/^👤\s*/, '');
+  const subj = subjects().find(s => s.name === name);
+  if (subj) { placeSubject(subj.id, { x: n.x + 400, y: n.y }); return; }
+  let r = proj.nodes.find(x => x.kind === 'image' && x.importKey === name);
+  if (!r) { r = addNode(proj, 'image', n.x + 400, n.y, name + ' 定版板'); r.importKey = name; }
+  linkNodes(n, r); save(); await render();
+  toast(`主体库没有「${name}」，已建定版板占位：把定版板拖进画布自动填，或去主体库新建`, 9000);
+}
+async function sceneMasterPlaceholder(n) {
+  const name = (n.pipeData || {}).name || n.title.replace(/^🏠\s*/, '');
+  const key = ((n.pipeData || {}).master || name + '母版').split(/[+＋]/)[0].trim();
+  let r = proj.nodes.find(x => x.kind === 'image' && x.importKey === key);
+  if (!r) { r = addNode(proj, 'image', n.x + 400, n.y, key); r.importKey = key; }
+  linkNodes(n, r); save(); await render();
+  toast(`场景「${name}」母版占位已建（${key}），把母版图拖进画布自动填`);
+}
+function applyScriptEntryVisibility() {
+  const btn = $('#scriptBtn');
+  if (btn) btn.style.display = prefs().scriptPipeline === false ? 'none' : '';
+  const sw = $('#scriptSwitch');
+  if (sw) sw.checked = prefs().scriptPipeline !== false;
+}
+function initScriptPipeline() {
+  applyScriptEntryVisibility();
+  $('#scriptBtn').onclick = () => $('#scriptPanel').classList.remove('hidden');
+  $('#scriptClose').onclick = () => $('#scriptPanel').classList.add('hidden');
+  $('#scriptPanel').addEventListener('pointerdown', (e) => { if (e.target.id === 'scriptPanel') $('#scriptPanel').classList.add('hidden'); });
+  $('#scriptSwitch').addEventListener('change', (e) => {
+    prefs().scriptPipeline = e.target.checked; save(); applyScriptEntryVisibility();
+    toast(e.target.checked ? '剧本入口已显示' : '剧本入口已隐藏（已建流水线节点不受影响）');
+  });
+  $('#scriptFile').addEventListener('change', async (e) => {
+    const f = e.target.files[0]; e.target.value = '';
+    if (!f) return;
+    try { $('#scriptText').value = await f.text(); toast(`已读入「${f.name}」，点解析建流水线`); }
+    catch (err) { toast('读文件失败：' + (err.message || err), 9000); }
+  });
+  $('#scriptPanel').addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); });
+  $('#scriptPanel').addEventListener('drop', async (e) => {
+    e.preventDefault();
+    const f = [...e.dataTransfer.files].find(x => /\.md$|\.markdown$|\.txt$/i.test(x.name));
+    if (!f) { toast('拖进来的是剧本 md/txt 才行', 8000); return; }
+    try { $('#scriptText').value = await f.text(); toast(`已读入「${f.name}」，点解析建流水线`); }
+    catch (err) { toast('读文件失败：' + (err.message || err), 9000); }
+  });
+  $('#scriptBuild').onclick = async () => {
+    const r = await buildScriptPipeline($('#scriptText').value);
+    if (r) $('#scriptPanel').classList.add('hidden');
+  };
+}
+
 (async function init() {
   data = await window.api.loadData();
   if (!data || !data.projects?.length) {
@@ -2929,7 +3167,7 @@ async function refreshBalance() {
   data.projects.forEach(pr => pr.nodes.forEach(n => { n.generating = false; n.status = ''; ensureHistory(n); }));
   settings = await window.api.getSettings();
   histLast = histSnapshot(); renderUndoButtons();
-  initCanvas(); initChrome(); initUpdate(); initMachine(); initBatch(); initSubjects(); initIdle(); initLedger(); initTimeline(); initGrid();
+  initCanvas(); initChrome(); initUpdate(); initMachine(); initBatch(); initSubjects(); initIdle(); initLedger(); initTimeline(); initGrid(); initScriptPipeline();
   await render();
   refreshBalance();
 })();

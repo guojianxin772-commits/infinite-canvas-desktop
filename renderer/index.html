@@ -33,6 +33,7 @@
   <button data-add="image" title="图片">▦<span>图片</span></button>
   <button data-add="video" title="视频">▶<span>视频</span></button>
   <button data-add="audio" title="音频">∿<span>音频</span></button>
+  <button id="scriptBtn" title="剧本→分集→角色→场景→分镜流水线">📜<span>剧本</span></button>
 </div>
 <div id="canvasWrap">
   <div id="world">
@@ -41,6 +42,20 @@
   </div>
   <div id="hint">双击空白建节点 · 拖空白框选（Shift加选）· Ctrl+C/V复制粘贴 · Ctrl+D复制一份 · Ctrl+Z撤销 · 空格+拖平移 · 滚轮缩放 · 右键菜单</div>
   <div id="zoomCtl"><button id="zoomOut">−</button><span id="zoomLabel">100%</span><button id="zoomIn">+</button><button id="zoomFit">适配</button></div>
+</div>
+<div id="scriptPanel" class="hidden">
+  <div class="panel">
+    <div class="histHead"><h3>剧本流水线</h3><span class="spacer"></span>
+      <span class="histTip">剧本 → 分集 → 角色 → 场景 → 分镜，分镜一键转生成节点</span>
+      <button id="scriptClose">关闭</button></div>
+    <textarea id="scriptText" placeholder="把剧本或全套包 md 粘贴到这里，或把 .md 文件拖进这个面板…"></textarea>
+    <div class="batchCtl">
+      <label class="tlMusicFile">选剧本文件<input id="scriptFile" type="file" accept=".md,.markdown,.txt" hidden></label>
+      <button id="scriptBuild" class="primary">解析建流水线</button>
+      <span class="spacer"></span>
+      <label title="关掉后左侧不再显示剧本入口，已建节点不受影响"><input type="checkbox" id="scriptSwitch" checked> 显示剧本入口</label>
+    </div>
+  </div>
 </div>
 <div id="generator" class="hidden">
   <div id="genRefs"></div>

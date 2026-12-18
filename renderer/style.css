@@ -226,3 +226,13 @@ select,input,textarea{background:#1a1a1a;color:#f2f2f2;border:1px solid #333;bor
 .coverCand.sel{color:#7fd0ff;font-weight:700}
 
 .tlSubRow .tSub{flex:1 1 260px}.tlSubRow .tTimeLab{display:flex;align-items:center;gap:4px;color:#aaa;white-space:nowrap}.tlSubRow .tTimeLab input{flex:none;width:64px;min-width:64px}.tlEditRow .tHint{color:#999;flex:1}
+
+/* 剧本流水线 */
+#scriptPanel{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:65;display:flex;align-items:center;justify-content:center}
+#scriptPanel .panel{background:#232323;border:1px solid #333;border-radius:16px;padding:18px;width:min(820px,94vw);max-height:92vh;overflow-y:auto;display:flex;flex-direction:column;gap:12px}
+#scriptText{min-height:300px;resize:vertical}
+.node.pipe .card{border:1px solid #3a3a3a}
+.node.pipe-script .card{border-color:#8a6d2f}.node.pipe-episode .card{border-color:#2f6d8a}
+.node.pipe-character .card{border-color:#6d2f8a}.node.pipe-scene .card{border-color:#2f8a4d}
+.node.pipe-storyboard .card{border-color:#8a2f3a}
+.pipeOps{padding:8px}.pipeOps button{width:100%}
