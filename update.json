@@ -1,11 +1,11 @@
 {
-  "version": "1.18.0",
-  "commit": "b8601572ebb03f1625c7b01ba4fe3fd5a6b56429",
-  "notes": "AI技能包八工种重构：编剧/导演/武术指导/美术指导/灯光/场记/收音/后期特效每卡写清四件事（①只负责②不负责归谁③上游接交接物④下游交交接物）UI可见；流水线阶段把关（剧本编剧→分集/分镜导演→角色/场景美术→生成前灯光+武指→场记全程→收音→后期），阶段节点显示负责技能与交接物清单，缺交接物节点与技能卡标红并提示退回对应工种补齐（点缺项可标记已补）；武指文戏段自动标不适用；注入只含本工种内容，不动提示词挂图挂声；技能包导出/导入md含四件事。含v1.17.1。",
+  "version": "1.18.1",
+  "commit": "",
+  "notes": "紧急修机器H3批量400校验失败：参考槽改autogrow前缀名ref_images.ref_image_N/ref_audios.ref_audio_N（旧扁平名不合法）；widgets_values游标对连线占位也推进防枚举错位，task_type等枚举token修正+默认值兜底；first_frame只接一采；帧数吸附17n+5；清旧Load节点；ComfyUI报错带node_errors全文。含v1.18.0。",
   "files": [
     {
       "path": "main.js",
-      "sha256": "8a02f5438512ef5976307f452068be91c13dc4071d1018bbc1ed101ee22e93f4"
+      "sha256": "f3a1995bf4a9850c826b1551ac7f58c3d304415d67acbb0b8354b56cf94dbd02"
     },
     {
       "path": "preload.js",
@@ -13,7 +13,7 @@
     },
     {
       "path": "package.json",
-      "sha256": "1b0cf0d542b3be02776c8cc04570266ed1784da8ca9cf7cdb4913fcbc40bf3ca"
+      "sha256": "7ee8e222d8622f63c0e45c755516a536516a6842d4810feec49b4ce07d2874cc"
     },
     {
       "path": "renderer/index.html",

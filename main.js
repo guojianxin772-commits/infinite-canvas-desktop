@@ -854,7 +854,11 @@ async function comfyJson(p, opts = {}, timeoutMs = 60000) {
   const r = await comfyFetch(p, opts, timeoutMs);
   const text = await r.text();
   let j = null; try { j = JSON.parse(text); } catch {}
-  if (!r.ok) throw new Error(`ComfyUI 报错（HTTP ${r.status}）：${(j && (j.error?.message || j.error || j.message)) ? JSON.stringify(j.error?.message || j.error || j.message).slice(0, 600) : text.slice(0, 600)}`);
+  if (!r.ok) {
+    // 400 校验失败带 node_errors 全文（哪个节点哪个输入不合法），不截断成一句话
+    const detail = j ? JSON.stringify(j) : text;
+    throw new Error(`ComfyUI 报错（HTTP ${r.status}）：${detail.slice(0, 4000)}`);
+  }
   return j;
 }
 async function probeComfy() {
@@ -1028,87 +1032,183 @@ async function fetchObjectInfo(classes) {
   }));
   return out;
 }
-const WIDGET_TYPES = new Set(['STRING', 'INT', 'FLOAT', 'BOOLEAN', 'COMBO']);
-function isWidgetSpec(specEntry) {
-  if (!specEntry) return false;
-  const t = specEntry[0];
-  return Array.isArray(t) || WIDGET_TYPES.has(t);
+const WIDGET_TYPES = new Set(['STRING', 'INT', 'FLOAT', 'BOOLEAN', 'COMBO', 'COMFY_DYNAMICCOMBO_V3']);
+function inputSpecParts(spec) {
+  if (Array.isArray(spec)) return { type: spec[0], options: (spec[1] && typeof spec[1] === 'object') ? spec[1] : {} };
+  return { type: spec, options: {} };
 }
-// litegraph 工作流 JSON -> ComfyUI API prompt 格式（object_info 驱动）
+function isWidgetSpec(spec) {
+  const { type } = inputSpecParts(spec);
+  return Array.isArray(type) || (typeof type === 'string' && WIDGET_TYPES.has(type));
+}
+function comboOptions(spec) {
+  const { type, options } = inputSpecParts(spec);
+  if (Array.isArray(type)) return type.filter(v => typeof v === 'string');
+  if (type === 'COMBO' && Array.isArray(options.options)) return options.options.filter(v => typeof v === 'string');
+  if (type === 'COMFY_DYNAMICCOMBO_V3' && Array.isArray(options.options))
+    return options.options.map(o => (o && typeof o.key === 'string') ? o.key : '').filter(Boolean);
+  return null;
+}
+const enumToken = (x) => String(x).trim().toLowerCase().split(/\s*[—–\-（(:：]\s*/)[0]?.trim() ?? '';
+function repairEnumValue(nodeType, inputName, value, spec, warnings) {
+  const options = comboOptions(spec);
+  if (!options || !options.length || typeof value !== 'string' || options.includes(value)) return value;
+  const token = enumToken(value);
+  const candidates = [...new Set(options.filter(o => enumToken(o) === token ||
+    o.toLowerCase().startsWith(value.trim().toLowerCase()) || value.trim().toLowerCase().startsWith(o.toLowerCase())))];
+  let fixed = candidates.length === 1 ? candidates[0] : null;
+  if (!fixed) {
+    const def = inputSpecParts(spec).options.default;
+    const looksLikeFiles = options.some(o => /\.(safetensors|ckpt|pt|pth|bin|gguf|onnx)$/i.test(o));
+    if (!looksLikeFiles && typeof def === 'string' && options.includes(def)) fixed = def;
+  }
+  if (!fixed) {
+    warnings.push(`节点 ${nodeType} 枚举 ${inputName} 原值「${value}」不在合法列表 [${options.join(', ')}] 且无法唯一匹配，保持原值提交（ComfyUI 会报错）`);
+    return value;
+  }
+  warnings.push(`节点 ${nodeType} 枚举 ${inputName}「${value}」修正为「${fixed}」（合法列表：${options.join(', ')}）`);
+  return fixed;
+}
+// litegraph 工作流 JSON -> ComfyUI API prompt（object_info 驱动，语义对齐云端实证版）：
+// widgets_values 游标对每个 widget 输入都推进（连线占位也占一格），
+// control_after_generate / image_upload / audio_upload 各多占一格；
+// 枚举按 token 唯一匹配或默认值修正；bypass 节点透传、muted 断开、
+// Set/Get/Reroute/Primitive 解析；查不到类型且有输出连线的节点报错不瞎提交。
 function convertWorkflow(wf, objectInfo) {
-  const linkMap = new Map(); // linkId -> [fromNodeId, fromSlot]
-  for (const l of wf.links || []) linkMap.set(l[0], [String(l[1]), l[2]]);
-  const nodeById = new Map((wf.nodes || []).map(n => [String(n.id), n]));
-  const resolveSource = (fromId, slot, depth = 0) => {
-    const n = nodeById.get(String(fromId));
-    if (n && n.type === 'Reroute' && depth < 10) {
-      const inp = (n.inputs || []).find(i => i.link != null);
-      if (inp && linkMap.has(inp.link)) { const [f, s] = linkMap.get(inp.link); return resolveSource(f, s, depth + 1); }
+  const warnings = [];
+  const uiNodes = (wf.nodes || []).filter(n => n && typeof n === 'object');
+  const byId = new Map(uiNodes.map(n => [n.id, n]));
+  const subgraphTypes = new Set(((wf.definitions?.subgraphs) || []).map(sg => sg?.id).filter(x => typeof x === 'string'));
+  const linkById = new Map();
+  for (const l of wf.links || []) {
+    if (Array.isArray(l) && typeof l[0] === 'number') linkById.set(l[0], { from: Number(l[1]), fromSlot: Number(l[2]) });
+    else if (l && typeof l.id === 'number') linkById.set(l.id, { from: Number(l.origin_id), fromSlot: Number(l.origin_slot) });
+  }
+  const setNodeByName = new Map();
+  for (const n of uiNodes) if (n.type === 'SetNode') {
+    const name = (n.widgets_values || [])[0];
+    if (typeof name === 'string') setNodeByName.set(name, n);
+  }
+  const resolveSource = (fromId, fromSlot, depth = 0) => {
+    if (depth > 24) return null;
+    const node = byId.get(fromId);
+    if (!node || node.mode === 2) return null;
+    const follow = (input) => {
+      if (!input || typeof input.link !== 'number') return null;
+      const link = linkById.get(input.link);
+      return link ? resolveSource(link.from, link.fromSlot, depth + 1) : null;
+    };
+    if (node.type === 'Reroute') return follow((node.inputs || [])[0]);
+    if (node.type === 'GetNode') {
+      const name = (node.widgets_values || [])[0];
+      const setter = typeof name === 'string' ? setNodeByName.get(name) : undefined;
+      return setter ? follow((setter.inputs || [])[0]) : null;
     }
-    return [String(fromId), slot];
+    if (node.mode === 4) {
+      const outType = (node.outputs || [])[fromSlot]?.type;
+      const inputs = node.inputs || [];
+      return follow(inputs.find(i => i.type === outType && typeof i.link === 'number') ?? inputs.find(i => typeof i.link === 'number'));
+    }
+    return [String(node.id), fromSlot];
   };
   const prompt = {};
-  const warnings = [];
-  for (const node of wf.nodes || []) {
-    if (node.mode === 4 || node.mode === 2) continue; // muted/bypass 跳过
-    if (['Note', 'MarkdownNote', 'Reroute'].includes(node.type)) continue;
-    const spec = objectInfo[node.type];
-    if (!spec) { warnings.push(`节点 ${node.id} 类型 ${node.type} 在 object_info 里找不到，已跳过`); continue; }
-    const required = spec.input?.required || {}, optional = spec.input?.optional || {};
-    const order = spec.input_order ? [...(spec.input_order.required || []), ...(spec.input_order.optional || [])]
-      : [...Object.keys(required), ...Object.keys(optional)];
-    const linked = new Map();
-    for (const inp of node.inputs || []) if (inp.link != null && linkMap.has(inp.link)) linked.set(inp.name, linkMap.get(inp.link));
-    const widgetVals = Array.isArray(node.widgets_values) ? [...node.widgets_values] : [];
-    let wi = 0;
-    const inputs = {};
-    for (const name of order) {
-      const entry = required[name] || optional[name];
-      if (linked.has(name)) { const [f, s] = linked.get(name); inputs[name] = resolveSource(f, s); continue; }
-      if (isWidgetSpec(entry)) {
-        if (wi >= widgetVals.length) continue;
-        let v = widgetVals[wi++];
-        if ((name === 'seed' || name === 'noise_seed') && ['fixed', 'increment', 'decrement', 'randomize'].includes(widgetVals[wi])) wi++; // control_after_generate
-        const t = entry[0];
-        const options = Array.isArray(t) ? t : (t === 'COMBO' ? entry[1]?.options : null);
-        if (Array.isArray(options) && options.length && !options.includes(v)) { // 枚举修正：唯一前缀（如 "auto — 自动判断" -> "auto"）
-          const hit = options.filter(x => typeof v === 'string' && (v.startsWith(x) || x.startsWith(v)));
-          if (hit.length === 1) { warnings.push(`节点 ${node.id} ${name} 枚举 ${JSON.stringify(v)} 修正为 ${hit[0]}`); v = hit[0]; }
-        }
-        inputs[name] = v;
-      }
-      // 连接型输入未连线：省略（可选）或留给 ComfyUI 报错透传（必填）
+  const unsupported = [];
+  for (const node of uiNodes) {
+    if (node.mode === 2 || node.mode === 4) continue;
+    if (['Note', 'MarkdownNote', 'Reroute', 'SetNode', 'GetNode'].includes(node.type)) continue;
+    if (subgraphTypes.has(node.type)) { unsupported.push(`子图节点「${node.title ?? node.type}」`); continue; }
+    const title = node.title ?? (typeof node.properties?.['Node name for S&R'] === 'string' ? node.properties['Node name for S&R'] : undefined);
+    if (node.type === 'PrimitiveNode') {
+      const value = (node.widgets_values || [])[0];
+      const cls = typeof value === 'boolean' ? 'PrimitiveBoolean' : typeof value === 'number' && Number.isInteger(value) ? 'PrimitiveInt' : typeof value === 'number' ? 'PrimitiveFloat' : 'PrimitiveStringMultiline';
+      prompt[String(node.id)] = { class_type: cls, inputs: { value: value ?? '' }, ...(title ? { _meta: { title } } : {}) };
+      continue;
     }
-    // autogrow 等额外连线输入（ref_image_0、ref_audio_0…）
-    for (const [name, [f, s]] of linked) if (!(name in inputs)) inputs[name] = resolveSource(f, s);
-    prompt[String(node.id)] = { class_type: node.type, inputs };
+    const spec = objectInfo[node.type];
+    if (!spec) {
+      const linkedOut = (node.outputs || []).some(o => Array.isArray(o.links) && o.links.length > 0);
+      if (linkedOut) unsupported.push(`节点类型 ${node.type}（ComfyUI 里查不到，插件可能没装）`);
+      else warnings.push(`跳过了无关节点 ${node.type}`);
+      continue;
+    }
+    const inputs = {};
+    const linkedNames = new Set();
+    for (const input of node.inputs || []) {
+      if (typeof input.link !== 'number') continue;
+      const link = linkById.get(input.link);
+      if (!link) continue;
+      const source = resolveSource(link.from, link.fromSlot);
+      if (source) { inputs[input.name] = source; linkedNames.add(input.name); }
+      else warnings.push(`节点 ${node.type} 输入 ${input.name} 连着已静音/缺失节点，已断开`);
+    }
+    const specs = [...Object.entries(spec.input?.required || {}), ...Object.entries(spec.input?.optional || {})];
+    const widgetValues = node.widgets_values;
+    if (widgetValues && typeof widgetValues === 'object' && !Array.isArray(widgetValues)) {
+      for (const [name, sp] of specs) {
+        if (linkedNames.has(name) || !isWidgetSpec(sp)) continue;
+        if (name in widgetValues) inputs[name] = repairEnumValue(node.type, name, widgetValues[name], sp, warnings);
+      }
+    } else {
+      const values = Array.isArray(widgetValues) ? widgetValues : [];
+      let cursor = 0;
+      for (const [name, sp] of specs) {
+        if (!isWidgetSpec(sp)) continue;
+        const { options } = inputSpecParts(sp);
+        if (!linkedNames.has(name)) {
+          if (cursor < values.length) inputs[name] = repairEnumValue(node.type, name, values[cursor], sp, warnings);
+          else if (options.default !== undefined) inputs[name] = options.default;
+        }
+        cursor += 1; // 连线占位的 widget 在 widgets_values 里也占一格，必须推进否则后面全错位
+        if (options.control_after_generate === true) cursor += 1;
+        if (options.image_upload === true || options.audio_upload === true || options.video_upload === true) cursor += 1;
+      }
+    }
+    prompt[String(node.id)] = { class_type: node.type, inputs, ...(title ? { _meta: { title } } : {}) };
   }
+  if (unsupported.length)
+    throw new Error(`工作流里有当前转换器处理不了的节点：${[...new Set(unsupported)].join('、')}。请在 ComfyUI 里展开子图/补装插件后另存，再提交；没有假装提交。`);
+  if (!Object.keys(prompt).length) throw new Error('工作流转换后一个可用节点都没有，无法提交。');
   return { prompt, warnings };
+}
+function pruneUnlinkedLoadNodes(prompt) {
+  const referenced = new Set();
+  for (const node of Object.values(prompt))
+    for (const v of Object.values(node.inputs || {}))
+      if (Array.isArray(v) && typeof v[0] === 'string') referenced.add(v[0]);
+  let pruned = 0;
+  for (const [id, node] of Object.entries(prompt))
+    if ((node.class_type === 'LoadImage' || node.class_type === 'LoadAudio') && !referenced.has(id)) { delete prompt[id]; pruned++; }
+  return pruned;
 }
 function injectH3(prompt, { promptText, seconds, ratio, imageNames, audioNames }) {
   const condIds = Object.keys(prompt).filter(id => prompt[id].class_type === 'MiniMaxH3AudioConditioningT8');
   if (!condIds.length) throw new Error('工作流里没有 MiniMaxH3AudioConditioningT8 节点，不是预期的 H3 工作流，已停提交。');
-  let nextId = Math.max(0, ...Object.keys(prompt).map(Number)) + 1;
+  let nextId = Math.max(900000, ...Object.keys(prompt).map(Number)) + 1;
   const imgNodeIds = imageNames.map(name => { const id = String(nextId++); prompt[id] = { class_type: 'LoadImage', inputs: { image: name } }; return id; });
   const audNodeIds = audioNames.map(name => { const id = String(nextId++); prompt[id] = { class_type: 'LoadAudio', inputs: { audio: name } }; return id; });
-  const frames = Math.max(5, Math.round(seconds * 24)); // 节点内部吸附 17n+5 网格
+  const frames = Math.max(5, 5 + 17 * Math.round((Math.round(seconds * 24) - 5) / 17)); // 吸附 17n+5 网格
+  // 一采 = 宽高面积最小的那路（或标题带一采），first_frame 只接一采（云端实证）
+  const area = (id) => { const i = prompt[id].inputs; return (typeof i.width === 'number' && typeof i.height === 'number') ? i.width * i.height : Infinity; };
+  const rank = (id) => { const t = prompt[id]._meta?.title || ''; return /一采|stage\s*1/i.test(t) ? 0 : /二采|stage\s*2/i.test(t) ? 2 : 1; };
+  const baseId = [...condIds].sort((a, b) => rank(a) - rank(b) || area(a) - area(b))[0];
   for (const id of condIds) {
     const inp = prompt[id].inputs;
     inp.prompt = promptText;
     inp.length = frames;
-    inp.strict_prompt_tags = true;
-    // 宽高：保持工作流双采尺寸（首采 896x512 / 二采 1344x768），竖屏交换
+    if ('strict_prompt_tags' in inp) inp.strict_prompt_tags = true;
     if (ratio === '9:16' && inp.width > inp.height) [inp.width, inp.height] = [inp.height, inp.width];
     if (ratio === '16:9' && inp.height > inp.width) [inp.width, inp.height] = [inp.height, inp.width];
-    // 清旧参考槽与旧驱动音频，再按挂图挂声顺序接新素材
-    for (const k of Object.keys(inp)) if (/^ref_(image|audio|video)(_|$)/.test(k) || k === 'drive_audio' || k === 'final_audio' || k === 'last_frame') delete inp[k];
-    imgNodeIds.forEach((nid, i) => { inp['ref_image_' + i] = [nid, 0]; });
-    if (imgNodeIds.length) inp.first_frame = [imgNodeIds[0], 0];
-    else delete inp.first_frame;
-    audNodeIds.forEach((nid, i) => { inp['ref_audio_' + i] = [nid, 0]; });
+    // 清旧参考槽：autogrow 前缀名 ref_images./ref_audios. 与旧扁平名都清
+    for (const k of Object.keys(inp))
+      if (/^ref_(images|audios|videos|video_audios)\./.test(k) || /^ref_(image|audio|video)(_|$)/.test(k) ||
+          ['drive_audio', 'final_audio', 'last_frame', 'first_frame'].includes(k)) delete inp[k];
+    imgNodeIds.forEach((nid, i) => { inp[`ref_images.ref_image_${i}`] = [nid, 0]; });
+    audNodeIds.forEach((nid, i) => { inp[`ref_audios.ref_audio_${i}`] = [nid, 0]; });
     if (audNodeIds.length && inp.audio_mode === 'lock_source') inp.audio_mode = 'reference_only';
   }
-  return { condIds, frames };
+  if (imgNodeIds.length) prompt[baseId].inputs.first_frame = [imgNodeIds[0], 0];
+  const pruned = pruneUnlinkedLoadNodes(prompt);
+  return { condIds, frames, baseId, pruned };
 }
 async function comfyUpload(absPath, label) {
   const buf = fs.readFileSync(absPath);
