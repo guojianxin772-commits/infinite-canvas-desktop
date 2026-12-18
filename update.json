@@ -1,31 +1,31 @@
 {
-  "version": "1.18.1",
-  "commit": "52b0825c32d054ad5d411d7890dc2dec595804ac",
-  "notes": "紧急修机器H3批量400校验失败：参考槽改autogrow前缀名ref_images.ref_image_N/ref_audios.ref_audio_N（旧扁平名不合法）；widgets_values游标对连线占位也推进防枚举错位，task_type等枚举token修正+默认值兜底；first_frame只接一采；帧数吸附17n+5；清旧Load节点；ComfyUI报错带node_errors全文。含v1.18.0。",
+  "version": "1.19.0",
+  "commit": "b8c6f7df7d2ad94a7fe83eec4eaa783a56eab843",
+  "notes": "五项新功能（设置里逐项可关，默认开）：①预检总闸——占位空缺位与绑定S号核对进预检，顶栏总闸面板扫全部段逐项过/毙点行定位，单段有毙弹窗确认才强制，批量默认跳过毙项、可勾含毙项强制跑；②成片审片——顶栏审片抽6帧查时长/分辨率/音轨/静音占比，whisper可用才转录对台词，字幕烧入/POV出镜看抽帧人工判，可导出md；③尾帧串镜——成片节点截尾帧挂下一段作图1；④预算闸——批量预算上限超限弹窗确认，费率文戏768p¥0.024/1088p¥0.056、通用版¥0.041、机器段秒数×3粗估，账本每故事总成本突出行；⑤技能真干活——场记自动核对出过毙表、导演生成机位推算表草稿，写节点更新不叠加。含v1.18.1机器H3 400修复。审片/尾帧需本机ffmpeg（winget install ffmpeg）。",
   "files": [
     {
       "path": "main.js",
-      "sha256": "f3a1995bf4a9850c826b1551ac7f58c3d304415d67acbb0b8354b56cf94dbd02"
+      "sha256": "e6e96d791c16f335f1d798e48e962e482880d3982442e59ba68393d9f35e5437"
     },
     {
       "path": "preload.js",
-      "sha256": "c46aa00614c88a26f13fa072884bfb2baa4714fdbdb7e0e533ff1188beaf0104"
+      "sha256": "1df0f69cc14caaae0af8b2381834157e582cd55d919e7649a077ed7917211c5e"
     },
     {
       "path": "package.json",
-      "sha256": "7ee8e222d8622f63c0e45c755516a536516a6842d4810feec49b4ce07d2874cc"
+      "sha256": "0b58d76eeafdbf3323fb9125fbd8e0c7b244364af587b5ca4ac97dd4753519bc"
     },
     {
       "path": "renderer/index.html",
-      "sha256": "4afd8160d8bb3067db70448e4e2db235bd5caa1ebfeffc152f24ecda3cc63007"
+      "sha256": "826948c7630317b5be36dad71188b30a6bbc785f13955c1b7efcc344f5b69c14"
     },
     {
       "path": "renderer/style.css",
-      "sha256": "6f23a316e19976645ec3e7f80f3f818dc1d4e38bc372d7c87fffbc63670a4178"
+      "sha256": "32524d5e09e74e43df6943fd9de208cb715fc55750c9385cb7a15dfd25630c3d"
     },
     {
       "path": "renderer/app.js",
-      "sha256": "cb92df742384f45f06dcf5ab088035760bcaece5111715206013a89b74494a50"
+      "sha256": "b031ad2760a302541dc73df2c0ccd64fedd2358ca85ee48f1e3ba74158306599"
     }
   ]
 }
