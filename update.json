@@ -1,6 +1,6 @@
 {
   "version": "1.18.1",
-  "commit": "",
+  "commit": "52b0825c32d054ad5d411d7890dc2dec595804ac",
   "notes": "紧急修机器H3批量400校验失败：参考槽改autogrow前缀名ref_images.ref_image_N/ref_audios.ref_audio_N（旧扁平名不合法）；widgets_values游标对连线占位也推进防枚举错位，task_type等枚举token修正+默认值兜底；first_frame只接一采；帧数吸附17n+5；清旧Load节点；ComfyUI报错带node_errors全文。含v1.18.0。",
   "files": [
     {
