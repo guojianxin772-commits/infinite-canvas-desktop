@@ -75,7 +75,7 @@
   <textarea id="genPrompt" placeholder="提示词：图1首帧、图2起定版板按说话顺序；(S1)第一说话人、(S2)第二说话人，定义行不要写 (Sx)"></textarea>
   <div><button id="antiSubBtn" title="给当前段提示词加一遍防字幕句（已有不重复加）">加防字幕句</button></div>
   <div id="preflight"></div>
-  <div id="genMachine" class="hidden"><span id="genMachineText"></span><label>生成后超清 <select id="genUpscale"><option value="off">关（768p原版）</option><option value="1080p">超清1080p</option><option value="1440p">超清1440p</option></select></label><button id="genMachinePower">开机</button></div>
+  <div id="genMachine" class="hidden"><span id="genMachineText"></span><label>机器工作流 <select id="genMachineWf"><option value="qiye">七爷-全能（默认）</option><option value="u24">U24-文武双修双采</option></select></label><label>生成后超清 <select id="genUpscale"><option value="off">关（768p原版）</option><option value="1080p">超清1080p</option><option value="1440p">超清1440p</option></select></label><button id="genMachinePower">开机</button></div>
   <div id="genImgRow" class="hidden">
     <span>机器 Qwen 生图</span>
     <select id="genImgMode"><option value="t2i">文生图</option><option value="edit">参考图编辑</option><option value="outpaint">扩图</option></select>
@@ -252,7 +252,7 @@
     <div class="batchCtl">
       <label>通道 <select id="batchModel"><option value="wenxi">真真 H3 文戏</option><option value="max">真真 H3 通用版</option><option value="autodl">机器 H3（AutoDL）</option></select></label>
       <label>分辨率 <select id="batchRes"></select></label>
-      <label id="batchUpscaleWrap" class="hidden">生成后超清 <select id="batchUpscale"><option value="off">关</option><option value="1080p">超清1080p</option><option value="1440p">超清1440p</option></select></label>
+      <label id="batchWfWrap" class="hidden">机器工作流 <select id="batchMachineWf"><option value="qiye">七爷-全能（默认）</option><option value="u24">U24-文武双修双采</option></select></label><label id="batchUpscaleWrap" class="hidden">生成后超清 <select id="batchUpscale"><option value="off">关</option><option value="1080p">超清1080p</option><option value="1440p">超清1440p</option></select></label>
       <span id="batchBudgetWrap"><label title="0=不限；超限开跑前弹窗确认，取消不跑">预算上限 ¥<input id="batchBudget" type="number" min="0" step="0.5" value="0" style="width:76px"></label>
       <label title="默认预检毙项跳过；勾上才带毙项强制跑（开跑前再确认）"><input id="batchForce" type="checkbox"> 含毙项强制跑</label></span>
       <span id="batchTotal"></span>

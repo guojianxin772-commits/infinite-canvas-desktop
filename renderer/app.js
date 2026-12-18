@@ -952,6 +952,7 @@ async function renderGenerator() {
     $('#genMachinePower').textContent = running ? '关机' : '开机';
     $('#genMachinePower').disabled = machineBusy || ['starting', 'stopping'].includes(machineState.status);
     $('#genUpscale').value = ['1080p', '1440p'].includes(n.upscale) ? n.upscale : 'off';
+    $('#genMachineWf').value = n.machineWorkflow === 'u24' ? 'u24' : 'qiye';
   } else gm.classList.add('hidden');
   ensureHistory(n);
   $('#genHistory').textContent = `历史 ${n.history.length}版`;
@@ -1145,7 +1146,7 @@ async function generateNode(n, opts = {}) {
     const job = {
       nodeId: n.id, projectId: proj.id, prompt: n.prompt, seconds: n.seconds,
       ratio: n.ratio, resolution: n.resolution, model: MODELS[n.model] ? n.model : 'wenxi',
-      images: pf.images.map(x => x.rel), audios: pf.audios.map(x => x.rel), upscale: n.model === 'autodl' ? (n.upscale || 'off') : 'off',
+      images: pf.images.map(x => x.rel), audios: pf.audios.map(x => x.rel), upscale: n.model === 'autodl' ? (n.upscale || 'off') : 'off', machineWorkflow: n.machineWorkflow === 'u24' ? 'u24' : 'qiye',
       idempotencyKey: 'canvas-' + n.id + '-' + (++genSeq) + '-' + Date.now(),
     };
     const r = n.model === 'autodl' ? await window.api.autodlGenerate(job) : await window.api.generate(job);
@@ -1581,6 +1582,8 @@ const budgetLimit = () => Math.max(0, +prefs().budgetLimit || 0);
 function syncBatchRes() {
   const isM = $('#batchModel').value === 'autodl';
   $('#batchUpscaleWrap').classList.toggle('hidden', !isM);
+  $('#batchWfWrap').classList.toggle('hidden', !isM);
+  if (isM) { const f0 = batchNodes()[0]; if (f0) $('#batchMachineWf').value = f0.machineWorkflow === 'u24' ? 'u24' : 'qiye'; }
   if (isM) { const f = batchNodes()[0]; if (f && ['off','1080p','1440p'].includes(f.upscale)) $('#batchUpscale').value = f.upscale; }
   const mdl = MODELS[$('#batchModel').value] || MODELS.wenxi;
   const sel = $('#batchRes');
@@ -1638,7 +1641,7 @@ async function runBatch(list, isRetry = false, opts = {}) {
   if (batch.running) return;
   const model = $('#batchModel').value;
   // 通道统一套到本批段上
-  list.forEach(n => { n.model = model; if (model !== 'autodl') n.resolution = $('#batchRes').value; else n.upscale = $('#batchUpscale').value; });
+  list.forEach(n => { n.model = model; if (model !== 'autodl') n.resolution = $('#batchRes').value; else { n.upscale = $('#batchUpscale').value; n.machineWorkflow = $('#batchMachineWf').value; } });
   save();
   if (model === 'autodl' && !(machineState.status === 'running' && machineState.comfyReady)) {
     toast(`机器没开机或 ComfyUI 没就绪（当前：${machineLabel()}）。点顶栏「开机」等变绿再跑——批量不会自动开机计费。`, 10000);
@@ -1690,7 +1693,7 @@ function initBatch() {
   $('#batchModel').addEventListener('change', () => {
     syncBatchRes();
     const model = $('#batchModel').value;
-    batchNodes().forEach(n => { n.model = model; if (model !== 'autodl') n.resolution = $('#batchRes').value; else n.upscale = $('#batchUpscale').value; });
+    batchNodes().forEach(n => { n.model = model; if (model !== 'autodl') n.resolution = $('#batchRes').value; else { n.upscale = $('#batchUpscale').value; n.machineWorkflow = $('#batchMachineWf').value; } });
     save(); renderBatch();
   });
   $('#batchUpscale').addEventListener('change', () => {
@@ -3136,6 +3139,7 @@ $('#antiSubBtn')?.addEventListener('click', () => {
   $('#genRatio').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.ratio = e.target.value; save(); } });
   $('#genModel').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.model = e.target.value; save(); renderGenerator(); } });
   $('#genUpscale').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.upscale = e.target.value; save(); renderGenerator(); } });
+  $('#genMachineWf').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.machineWorkflow = e.target.value; save(); renderGenerator(); } });
   $('#genRes').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.resolution = e.target.value; save(); renderGenerator(); } });
   $('#genSeconds').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.seconds = +e.target.value; save(); renderGenerator(); } });
   $('#genBtn').onclick = doGenerate;

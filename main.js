@@ -1161,8 +1161,20 @@ ipcMain.handle('autodl:powerOff', async (_e, { force } = {}) => {
 // 工作流 七爷-全能-首帧参考音频：T8 双采，两颗 MiniMaxH3AudioConditioningT8。
 // 注入规矩（云端实证）：ref_image_0=图1、ref_image_1=图2…，first_frame 同图1，
 // ref_audio_0/1…，旧参考槽全清，strict_prompt_tags 开，枚举 auto 修正。
-const H3_WORKFLOW = 'workflows/U视频-MINIMAX-H3/七爷-全能-首帧参考音频.json';
-async function fetchH3Workflow() {
+// 机器工作流选择（2026-12-19 SEV拍板接U24）：默认仍七爷-全能，U24试通再切默认。
+const H3_WORKFLOWS = {
+  qiye: { label: '七爷-全能-首帧参考音频', candidates: ['U视频-MINIMAX-H3/七爷-全能-首帧参考音频.json'] },
+  u24: { label: 'U24-文武双修T8版双采参考生视频', candidates: ['U视频-MINIMAX-H3/U24-文武双修T8版双采参考生视频.json', 'U24-文武双修T8版双采参考生视频.json'] },
+};
+async function fetchH3Workflow(key) {
+  const spec = H3_WORKFLOWS[key] || H3_WORKFLOWS.qiye;
+  for (const name of spec.candidates) {
+    const wf = await fetchWorkflowByName(name);
+    if (wf) return { wf, label: spec.label };
+  }
+  throw new Error('机器上没找到工作流「' + spec.label + '」，确认 ZEALMAN 面板里这个工作流还在。');
+}
+async function fetchH3WorkflowLegacy() {
   const tryGet = async (p) => {
     const r = await comfyFetch('/userdata/' + encodeURIComponent(p), {}, 30000);
     if (!r.ok) return null;
@@ -1764,7 +1776,8 @@ ipcMain.handle('autodl:generate', async (e, job) => {
   const audioNames = [];
   for (let i = 0; i < job.audios.length; i++) { send(`上传 Audio${i + 1}到机器…`); audioNames.push(await comfyUpload(path.join(assetsDir(), job.audios[i]), `Audio${i + 1}`)); }
   send('读取机器工作流…');
-  const wf = await fetchH3Workflow();
+  const { wf, label: wfLabel } = await fetchH3Workflow(job.machineWorkflow);
+  send('机器工作流：' + wfLabel + '…');
   const classes = [...(wf.nodes || []).map(n => n.type), 'LoadImage', 'LoadAudio'];
   const objectInfo = await fetchObjectInfo(classes);
   const { prompt, warnings } = convertWorkflow(wf, objectInfo);
@@ -1780,7 +1793,7 @@ ipcMain.handle('autodl:generate', async (e, job) => {
   send('从机器下载成片…');
   const rel = await comfyDownloadOutput(file, job.projectId, job.nodeId);
   const genSec = (Date.now() - startedAt) / 1000;
-  const out = { taskId: promptId, rel, usage: { amount: +(genSec / 3600 * AUTODL_RATE).toFixed(3), currency: '元（机器时长约，整机开机费另计）' } };
+  const out = { taskId: promptId, rel, workflow: wfLabel, usage: { amount: +(genSec / 3600 * AUTODL_RATE).toFixed(3), currency: '元（机器时长约，整机开机费另计）' } };
   // 生成后超清：失败不丢原版，错误原文带回前端提示
   if (['1080p', '1440p'].includes(job.upscale)) {
     try { out.upscale = await runMachineUpscale({ rel, target: job.upscale, ratio: job.ratio, projectId: job.projectId, nodeId: job.nodeId, send }); }

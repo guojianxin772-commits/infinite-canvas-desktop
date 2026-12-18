@@ -1,11 +1,11 @@
 {
-  "version": "1.21.1",
-  "commit": "42bbf2fac6cb61adde97491b9ce5df4b910388fc",
-  "notes": "防烧字幕（#177 G02实证）：机器工作流若带字幕/文字叠加开关提交前默认关死；预检总闸新增烧字幕风险黄标（双人/长台词段标黄，只警告不拦）；生成器新增「加防字幕句」一键补一遍、已有不重复。升级后完全退出画布再打开。",
+  "version": "1.22.0",
+  "commit": "",
+  "notes": "机器工作流选择器：生成器与批量面板可选「七爷-全能（默认）」或「U24-文武双修T8版双采参考生视频」，默认仍旧工作流。U24注入复用首帧/参考图/参考音频/提示词/时长/宽高映射与防烧字幕关开关。升级后完全退出画布再打开，开机后先只跑一发双人段对比。",
   "files": [
     {
       "path": "main.js",
-      "sha256": "0d674e395fec50920df01aa7764a86ba1b78af20f50a6bf1ffb4395ec65f34f9"
+      "sha256": "c6e9c6b2c082eaff66b717c14190337bd34128e06af64312b65b85f84be9ee1f"
     },
     {
       "path": "preload.js",
@@ -13,11 +13,11 @@
     },
     {
       "path": "package.json",
-      "sha256": "a40a6a2c4cd959cdbe780912e965a3752907a93c998619b27e3ce5471d3edf93"
+      "sha256": "b9d5cf8e4a8493939880ea0aa3fd897832fab86dd8b7285a1a8cd9a526fb2f4a"
     },
     {
       "path": "renderer/index.html",
-      "sha256": "c062ac90aa2a8c42fdd68cda3de1d5ce06391334604998b06b5bd18525febe06"
+      "sha256": "cb6de834717435e056460d0de38f42c883af4b729c44a9bb60f55b1671259e17"
     },
     {
       "path": "renderer/style.css",
@@ -25,7 +25,7 @@
     },
     {
       "path": "renderer/app.js",
-      "sha256": "33823d2986a5f5707aed5a032f23daaf90511119b5243c8d142cd6b1d6d76905"
+      "sha256": "4ba9ee93844222e8afaa1b93ea03a0c88ec08ea43ebc21a90113f67dc26f0d33"
     }
   ]
 }
