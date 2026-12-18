@@ -1164,7 +1164,7 @@ ipcMain.handle('autodl:powerOff', async (_e, { force } = {}) => {
 // 机器工作流选择（2026-12-19 SEV拍板接U24）：默认仍七爷-全能，U24试通再切默认。
 const H3_WORKFLOWS = {
   qiye: { label: '七爷-全能-首帧参考音频', candidates: ['U视频-MINIMAX-H3/七爷-全能-首帧参考音频.json'] },
-  u24: { label: 'U24-文武双修T8版双采参考生视频', candidates: ['U视频-MINIMAX-H3/U24-文武双修T8版双采参考生视频.json', 'U24-文武双修T8版双采参考生视频.json'] },
+  u24: { label: 'U24-文武双修T8版双采参考生视频（V927优先）', candidates: ['U视频-MINIMAX-H3/U24-文武双修T8版MiniMaxH3双采参考生视频V927.json', 'U视频-MINIMAX-H3/U24-文武双修T8版MiniMaxH3双采参考生视频V2.json', 'U视频-H3专项/U24-文武双修版MiniMaxH3双采参考生视频-API.json'] },
 };
 async function fetchH3Workflow(key) {
   const spec = H3_WORKFLOWS[key] || H3_WORKFLOWS.qiye;
