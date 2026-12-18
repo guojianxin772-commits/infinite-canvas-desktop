@@ -1,6 +1,6 @@
 {
   "version": "1.19.1",
-  "commit": "b8c6f7df7d2ad94a7fe83eec4eaa783a56eab843",
+  "commit": "4e7ed0fefaa1508e0ab924bba77a12dc60d38928",
   "notes": "紧急修复机器H3真机400：清旧参考槽正则误删ref_image_size参数，两颗Conditioning节点都受影响；现只清带编号槽位，并加提交前全工作流必填兜底（缺失按object_info默认值补、连线必填缺失停提交报错）。升级后完全退出画布再打开，只重试G01一段验证。",
   "files": [
     {
