@@ -1,7 +1,7 @@
 {
-  "version": "1.22.1",
-  "commit": "1880b6e68083848c29534821ab81c4047ec6f944",
-  "notes": "修U24工作流实际文件名：v1.22.0候选名在机器上不存在、选U24必报没找到工作流。现优先U24-文武双修T8版MiniMaxH3双采参考生视频V927，其次V2，再其次H3专项API版；默认仍七爷-全能。升级后完全退出画布再打开，开机选U24只跑一发双人段验证。",
+  "version": "1.23.0",
+  "commit": "bcd20b7d18bd9232cc2be454aa7dfe0860782f00",
+  "notes": "秋拾思路借鉴（只用公开介绍）：编剧卡加剧本填空指南+提问模板，导演卡加分镜表→草图说明→拍摄方案→剪辑设定→时间分配交付物链，新增成片诊断卡（诊断前四句必填+镜头语言/叙事结构/故事节奏/音频声音四维评分+止损3项，点卡生成四维诊断表）。升级后完全退出画布再打开，打开技能包确认成片诊断卡在、点生成四维诊断表。",
   "files": [
     {
       "path": "main.js",
@@ -13,11 +13,11 @@
     },
     {
       "path": "package.json",
-      "sha256": "f95d27a0a0dc7d02faddf467496a70b40c919b4614c7b5cb702ddc45746d31dd"
+      "sha256": "3459c8d25a9b356b89bac09eaf1beb9b5c25c95707824d9298d1ca9291560c8b"
     },
     {
       "path": "renderer/index.html",
-      "sha256": "cb6de834717435e056460d0de38f42c883af4b729c44a9bb60f55b1671259e17"
+      "sha256": "80d2a9c30dfd4da51fbb929a7c2c90f4c31b838b107acb3c4ed7efbae3fbaee0"
     },
     {
       "path": "renderer/style.css",
@@ -25,7 +25,7 @@
     },
     {
       "path": "renderer/app.js",
-      "sha256": "4ba9ee93844222e8afaa1b93ea03a0c88ec08ea43ebc21a90113f67dc26f0d33"
+      "sha256": "dd1538c4864bb09c1ff8b95fcf4496422a772580b92973d28adf4bb597eef1ec"
     }
   ]
 }
