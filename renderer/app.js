@@ -3156,6 +3156,121 @@ function initScriptPipeline() {
   };
 }
 
+
+// ---- AI技能包：八工种（v1.17.1）----
+// 内容提炼自本地生产规则（story-task-rules.md / narration-craft.md / AGENTS.md），
+// 本地规则引擎生成，不接外部平台、不需API Key；可导出/导入md更新。
+const SKILL_PACK = [
+  { id: 'writer', name: '编剧', icon: '✍️', duty: '结构与台词：开场3-5秒砸最狠事实（处境不是反转），情绪链愤怒/震惊先行再治愈；对白完整有情绪（称呼+动作+情绪转折+真人标记：重复/抢话/句尾词/吸气抽噎），不干巴巴短句，时长装不下就拉长段不砍情绪；口音写死具体地方+标志词。',
+    check: ['前5秒划走测试过', '每句重台词带表演（表情+身体动作）', '金句不砍、事实数字不动', '煽情点搭真细节不编造'] },
+  { id: 'director', name: '导演', icon: '🎬', duty: '机位运镜表演调度：先推POV站位/眼高/朝向与主体动作目标，景别服从揭示逻辑（远景拉近不贴脸开场）；每段必有物理量运镜（呼吸晃/视线游移/推近cm/秒），禁static shot；人物进场有过程、首帧定动作起点；听者反应链不断，表情句中变、眼神不钉镜头。POV本人不出镜：只声音主体、无外貌服装描述、手只入下缘<15%。',
+    check: ['机位逻辑四项过（站位/朝向/景别/承重）', '运镜写物理量', '末句防抢声：画内人锁嘴低头退后景', '首帧=构图锚点图1'] },
+  { id: 'action', name: '武术指导', icon: '🥋', duty: '动作设计与安全：动作链连续可读，一镜一组连贯动作不贪多；物理承重不悬空、工具尖进缝作支点、行动路径合理（有门不翻墙）；危险动作只作剧情状态呈现（磨破/包扎），不渲染真实伤害过程；动物全程连续可见防复制（一只狗一只猫写死数量）。',
+    check: ['穿模/门墙/路径/表情四关', '动作起止状态与首帧一致', '数量写死不复制', '安全距离与承重合理'] },
+  { id: 'art', name: '美术指导', icon: '🎨', duty: '场景道具色调锚点：空间模型先行（平面+四面展开），母版阳面/阴面反打，首帧只从母版底图编辑派生禁参考重生；人物房子每故事全新、锚点只用大特征不用痣疤小特征；色调中性温润克制、低饱和、肤色保真，禁暖黄舞台光/网红感/2383。',
+    check: ['定位反推：逐张派生来源可查', '家具身份位置跨镜一致', '比例硬数（人占门洞0.78-0.85）', '成色全屋统一不默认老破旧'] },
+  { id: 'light', name: '灯光', icon: '💡', duty: '光四分法：室内白天/室内夜晚/室外阴天/室外晴天逐段标注主光方向与光源（单光源优先写死位置）；空气层侧逆光悬浮尘；皮肤真实感（毛孔/桃绒毛/皮下血色/眼神光，禁磨皮）；暗部留细节不死黑、肤色不偏黄不偏红。',
+    check: ['每段光时段标注', '光源位置跨镜一致', '无追光/顶灯平光', '首帧词写光不靠后期调色'] },
+  { id: 'continuity', name: '场记', icon: '📋', duty: '连续性与编号：挂图图1首帧、图2起按说话先后排定版板、不说话者最后；提示词(Sx)=说话顺序从S1连续，音频绑定S号=图号，两套差一位不对齐；定义行不许出现(Sx)；每声只挂一次、参考音合计≤15秒（双人各7秒）；[Shot 1]只描述首帧已有画面。',
+    check: ['(Sx)从S1连续', 'Audio序=说话序、绑定S=图号', '定义行无(Sx)', '词图逐项对齐'] },
+  { id: 'sound', name: '收音', icon: '🎙️', duty: '环境音三层：底噪全程垫底8-12%、动作声跟动作走、近场声贴台词气口；金句前抽空、黑屏停；参考音直接挂下载样本借音色不用生成片外词，3-8秒干净人声无笑声无背景音乐；声音锚点逐字复用、串声退片（画内脸越大越锁得住）。',
+    check: ['三层逐段有落点', '参考音原版+7秒版齐', '合计≤15秒', '听者锁嘴防抢声'] },
+  { id: 'post', name: '后期特效', icon: '✨', duty: '字幕逐句在说话前约0.2秒入、说完出，可改字选字体；黄字卡只写已核实事实、白字黑边画面上方避字幕；转场默认硬切（叠化/闪白/推镜可选）；配乐完整打法：逐段2-3点、对话压低渐弱留底、金句抽空、黑屏停，曲目免版权注明出处；黑屏结尾两行约7秒。',
+    check: ['字幕逐句不对位堆屏', '黄字只写核实事实', '音乐默认80%抽空渐弱', '封面/环境音默认关可自选'] },
+];
+const skillEnabled = (id) => prefs()['skill_' + id] !== false;
+function skillNoteFor(skill, node) {
+  const d = node.pipeData || {};
+  const ctx = [d.code, d.head, d.scene].filter(Boolean).join(' · ');
+  return `【${skill.icon} ${skill.name}】${ctx ? ctx + '\n' : ''}${skill.duty}\n检查：${skill.check.map(c => '☐' + c).join(' ')}`;
+}
+// 应用到节点备注（不改提示词/挂图挂声）；重复应用同工种只更新不叠加
+function applySkillToNode(skill, node) {
+  const note = skillNoteFor(skill, node);
+  node.pipeData = node.pipeData || {};
+  node.pipeData.skillNotes = node.pipeData.skillNotes || {};
+  node.pipeData.skillNotes[skill.id] = note;
+  const marker = `【${skill.icon} ${skill.name}】`;
+  const body = String(node.body || '');
+  const lines = body.split('\n');
+  const start = lines.findIndex(l => l.startsWith(marker));
+  if (start >= 0) {
+    let end = start + 1;
+    while (end < lines.length && !/^【.+】/.test(lines[end])) end++;
+    lines.splice(start, end - start, ...note.split('\n'));
+    node.body = lines.join('\n');
+  } else node.body = (body ? body + '\n' : '') + note;
+  return note;
+}
+async function applySkill(skillId) {
+  const skill = SKILL_PACK.find(s => s.id === skillId);
+  if (!skill) return;
+  if (!skillEnabled(skillId)) { toast(`「${skill.name}」技能已关，先打开开关`); return; }
+  const sel = nodeById(selId);
+  let targets = sel && (sel.pipe === 'storyboard' || sel.pipe === 'script' || sel.kind === 'video') ? [sel]
+    : proj.nodes.filter(n => n.pipe === 'storyboard');
+  if (!targets.length) { toast('先建剧本流水线（或选中一个分镜/视频节点），再应用技能', 9000); return; }
+  for (const n of targets) {
+    if (n.kind === 'video') { // 视频节点注入备注，不动提示词与挂图挂声
+      const tmp = { pipeData: n.pipeData || (n.pipeData = {}), body: n.importNote || '' };
+      applySkillToNode(skill, tmp); n.importNote = tmp.body;
+    } else applySkillToNode(skill, n);
+  }
+  save(); await render();
+  toast(`${skill.icon} ${skill.name}已应用到 ${targets.length} 个节点（备注注入，提示词/挂图挂声未动）`);
+}
+function skillPackMarkdown() {
+  return '# AI技能包（八工种）\n\n> 本地生产规则提炼，可编辑后导入更新。\n\n' +
+    SKILL_PACK.map(s => `## ${s.icon} ${s.name}（${s.id}）\n\n职责：${s.duty}\n\n检查清单：\n${s.check.map(c => '- ' + c).join('\n')}`).join('\n\n') + '\n';
+}
+function importSkillPackMarkdown(text) {
+  let updated = 0;
+  for (const s of SKILL_PACK) {
+    const re = new RegExp(`##[^\\n]*${s.name}[^\\n]*\\n([\\s\\S]*?)(?=\\n##\\s|$)`);
+    const m = re.exec(text);
+    if (!m) continue;
+    const duty = /职责[：:]\s*([\s\S]*?)(?=\n检查清单|$)/.exec(m[1]);
+    const checks = [...m[1].matchAll(/^-\s*(.+)$/gm)].map(x => x[1].trim());
+    if (duty && duty[1].trim()) { s.duty = duty[1].trim(); updated++; }
+    if (checks.length) s.check = checks;
+  }
+  if (!updated) throw new Error('技能包md里没认出工种（要 ## 编剧（writer）格式，导出的文件改完再导入）');
+  return updated;
+}
+function renderSkillCards() {
+  const box = $('#skillCards');
+  if (!box) return;
+  box.innerHTML = SKILL_PACK.map(s => `
+    <div class="skillCard">
+      <div class="skillHead"><b>${s.icon} ${s.name}</b><span class="spacer"></span>
+        <label title="关掉后不能应用"><input type="checkbox" data-skill-switch="${s.id}" ${skillEnabled(s.id) ? 'checked' : ''}> 开</label></div>
+      <div class="skillDuty">${esc(s.duty)}</div>
+      <div class="skillCheck">${s.check.map(c => '☐ ' + esc(c)).join('<br>')}</div>
+      <button data-skill-apply="${s.id}">应用到${'分镜'}</button>
+    </div>`).join('');
+  box.querySelectorAll('[data-skill-switch]').forEach(sw => sw.addEventListener('change', () => {
+    prefs()['skill_' + sw.dataset.skillSwitch] = sw.checked; save();
+  }));
+  box.querySelectorAll('[data-skill-apply]').forEach(b => b.addEventListener('click', () => applySkill(b.dataset.skillApply)));
+}
+function initSkillPack() {
+  renderSkillCards();
+  $('#skillExport').onclick = () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([skillPackMarkdown()], { type: 'text/markdown' }));
+    a.download = 'AI技能包-八工种.md'; a.click(); URL.revokeObjectURL(a.href);
+    toast('技能包已导出md，改完可导入更新');
+  };
+  $('#skillImport').addEventListener('change', async (e) => {
+    const f = e.target.files[0]; e.target.value = '';
+    if (!f) return;
+    try {
+      const n = importSkillPackMarkdown(await f.text());
+      renderSkillCards(); toast(`技能包导入完成：更新 ${n} 个工种`);
+    } catch (err) { toast('技能包导入失败：' + (err.message || err), 9000); }
+  });
+}
+
 (async function init() {
   data = await window.api.loadData();
   if (!data || !data.projects?.length) {
@@ -3167,7 +3282,7 @@ function initScriptPipeline() {
   data.projects.forEach(pr => pr.nodes.forEach(n => { n.generating = false; n.status = ''; ensureHistory(n); }));
   settings = await window.api.getSettings();
   histLast = histSnapshot(); renderUndoButtons();
-  initCanvas(); initChrome(); initUpdate(); initMachine(); initBatch(); initSubjects(); initIdle(); initLedger(); initTimeline(); initGrid(); initScriptPipeline();
+  initCanvas(); initChrome(); initUpdate(); initMachine(); initBatch(); initSubjects(); initIdle(); initLedger(); initTimeline(); initGrid(); initScriptPipeline(); initSkillPack();
   await render();
   refreshBalance();
 })();

@@ -236,3 +236,9 @@ select,input,textarea{background:#1a1a1a;color:#f2f2f2;border:1px solid #333;bor
 .node.pipe-character .card{border-color:#6d2f8a}.node.pipe-scene .card{border-color:#2f8a4d}
 .node.pipe-storyboard .card{border-color:#8a2f3a}
 .pipeOps{padding:8px}.pipeOps button{width:100%}
+
+#skillCards{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
+.skillCard{background:#1c1c1c;border:1px solid #333;border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px}
+.skillHead{display:flex;align-items:center;gap:6px}
+.skillDuty{font-size:12px;color:#cfcfcf}.skillCheck{font-size:12px;color:#9a9a9a}
+.skillCard button{margin-top:auto}

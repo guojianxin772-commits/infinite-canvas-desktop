@@ -1,7 +1,7 @@
 {
-  "version": "1.17.0",
-  "commit": "8151088a8e4950f963966e54d47cacc3db7e5bfc",
-  "notes": "新增剧本流水线：左侧「剧本」入口（可关），粘贴/拖入剧本或全套包md自动拆分集、提取角色卡（声音/外观锚点、绑主体库或建定版板占位）、场景卡（母版占位）、分镜节点链并自动连线；分镜一键转现有视频生成节点（挂图挂声占位、拖素材自动填、进批量队列）。旧项目数据兼容。",
+  "version": "1.17.1",
+  "commit": "",
+  "notes": "剧本流水线追加AI技能包八工种：编剧/导演/武术指导/美术指导/灯光/场记/收音/后期特效，每卡独立开关，含职责模板+检查清单，一键应用到选中分镜或全部分镜（备注注入，不动提示词挂图挂声）；本地生产规则提炼，不接外部平台不需Key；技能包可导出/导入md更新。含v1.17.0剧本流水线。",
   "files": [
     {
       "path": "main.js",
@@ -13,19 +13,19 @@
     },
     {
       "path": "package.json",
-      "sha256": "cf20f1e1c1c13d0fa50122cf0bb24065e59e0c1690ac3061a5a619ce39f294a1"
+      "sha256": "bd16f51c6b23b1b146bdc623948accbd31b720b49321bb5e2bacfcf5ec67d85d"
     },
     {
       "path": "renderer/index.html",
-      "sha256": "d6108117248fd0bcb0357742c06a3523fdfd4db643ead8cd2beaff3e76414c31"
+      "sha256": "f620fd4c1a6af49fa6cf69ba493803e073f46acc26ed05809269c65daf2eb092"
     },
     {
       "path": "renderer/style.css",
-      "sha256": "bf4e2d0a452d7eac1e87fe410908658018720cdf91ad67c4fdc0f1b5ee7a3237"
+      "sha256": "abc2b8be34f435270a90c745a25598be538e9a818cf554898badcfb16a9f302d"
     },
     {
       "path": "renderer/app.js",
-      "sha256": "d25da257624b918deaff5d231937ceb039b16ba5f2344bf09753e9ac30bc83ce"
+      "sha256": "9982a378bf11dd5cfead7e007d868f1a2d2dda5fdd0334c658692fafa3ab5f28"
     }
   ]
 }
