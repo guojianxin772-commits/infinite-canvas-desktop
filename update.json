@@ -1,7 +1,7 @@
 {
-  "version": "1.16.2",
+  "version": "1.16.3",
   "commit": "273c5c34cc3e892e9a3ad05f3a2a4d1f4625e430",
-  "notes": "字幕逐句出现：一条台词按句拆分，按字数停顿估时逐句显示（句前0.2秒入、说完出），不再整段堆屏；每句可改字并微调入/出秒，长句自动断行，预览与导出同一时间轴。",
+  "notes": "修原版参考声填不进占位：全套包 Audio 写「voice/xxx-ref.mp3（原版）」时占位键清洗括号标注与「参考声」后缀，原版占位只收原版文件、7秒占位只收7秒版不互抢，旧占位拖入原版文件也能填；批量文件落在节点上走占位填入不再只取第一个；单文件导入失败报文件名且不中断整批。",
   "files": [
     {
       "path": "main.js",
@@ -13,7 +13,7 @@
     },
     {
       "path": "package.json",
-      "sha256": "cd4506324fcb85a0e4bf98c7dc5148e3a0276f7423dc6f5031d299ff56c7c2ea"
+      "sha256": "54da8631dbdae5180f180cb499cad256000461dc76d0c1b394487f94f475b479"
     },
     {
       "path": "renderer/index.html",
@@ -25,7 +25,7 @@
     },
     {
       "path": "renderer/app.js",
-      "sha256": "5936774bf61745187b35a8d8c340aae93db1d9dd5343cd1f01267bf89ba9fed1"
+      "sha256": "8af216de9e9abd1e33edf7bb1f9ed33ccea0da2ea24f0afba2a36bf6395697a8"
     }
   ]
 }

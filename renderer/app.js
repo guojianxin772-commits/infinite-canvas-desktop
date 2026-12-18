@@ -382,8 +382,10 @@ async function nodeEl(n) {
       else placeSubject(subjId, { x: n.x + 360, y: n.y });
       return;
     }
-    const f = e.dataTransfer.files[0];
-    if (f) await importToNode(n, f);
+    const files = [...e.dataTransfer.files];
+    // 批量文件落在节点上也要走占位填入，不能只取第一个、其余静默丢掉
+    if (files.length > 1) { await handleCanvasDrop(files, { x: n.x, y: n.y }); return; }
+    if (files[0]) await importToNode(n, files[0]);
   });
   return el;
 }
@@ -495,7 +497,7 @@ function pasteClipboard(at) {
 function duplicateSelection() { if (copySelection()) pasteClipboard(); }
 async function importToNode(n, file) {
   const srcPath = window.api.getPathForFile(file);
-  if (!srcPath) { toast('拿不到文件路径，请从资源管理器拖文件进来。'); return; }
+  if (!srcPath) { toast('拿不到文件路径，请从资源管理器拖文件进来。'); return false; }
   const r = await window.api.importAsset({ srcPath, projectId: proj.id, nodeId: n.id });
   if (['video','image','audio'].includes(n.kind)) addHistory(n, r.rel);
   else { n.rel = r.rel; n.duration = 0; }
@@ -503,6 +505,7 @@ async function importToNode(n, file) {
   if (n.title === KIND_LABEL[n.kind]) n.title = r.fileName.replace(/\.[^.]+$/, '');
   delete assetCache[n.rel];
   save(); render();
+  return true;
 }
 function kindOfFile(name) {
   const e = name.split('.').pop().toLowerCase();
@@ -1072,7 +1075,12 @@ function parsePack(text) {
     for (const au of h.rest.matchAll(/Audio\s*(\d+)\s*(?:=\s*([^，,；;。]+?))?\s*(?:绑\s*S\d+|(?=[，,；;。]|$))/g)) {
       let name = (au[2] || '').replace(/绑\s*S\d+.*$/, '').trim();
       if (!name) name = speakers[+au[1]] || '';
-      if (name) audios.push({ slot: +au[1], name });
+      if (!name) continue;
+      // 「voice/xxx-ref.mp3（原版）」：括号标注不是文件名的一部分，清洗掉再作占位键，
+      // 但记住变体——原版占位只收原版文件、7秒占位只收7秒版，不互抢。
+      const variant = /7s/i.test(name) ? '7s' : (/原版/.test(name) ? 'orig' : '');
+      name = name.replace(/[（(][^）)]*[）)]/g, '').replace(/\s*参考声\s*$/, '').trim();
+      audios.push({ slot: +au[1], name, variant });
     }
     audios.sort((a, b) => a.slot - b.slot);
     const subtitles=[...block[1].matchAll(/<d>\s*(?:\[[^\]]*\])?\s*([^<]+)<\/d>/g)].map(x=>x[1].trim()).filter(Boolean);
@@ -1105,8 +1113,23 @@ function parsePack(text) {
   return { segs, endCard, ratio, yellowCards, publish: pub };
 }
 const fileStem = (name) => String(name || '').replace(/\.[^.]+$/, '');
-// 归一化：去目录前缀（raw/ boards/ voice/）、去扩展名、转小写
-const normStem = (name) => fileStem(String(name || '').split(/[\\/]/).pop()).trim().toLowerCase();
+// 归一化：去目录前缀（raw/ boards/ voice/）、去（原版）等括号标注与「参考声」后缀、
+// 去扩展名、转小写。旧占位键「voice/xxx-ref.mp3（原版） 参考声」与拖入文件
+// 「xxx-ref.mp3」必须归一到同一 stem，不能靠扩展名清洗偶然吞掉后缀。
+const normStem = (name) => fileStem(
+  String(name || '').split(/[\\/]/).pop()
+    .replace(/[（(][^）)]*[）)]/g, '')
+    .replace(/\s*参考声\s*$/, '')
+    .trim()
+).trim().toLowerCase();
+// 占位变体：键里写死7s→只收7秒版；写死（原版）→只收原版（文件名不带7s）。
+// 中文名/别名类泛占位无变体标记，原版与7秒都可收（7秒优先在别处处理）。
+function variantOfKeys(keys) {
+  const raw = (keys || []).join(' ');
+  if (/(^|[-_\s])7s(?=$|[-_\s.])/i.test(raw) || /7秒/.test(raw)) return '7s';
+  if (/原版/.test(raw)) return 'orig';
+  return '';
+}
 const codeOf = (stem) => { const m = /^([a-z]+\d+[a-z]?)(?=$|[-_\s])/.exec(stem); return m ? m[1] : ''; };
 // 占位键的全部可匹配形态：importKey/标题/别名 的 basename + 编号后的人名后缀（B1-xiaoqi→xiaoqi）
 function keyStemsOf(keys) {
@@ -1126,6 +1149,11 @@ function keyStemsOf(keys) {
 function matchScore(keys, fileName) {
   const fs = normStem(fileName);
   if (!fs) return 0;
+  // 变体隔离：原版占位不收7秒版文件，7秒占位不收原版文件（各归其位不互抢）
+  const variant = variantOfKeys(keys);
+  const fileIs7s = /(^|[-_\s])7s(?=$|[-_\s])/.test(fs);
+  if (variant === 'orig' && fileIs7s) return 0;
+  if (variant === '7s' && !fileIs7s) return 0;
   let best = 0;
   for (const ks of keyStemsOf(keys)) {
     if (fs === ks) best = Math.max(best, 100);
@@ -1160,8 +1188,9 @@ const nodeKeys = (n) => {
   return [...keys, ...keys.flatMap(aliasesInText)];
 };
 function matchFileFor(token, files, kind, aliases) {
+  const variant = variantOfKeys([token, ...(aliases || [])]);
   const cand = files.filter(f => kindOfFile(f.name) === kind)
-    .map(f => ({ f, sc: matchScore([token, ...(aliases || []), ...aliasesInText(token)], f.name) + (kind === 'audio' && /7s/i.test(f.name) ? 5 : 0) }))
+    .map(f => ({ f, sc: matchScore([token, ...(aliases || []), ...aliasesInText(token)], f.name) + (kind === 'audio' && variant !== 'orig' && /7s/i.test(f.name) ? 5 : 0) }))
     .filter(x => x.sc >= 60)
     .sort((a, b) => b.sc - a.sc);
   return cand.length ? cand[0].f : null;
@@ -1189,15 +1218,24 @@ async function importPack(file, mediaFiles, pos) {
     const sp1 = sg.audios[0] && /^[\u4e00-\u9fa5]+/.exec(sg.audios[0].name);
     if (board && sp1) learned[sp1[0]] = board.replace(/^[a-z]+\d+[a-z]?[-_]/, '');
   }
-  const findExisting = (key, kind) => proj.nodes.find(n => n.kind === kind && n.rel &&
-    (n.importKey === key || fileStem(n.fileName || '') === key || n.title === key));
+  // 已拖入画布的同名素材直接复用：按清洗后 stem 比对（占位键带 voice/ 前缀、
+  // （原版）后缀时，精确键比对会对不上已在画布上的原版文件、另建空占位）
+  const findExisting = (key, kind, title) => proj.nodes.find(n => n.kind === kind &&
+    ((n.rel && (n.importKey === key || n.title === key ||
+      (normStem(key) && (normStem(n.fileName || '') === normStem(key) || normStem(n.importKey || '') === normStem(key))) &&
+      matchScore([key, title], n.fileName || n.title) >= 100)) ||
+     // 旧版留下的空占位（键带（原版）后缀）也复用，不另建一个空的
+     (!n.rel && n.importKey && normStem(n.importKey) === normStem(key) &&
+      variantOfKeys([n.importKey, n.title]) === variantOfKeys([key, title]))));
   async function refNode(kind, key, title, matchToken, x, y, aliases) {
     if (shared.has(kind + ':' + key)) return shared.get(kind + ':' + key);
-    let n = findExisting(key, kind);
+    let n = findExisting(key, kind, title);
     if (!n) {
       n = addNode(proj, kind, x, y, title);
       n.importKey = key;
       if (aliases && aliases.length) n.importAliases = aliases;
+    }
+    if (!n.rel) { // 新建或复用的空占位：同批文件里找匹配填入
       const f = matchFileFor(matchToken, mediaFiles, kind, aliases);
       if (f) { used.add(f); await importToNode(n, f); n.title = title; }
     }
@@ -1217,7 +1255,8 @@ async function importPack(file, mediaFiles, pos) {
       rx += 360;
     }
     for (const au of s.audios) {
-      const n = await refNode('audio', au.name, au.name + ' 参考声', au.name, rx, rowY, aliasesForName(au.name, learned));
+      const mark = au.variant === 'orig' ? '（原版）' : '';
+      const n = await refNode('audio', au.name, au.name + mark + ' 参考声', au.name + mark, rx, rowY, aliasesForName(au.name, learned));
       if (!refs.includes(n)) refs.push(n);
       rx += 360;
     }
@@ -1259,28 +1298,33 @@ async function handleCanvasDrop(files, pos) {
     r.used.forEach(f => used.add(f));
   }
   let i = 0, filled = 0;
-  // 音频 7 秒版优先：同名原版+7秒版一起拖入时先填 7 秒版
+  const failed = [];
+  // 音频 7 秒版优先：同名原版+7秒版一起拖入时先填 7 秒版（原版占位有变体隔离，不会被抢）
   const ordered = [...media].sort((a, b) => (/7s/i.test(b.name) ? 1 : 0) - (/7s/i.test(a.name) ? 1 : 0));
   for (const f of ordered) {
     if (used.has(f)) continue;
-    const kind = kindOfFile(f.name);
-    // 占位填充：同分最高的一批占位全填（同人物多段参考声共用一个文件）
-    const scored = proj.nodes.filter(n => !n.rel && n.kind === kind && (n.importKey || n.importAliases))
-      .map(n => ({ n, sc: matchScore(nodeKeys(n), f.name) })).filter(x => x.sc >= 60);
-    if (scored.length) {
-      const top = Math.max(...scored.map(x => x.sc));
-      for (const { n } of scored.filter(x => x.sc === top)) {
-        const t = n.title; await importToNode(n, f); n.title = t; filled++;
+    try {
+      const kind = kindOfFile(f.name);
+      // 占位填充：同分最高的一批占位全填（同人物多段参考声共用一个文件）
+      const scored = proj.nodes.filter(n => !n.rel && n.kind === kind && (n.importKey || n.importAliases))
+        .map(n => ({ n, sc: matchScore(nodeKeys(n), f.name) })).filter(x => x.sc >= 60);
+      if (scored.length) {
+        const top = Math.max(...scored.map(x => x.sc));
+        for (const { n } of scored.filter(x => x.sc === top)) {
+          const t = n.title;
+          if (await importToNode(n, f)) { n.title = t; filled++; } else failed.push(f.name);
+        }
+        continue;
       }
-      continue;
-    }
-    const n = addNode(proj, kind, pos.x + i * 340, pos.y + (mds.length ? 520 : 0));
-    await importToNode(n, f); i++;
+      const n = addNode(proj, kind, pos.x + i * 340, pos.y + (mds.length ? 520 : 0));
+      if (await importToNode(n, f)) i++; else { proj.nodes = proj.nodes.filter(x => x.id !== n.id); failed.push(f.name); }
+    } catch (e) { failed.push(`${f.name}（${e.message || e}）`); } // 单文件失败不中断整批
   }
   save(); await render();
   const missing = proj.nodes.filter(n => !n.rel && n.importKey && (n.kind === 'image' || n.kind === 'audio'));
-  if (filled || missing.length)
-    toast(`素材填入占位 ${filled} 个` + (missing.length ? `；还缺 ${missing.length} 个（${[...new Set(missing.map(n => n.title))].join('、')}）` : '；占位全填满'), 9000);
+  if (filled || missing.length || failed.length)
+    toast(`素材填入占位 ${filled} 个` + (missing.length ? `；还缺 ${missing.length} 个（${[...new Set(missing.map(n => n.title))].join('、')}）` : '；占位全填满') +
+      (failed.length ? `；导入失败 ${failed.length} 个：${failed.join('、')}` : ''), 12000);
   await fillPlaceholdersFromOrphans(false);
 }
 // 游离素材节点（有文件、无连线）归位到同名占位：内容移入占位，删游离节点
