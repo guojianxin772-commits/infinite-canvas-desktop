@@ -1,31 +1,31 @@
 {
-  "version": "1.20.0",
-  "commit": "e67d7765297cfa08dfefb94d9491093f3c02a84f",
-  "notes": "新增正在生成任务面板：顶栏常驻显示生成中几段、哪段、已耗时，点开看全部进行中/排队/刚完成/失败，含通道与阶段（机器查ComfyUI队列位置、真真有真实进度才显示百分比），点行定位节点；批量逐段实时更新。设置里可关。升级后完全退出画布再打开。",
+  "version": "1.21.0",
+  "commit": "",
+  "notes": "新增去字幕（视频节点按钮/右键「本地去字幕」，设置可关）：本地 ffmpeg 三模式——裁切底部（比例滑杆，可放大回原高度补比例）、delogo 模糊涂抹（区域 x/y/w/h 可调，非 AI 重绘可能留痕）、黑条遮盖；先抽帧预览红框，处理后存历史新版原片保留。另加云端去字幕（真真）：火山字幕擦除标准/高精度按秒计费、LTX 去字幕水印 5–20 秒 ¥0.05/秒，提交前确认价格、实扣进账本。不连 AutoDL。升级后完全退出画布再打开。",
   "files": [
     {
       "path": "main.js",
-      "sha256": "f2f1f997821ed94e226f917615f6d654efad387d1d83ef98db0267a859cd57ce"
+      "sha256": "8852264f3c69444c368fb4c898e6ea328e7d85c4fc504a92c3706c49c5b22ee5"
     },
     {
       "path": "preload.js",
-      "sha256": "1df0f69cc14caaae0af8b2381834157e582cd55d919e7649a077ed7917211c5e"
+      "sha256": "c28fe1bb698b9aeb82a51c9218edc910bc254279ae11a2ef9daf15f6a0a6ac81"
     },
     {
       "path": "package.json",
-      "sha256": "54c35b810f93e968172c1f13da1d71b9d3bf19d11fe6ee670bb837225cfac237"
+      "sha256": "d3aee670f0f927ac85482d664ff6000a0c8890bcb435d90dec2a8b60884fdf9a"
     },
     {
       "path": "renderer/index.html",
-      "sha256": "1940f44828d35bfbb00524fa3d38f28f570357d523fe228f780e6a7f5d09a055"
+      "sha256": "81a64b1c62ca6db4fb95ec39d0bdd04d7de8938c1f54d3d558284bdfe6c007e6"
     },
     {
       "path": "renderer/style.css",
-      "sha256": "3b18bd1c42f54125486bb791341eda0a27cb87aa4296821c1341a5c24216f79e"
+      "sha256": "5526abda7afde02351b149cca186d4bd2698c5b6772e924557831ac2a3fce57c"
     },
     {
       "path": "renderer/app.js",
-      "sha256": "866efde9bb5a0b0cc5fff132691b68aa8e84f283660ef83f2e768327c9592dc1"
+      "sha256": "70a6834b62f79d710121c4528a25f4d2434d80510922e4f882a25a2e1706a3ac"
     }
   ]
 }

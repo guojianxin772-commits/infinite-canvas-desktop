@@ -306,3 +306,13 @@ select,input,textarea{background:#1a1a1a;color:#f2f2f2;border:1px solid #333;bor
 .taskRow.failed .taskBadge{background:#552222;color:#ffb3b3}
 .taskBar{height:5px;background:#333;border-radius:3px;margin-top:5px;overflow:hidden}
 .taskBar i{display:block;height:100%;background:#e8a020}
+/* 本地去字幕面板 v1.21.0 */
+#subtitlePanel{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;z-index:60}
+#subtitlePanel.hidden{display:none}
+#subtitlePanel .panel{background:#232323;border:1px solid #333;border-radius:16px;padding:18px;width:min(860px,94vw);max-height:92vh;overflow-y:auto;display:flex;flex-direction:column;gap:12px}
+#subPreviewWrap{position:relative;line-height:0;background:#111;border-radius:10px;overflow:hidden}
+#subPreviewImg{width:100%;display:block}
+#subBox{position:absolute;border:2px solid #ff4d4d;background:rgba(255,77,77,.25);box-sizing:border-box;pointer-events:none}
+.subCtl{display:flex;flex-wrap:wrap;gap:16px;align-items:center}
+.subCtl.hidden{display:none}
+.subCtl input[type=range]{width:130px;vertical-align:middle}

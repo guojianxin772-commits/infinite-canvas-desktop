@@ -350,6 +350,7 @@ async function nodeEl(n) {
     <div class="ntitle"><span>${{ text: 'T', image: '▦', video: '▶', audio: '∿' }[n.kind]}</span>
       <span class="t" title="双击改名">${esc(n.title)}</span>
       ${['video','image','audio'].includes(n.kind) && (n.history || []).length ? `<button class="hist" title="生成历史：抽卡对比">历史 ${n.history.length}版</button>` : ''}
+      ${n.kind === 'video' && n.rel && featOn('localSubtitle') ? '<button class="subBtn" title="本机 ffmpeg 去字幕：裁切/模糊涂抹/黑条，不连 AutoDL">本地去字幕</button>' : ''}
       ${n.kind === 'video' && n.rel && featOn('tailFrame') ? '<button class="tailBtn" title="截本段尾帧，挂到下一段作图1首帧参考（串镜）">截尾帧→下一段</button>' : ''}
       ${n.rel ? '<button class="dl">下载</button>' : ''}
       <button class="del">删除</button></div>
@@ -393,6 +394,8 @@ async function nodeEl(n) {
   el.querySelector('.del').addEventListener('click', () => deleteNode(n.id));
   const histBtn = el.querySelector('.hist');
   if (histBtn) histBtn.addEventListener('click', () => openHistory(n.id));
+  const subBtn = el.querySelector('.subBtn');
+  if (subBtn) subBtn.addEventListener('click', () => openSubtitlePanel(n));
   const tailBtn = el.querySelector('.tailBtn');
   if (tailBtn) tailBtn.addEventListener('click', () => tailFrameToNext(n));
   const dl = el.querySelector('.dl');
@@ -2755,7 +2758,10 @@ function initCanvas() {
       const id = nodeElHit.dataset.id;
       if (!selIds.has(id)) select(id);
       const count = selIds.size;
+      const hitNode = nodeById(id);
       showMenu(e.clientX, e.clientY, [
+        ...(hitNode && hitNode.kind === 'video' && hitNode.rel && featOn('localSubtitle')
+          ? [{ label: '本地去字幕（不连 AutoDL）', fn: () => openSubtitlePanel(hitNode) }] : []),
         { label: `复制${count > 1 ? `（${count} 个节点）` : ''}  Ctrl+C`, fn: copySelection },
         { label: '复制一份  Ctrl+D', fn: duplicateSelection },
         { label: `删除${count > 1 ? `（${count} 个）` : ''}`, fn: () => deleteNodes(new Set(selIds)) },
@@ -4019,3 +4025,100 @@ async function initUpdate() {
     } else if (m.status === 'downloading') btn.textContent = `下载更新 ${m.percent}%`;
   });
 }
+
+// ---- 本地去字幕（v1.21.0）：本机 ffmpeg，不连 AutoDL ----
+// 三模式：crop 裁切底部 / delogo 模糊涂抹（非 AI 重绘，可能留痕）/ blackbar 黑条。
+// 先抽帧预览红框区域，处理后 addHistory 存新版，原片保留可对比回退。
+let subNode = null, subBusy = false;
+const SUB_MODE_LABEL = { crop: '裁切底部', delogo: '模糊涂抹', blackbar: '黑条遮盖', cloud: '云端去字幕（真真）' };
+const SUB_CLOUD_LABEL = { 'volc-standard': '火山标准版', 'volc-high': '火山高精度版', ltx: 'LTX去字幕水印' };
+function subMode() { const r = document.querySelector('input[name="subMode"]:checked'); return r ? r.value : 'delogo'; }
+function subParams() {
+  return { mode: subMode(),
+    cropRatio: +$('#subCropRatio').value / 100,
+    x: +$('#subX').value / 100, y: +$('#subY').value / 100,
+    w: +$('#subW').value / 100, h: +$('#subH').value / 100,
+    scaleBack: $('#subScaleBack').checked, cloudModel: $('#subCloudModel').value };
+}
+function renderSubBox() {
+  const p = subParams(), box = $('#subBox');
+  $('#subCropCtl').classList.toggle('hidden', p.mode !== 'crop');
+  $('#subRectCtl').classList.toggle('hidden', p.mode === 'crop' || p.mode === 'cloud');
+  $('#subCloudCtl').classList.toggle('hidden', p.mode !== 'cloud');
+  $('#subBox').style.display = p.mode === 'cloud' ? 'none' : '';
+  $('#subCropVal').textContent = $('#subCropRatio').value + '%';
+  $('#subXVal').textContent = $('#subX').value + '%';
+  $('#subYVal').textContent = $('#subY').value + '%';
+  $('#subWVal').textContent = $('#subW').value + '%';
+  $('#subHVal').textContent = $('#subH').value + '%';
+  if (p.mode === 'crop') {
+    box.style.left = '0%'; box.style.width = '100%';
+    box.style.top = ((1 - p.cropRatio) * 100) + '%'; box.style.height = (p.cropRatio * 100) + '%';
+  } else {
+    box.style.left = (p.x * 100) + '%'; box.style.top = (p.y * 100) + '%';
+    box.style.width = (Math.min(p.w, 1 - p.x) * 100) + '%';
+    box.style.height = (Math.min(p.h, 1 - p.y) * 100) + '%';
+  }
+}
+async function openSubtitlePanel(n) {
+  if (!n.rel) { toast('本段还没有成片，先生成再去字幕'); return; }
+  subNode = n;
+  $('#subTitle').textContent = '本地去字幕 · ' + n.title;
+  $('#subStatus').textContent = '抽预览帧中…';
+  $('#subMeta').textContent = '';
+  $('#subtitlePanel').classList.remove('hidden');
+  renderSubBox();
+  try {
+    const r = await window.api.subtitlePreview({ rel: n.rel, title: n.title });
+    if (subNode !== n) return;
+    $('#subPreviewImg').src = await assetUrl(r.frameRel);
+    $('#subMeta').textContent = `原片 ${r.width || '?'}×${r.height || '?'} · ${r.duration ? r.duration.toFixed(1) + '秒' : '时长未知'} · ${r.hasAudio ? '有音轨（保留）' : '无音轨'}`;
+    $('#subStatus').textContent = '';
+  } catch (e) {
+    $('#subStatus').textContent = '';
+    toast('去字幕预览失败：' + (e.message || e), 12000);
+  }
+}
+async function runSubtitleRemove() {
+  const n = subNode;
+  if (!n || subBusy) return;
+  const p = subParams();
+  if (p.mode === 'cloud') {
+    const price = p.cloudModel === 'ltx' ? '¥0.05/秒（5–20秒，14秒约¥0.70）' : '按源视频秒数计费（高精度更贵），提交前预估、实扣以 usage 为准';
+    if (!(await askConfirm(`云端去字幕（${SUB_CLOUD_LABEL[p.cloudModel]}）要收费：${price}。原片会上传到真真，失败退款。确认提交？`))) return;
+  }
+  subBusy = true;
+  $('#subRun').disabled = true;
+  $('#subStatus').textContent = `处理中（${SUB_MODE_LABEL[p.mode]}，本机 ffmpeg）…`;
+  taskStart(n, '本地去字幕');
+  try {
+    const r = p.mode === 'cloud'
+      ? await window.api.subtitleCloud({ rel: n.rel, projectId: proj.id, title: n.title, nodeId: n.id, cloudModel: p.cloudModel })
+      : await window.api.subtitleRemove({ rel: n.rel, projectId: proj.id, title: n.title, ...p });
+    if (p.mode === 'cloud') recordLedger(n, 'success', r.usage, r.taskId, '', { model: 'zzai-subtitle-' + p.cloudModel, estimate: r.estimate ? r.estimate.amount : 0, nodeTitle: n.title + '（云端去字幕）' });
+    addHistory(n, r.rel, { label: '去字幕·' + (p.mode === 'cloud' ? SUB_CLOUD_LABEL[p.cloudModel] : SUB_MODE_LABEL[p.mode]) });
+    n.fileName = r.fileName || n.fileName;
+    save(); await render();
+    taskFinish(n, true, `去字幕完成 第${n.history[n.history.length - 1].ver}版`);
+    $('#subtitlePanel').classList.add('hidden');
+    toast(`去字幕完成（${SUB_MODE_LABEL[p.mode]}${r.usage && r.usage.amount != null ? '，实扣 ¥' + r.usage.amount : ''}），已存为第 ${n.history[n.history.length - 1].ver} 版并切为当前版，原片在历史里可对比回退`, 9000);
+  } catch (e) {
+    if (p.mode === 'cloud') recordLedger(n, 'failed', null, '', e.message, { model: 'zzai-subtitle-' + p.cloudModel, estimate: 0, nodeTitle: n.title + '（云端去字幕）' });
+    taskFinish(n, false, '去字幕失败');
+    toast('本地去字幕失败：' + (e.message || e), 12000);
+  } finally {
+    subBusy = false;
+    $('#subRun').disabled = false;
+    $('#subStatus').textContent = '';
+  }
+}
+(function wireSubtitlePanel() {
+  const close = () => { if (!subBusy) $('#subtitlePanel').classList.add('hidden'); };
+  $('#subClose').addEventListener('click', close);
+  $('#subCancel').addEventListener('click', close);
+  $('#subRun').addEventListener('click', runSubtitleRemove);
+  document.querySelectorAll('input[name="subMode"]').forEach(r => r.addEventListener('change', renderSubBox));
+  ['subCropRatio', 'subX', 'subY', 'subW', 'subH'].forEach(id =>
+    document.getElementById(id).addEventListener('input', renderSubBox));
+  $('#subtitlePanel').addEventListener('pointerdown', (e) => { if (e.target.id === 'subtitlePanel') close(); });
+})();

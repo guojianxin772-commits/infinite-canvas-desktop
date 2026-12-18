@@ -281,6 +281,40 @@
     <div id="reviewRows"></div>
   </div>
 </div>
+<div id="subtitlePanel" class="hidden">
+  <div class="panel">
+    <div class="histHead"><h3 id="subTitle">本地去字幕</h3><span class="spacer"></span>
+      <span class="histTip">本机 ffmpeg 处理，不连 AutoDL、不收费 · 处理后存历史新版，原片保留</span>
+      <button id="subClose">关闭</button></div>
+    <div id="subPreviewWrap"><img id="subPreviewImg" alt="预览帧"><div id="subBox"></div></div>
+    <div id="subMeta" class="note"></div>
+    <div class="row" style="flex-wrap:wrap;gap:14px">
+      <label><input type="radio" name="subMode" value="crop"> 裁切底部字幕区</label>
+      <label><input type="radio" name="subMode" value="delogo" checked> 模糊涂抹（delogo）</label>
+      <label><input type="radio" name="subMode" value="blackbar"> 黑条遮盖</label>
+      <label><input type="radio" name="subMode" value="cloud"> 云端去字幕（真真 AI 修复，收费）</label>
+    </div>
+    <div id="subCropCtl" class="subCtl hidden">
+      <label>裁掉底部 <input id="subCropRatio" type="range" min="2" max="50" value="14"> <span id="subCropVal">14%</span>（画面变矮，比例随之变）</label> <label><input id="subScaleBack" type="checkbox"> 裁切后本地放大回原高度（lanczos 拉伸补回比例，轻微变形、非 AI 超清）</label>
+    </div>
+    <div id="subCloudCtl" class="subCtl hidden">
+      <label>模型 <select id="subCloudModel">
+        <option value="volc-standard">火山字幕擦除·标准版（按源秒计费，价低）</option>
+        <option value="volc-high">火山字幕擦除·高精度版（按源秒计费，擦得更干净）</option>
+        <option value="ltx">LTX-2.3 去字幕水印（5–20秒，¥0.05/秒）</option>
+      </select></label>
+      <span class="note">自动识别字幕并补全画面，不用框区域；提交前预估价、实扣以 usage 为准，失败退款。原片会上传到真真。</span>
+    </div>
+    <div id="subRectCtl" class="subCtl">
+      <label>左 x <input id="subX" type="range" min="0" max="95" value="5"> <span id="subXVal">5%</span></label>
+      <label>上 y <input id="subY" type="range" min="0" max="95" value="80"> <span id="subYVal">80%</span></label>
+      <label>宽 w <input id="subW" type="range" min="5" max="100" value="90"> <span id="subWVal">90%</span></label>
+      <label>高 h <input id="subH" type="range" min="3" max="60" value="16"> <span id="subHVal">16%</span></label>
+    </div>
+    <p class="note">红框就是处理区域，对着预览帧调到盖住字幕。效果边界：模糊涂抹是拿边缘像素插值、不是 AI 重绘，字幕大/背景复杂时可能留模糊痕；裁切最干净但画面变矮；黑条最稳但留黑块。需本机装 ffmpeg（PowerShell 执行 winget install ffmpeg，装完重启画布）。</p>
+    <div class="row right"><span id="subStatus"></span><button id="subCancel">取消</button><button id="subRun" class="primary">开始处理</button></div>
+  </div>
+</div>
 <div id="menu" class="hidden"></div>
 <div id="settings" class="hidden">
   <div class="panel">
@@ -306,6 +340,7 @@
       <label><input type="checkbox" class="featSwitch" data-feat="budgetGate" checked> 预算闸</label>
       <label><input type="checkbox" class="featSwitch" data-feat="skillWork" checked> 技能包真干活</label>
       <label><input type="checkbox" class="featSwitch" data-feat="taskPanel" checked> 正在生成任务面板</label>
+      <label><input type="checkbox" class="featSwitch" data-feat="localSubtitle" checked> 本地去字幕</label>
     </div>
     <label>下载自动编号（每个故事独立计数，文件名「故事名-节点名-编号」）</label>
     <div id="dlCounterList"></div>

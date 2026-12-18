@@ -451,7 +451,7 @@ function runCmd(cmd, args, timeoutMs = 120000) {
     p.stderr.on('data', d => { err += d; if (err.length > 200000) err = err.slice(-200000); });
     p.on('error', (e) => {
       clearTimeout(timer);
-      if (e.code === 'ENOENT') reject(new Error(`本机没检测到 ${cmd}，审片/截尾帧用不了。装法：Windows 打开 PowerShell 执行 winget install ffmpeg，装完重启画布。`));
+      if (e.code === 'ENOENT') reject(new Error(`本机没检测到 ${cmd}，审片/截尾帧/本地去字幕用不了。装法：Windows 打开 PowerShell 执行 winget install ffmpeg，装完重启画布。`));
       else reject(e);
     });
     p.on('close', (code) => { clearTimeout(timer); resolve({ code, out, err }); });
@@ -547,6 +547,126 @@ ipcMain.handle('review:tailFrame', async (_e, { rel, projectId, title }) => {
   if (r.code !== 0 || !fs.existsSync(out))
     throw new Error('ffmpeg 截尾帧失败：' + r.err.split('\n').filter(Boolean).slice(-2).join(' | '));
   return { rel: path.join(projectId || '_misc', name), fileName: name, duration: probe.duration };
+});
+// 本地去字幕（v1.21.0）：不连 AutoDL，本机 ffmpeg 三种模式。
+// 裁切底部 / delogo 模糊涂抹（非 AI 重绘，大字幕可能留痕）/ 黑条遮盖。
+// 输出新文件进 assets/<projectId>/，原片不动，渲染层存为历史新版。
+function subtitleFilter(mode, probe, opts = {}) {
+  const W = probe.width, H = probe.height;
+  if (!W || !H) throw new Error('读不到视频宽高，无法去字幕');
+  const clamp01 = (v, d) => Math.min(1, Math.max(0, v == null || isNaN(+v) ? d : +v));
+  if (mode === 'crop') {
+    const ratio = Math.min(0.5, Math.max(0.02, clamp01(opts.cropRatio, 0.14)));
+    const h = Math.max(2, Math.floor(H * (1 - ratio) / 2) * 2);
+    const w = Math.floor(W / 2) * 2;
+    return opts.scaleBack ? { vf: `crop=${w}:${h}:0:0,scale=${w}:${Math.floor(H/2)*2}:flags=lanczos`, outW: w, outH: Math.floor(H/2)*2 } : { vf: `crop=${w}:${h}:0:0`, outW: w, outH: h };
+  }
+  let x = clamp01(opts.x, 0.05), y = clamp01(opts.y, 0.80);
+  let w = clamp01(opts.w, 0.90), h = clamp01(opts.h, 0.16);
+  if (x + w > 1) w = 1 - x;
+  if (y + h > 1) h = 1 - y;
+  let px = Math.round(x * W), py = Math.round(y * H);
+  let pw = Math.max(8, Math.round(w * W)), ph = Math.max(8, Math.round(h * H));
+  if (mode === 'delogo') {
+    // delogo 靠区域边缘像素插值，区域贴边会报错/无效，四边各留至少 2px
+    px = Math.min(Math.max(2, px), W - 10); py = Math.min(Math.max(2, py), H - 10);
+    pw = Math.min(pw, W - px - 2); ph = Math.min(ph, H - py - 2);
+    if (pw < 8 || ph < 8) throw new Error('涂抹区域太小或太贴边，把区域往画面里收一点');
+    return { vf: `delogo=x=${px}:y=${py}:w=${pw}:h=${ph}`, outW: W, outH: H };
+  }
+  if (mode === 'blackbar') {
+    pw = Math.min(pw, W - px); ph = Math.min(ph, H - py);
+    return { vf: `drawbox=x=${px}:y=${py}:w=${pw}:h=${ph}:color=black:t=fill`, outW: W, outH: H };
+  }
+  throw new Error('未知去字幕模式：' + mode);
+}
+ipcMain.handle('subtitle:preview', async (_e, { rel, title }) => {
+  const abs = assetInside(rel);
+  const probe = await probeVideo(abs);
+  const dir = path.join(assetsDir(), '_subtitle');
+  fs.mkdirSync(dir, { recursive: true });
+  const name = `${safeName(title || 'seg').replace(/\s+/g, '_') || 'seg'}-${Date.now()}.jpg`;
+  const out = path.join(dir, name);
+  const at = probe.duration ? Math.min(probe.duration - 0.05, probe.duration / 2) : 0;
+  const r = await runCmd('ffmpeg', ['-y', '-ss', String(Math.max(0, at)), '-i', abs, '-frames:v', '1', '-vf', 'scale=960:-2', '-q:v', '4', out], 60000);
+  if (r.code !== 0 || !fs.existsSync(out))
+    throw new Error('ffmpeg 抽预览帧失败：' + r.err.split('\n').filter(Boolean).slice(-2).join(' | '));
+  return { ...probe, frameRel: path.join('_subtitle', name) };
+});
+ipcMain.handle('subtitle:remove', async (_e, { rel, projectId, title, mode, cropRatio, x, y, w, h, scaleBack }) => {
+  const abs = assetInside(rel);
+  const probe = await probeVideo(abs);
+  const f = subtitleFilter(mode, probe, { cropRatio, x, y, w, h, scaleBack });
+  const dir = path.join(assetsDir(), projectId || '_misc');
+  fs.mkdirSync(dir, { recursive: true });
+  const name = `nosub-${safeName(title || 'seg').replace(/\s+/g, '_')}-${mode}-${Date.now()}.mp4`;
+  const out = path.join(dir, name);
+  const args = ['-y', '-i', abs, '-vf', f.vf, '-c:v', 'libx264', '-crf', '18', '-preset', 'medium', '-pix_fmt', 'yuv420p'];
+  if (probe.hasAudio) args.push('-c:a', 'aac', '-b:a', '192k'); else args.push('-an');
+  args.push('-movflags', '+faststart', out);
+  const r = await runCmd('ffmpeg', args, 1800000);
+  if (r.code !== 0 || !fs.existsSync(out)) {
+    try { fs.unlinkSync(out); } catch {}
+    throw new Error('本地去字幕失败：' + r.err.split('\n').filter(Boolean).slice(-3).join(' | '));
+  }
+  const outProbe = await probeVideo(out);
+  return { rel: path.join(projectId || '_misc', name), fileName: name, mode, ...outProbe };
+});
+
+// 云端去字幕（真真 ZZAI，v1.21.0）：SEV 电脑跑不动本地 AI 时用。
+// volc-subtitle-erase 火山字幕擦除（standard/high_precision，按源秒计费）；
+// ltx-subtitle-watermark-remove LTX-2.3 去字幕水印（5–20 秒，¥0.05/秒）。
+// 上传原片 -> 预估（不收费）-> 提交 -> 轮询 -> 下载存新版。失败透传原文。
+ipcMain.handle('subtitle:cloud', async (e, { rel, projectId, title, nodeId, cloudModel }) => {
+  const abs = assetInside(rel);
+  const send = (msg) => { try { e.sender.send('gen:progress', { nodeId, msg }); } catch {} };
+  let probe = null;
+  try { probe = await probeVideo(abs); } catch { probe = null; } // 无 ffprobe 也能走云端
+  if (cloudModel === 'ltx' && probe && probe.duration && (probe.duration < 5 || probe.duration > 20))
+    throw new Error(`LTX 去字幕只收 5–20 秒视频，本段 ${probe.duration.toFixed(1)} 秒。换火山字幕擦除，或先裁段。`);
+  send('上传原片到真真…');
+  const videoUrl = await uploadFile(abs, '原片');
+  const body = cloudModel === 'ltx'
+    ? { model: 'ltx-subtitle-watermark-remove', metadata: { video_url: videoUrl } }
+    : { model: 'volc-subtitle-erase', metadata: { video_url: videoUrl, mode: cloudModel === 'volc-high' ? 'high_precision' : 'standard' } };
+  let estimate = null;
+  try {
+    const est = await zzaiFetch('/v1/video/generations/estimate', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    }, 60000, 0);
+    if (est && est.estimate_available && est.amount != null) estimate = { amount: est.amount, currency: est.currency || 'CNY' };
+  } catch { /* 预估失败不拦提交，实扣以 usage 为准 */ }
+  send('提交云端去字幕' + (estimate ? `（预估 ¥${estimate.amount}）` : '') + '…');
+  const sub = await zzaiFetch('/v1/video/generations', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  }, 90000, 0);
+  const taskId = sub.id || sub.data?.id || sub.task_id || sub.data?.task_id;
+  if (!taskId) throw new Error('提交后没拿到任务号：' + JSON.stringify(sub).slice(0, 300));
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < 20 * 60 * 1000) {
+    await new Promise(r => setTimeout(r, 5000));
+    const q = await zzaiFetch('/v1/video/generations/' + encodeURIComponent(taskId), {}, 60000, 2);
+    const d = q.data || q;
+    const status = String(d.status || '').toUpperCase();
+    if (['SUCCESS', 'COMPLETED', 'SUCCEEDED'].includes(status)) {
+      const url = d.result_url || d.metadata?.url || d.url || d.content?.video_url || d.data?.content?.video_url;
+      if (!url) throw new Error('云端去字幕完成但没返回成片直链：' + JSON.stringify(d).slice(0, 300));
+      send('下载去字幕成片…');
+      const buf = await downloadClip(url, () => send('下载抖动，正在重试…'));
+      const dir = path.join(assetsDir(), projectId || '_misc');
+      fs.mkdirSync(dir, { recursive: true });
+      const name = `nosub-${safeName(title || 'seg').replace(/\s+/g, '_')}-cloud-${Date.now()}.mp4`;
+      fs.writeFileSync(path.join(dir, name), buf);
+      return { rel: path.join(projectId || '_misc', name), fileName: name, taskId, usage: d.usage || q.usage || null, estimate };
+    }
+    if (['FAILED', 'FAILURE', 'ERROR'].includes(status)) {
+      const msg = d.error?.message || d.fail_reason || d.message || JSON.stringify(d).slice(0, 500);
+      throw new Error('云端去字幕失败：' + msg);
+    }
+    const el = Math.floor((Date.now() - startedAt) / 1000);
+    send(`云端去字幕中… 已用 ${Math.floor(el / 60)}分${String(el % 60).padStart(2, '0')}秒`);
+  }
+  throw new Error('云端去字幕超过 20 分钟未完成（任务号 ' + taskId + '），费用以真真后台为准。');
 });
 // 时间线混音导出：本机 ffmpeg 把各段（硬切）+黑屏结尾+音乐轨（按音乐点音量自动化）
 // 混成一个 MP4。画布不内置 ffmpeg，没装就明说装法，不假装导出。
