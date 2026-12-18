@@ -1124,6 +1124,7 @@ async function runMachineUpscale({ rel, target, ratio, projectId, nodeId, send }
   const objectInfo = await fetchObjectInfo(classes);
   const { prompt, warnings } = convertWorkflow(wf, objectInfo);
   const inj = injectUpscale(prompt, { videoName, target, ratio });
+  fillRequiredDefaults(prompt, objectInfo, warnings);
   if (process.env.CANVAS_DEBUG_PROMPT) fs.writeFileSync(process.env.CANVAS_DEBUG_PROMPT.replace(/(\.json)?$/, '-upscale.json'), JSON.stringify({ prompt, warnings, inj, wfName }, null, 2));
   const sub = await comfyJson('/prompt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, client_id: 'canvas-desktop' }) }, 60000);
   const promptId = sub.prompt_id;
@@ -1280,6 +1281,43 @@ function convertWorkflow(wf, objectInfo) {
   if (!Object.keys(prompt).length) throw new Error('工作流转换后一个可用节点都没有，无法提交。');
   return { prompt, warnings };
 }
+// 提交前全工作流必填兜底：object_info 里 required 的 widget 输入若缺失
+// （模板 widgets_values 比插件新版少一格、或注入误删），按规格默认值补，
+// 没默认值时枚举取 auto/match/original/768/1024 档或首项，数值取 min 与 1024 之间合理值。
+// 连线型必填缺失无法臆造，收集后报错停提交，不让 ComfyUI 400 才发现。
+function fillRequiredDefaults(prompt, objectInfo, warnings) {
+  const missingLinks = [];
+  for (const [id, node] of Object.entries(prompt)) {
+    const spec = objectInfo[node.class_type];
+    if (!spec) continue;
+    node.inputs = node.inputs || {};
+    for (const [name, sp] of Object.entries(spec.input?.required || {})) {
+      if (name in node.inputs && node.inputs[name] !== undefined && node.inputs[name] !== null) continue;
+      if (!isWidgetSpec(sp)) { missingLinks.push(`${node.class_type}#${id}.${name}`); continue; }
+      const { type, options } = inputSpecParts(sp);
+      let v = options.default;
+      if (v === undefined) {
+        const opts = comboOptions(sp);
+        if (opts && opts.length)
+          v = opts.find(o => /^(auto|match|original|same)/i.test(o)) || opts.find(o => /768|1024/.test(o)) || opts[0];
+        else if (type === 'BOOLEAN') v = false;
+        else if (type === 'STRING') v = '';
+        else if (type === 'INT' || type === 'FLOAT') {
+          const lo = typeof options.min === 'number' ? options.min : 0;
+          const hi = typeof options.max === 'number' ? options.max : Infinity;
+          v = /size|width|height|resolution/i.test(name) ? Math.min(Math.max(1024, lo), hi) : lo;
+          if (type === 'INT') v = Math.round(v);
+        }
+      }
+      if (v !== undefined) {
+        node.inputs[name] = v;
+        warnings.push(`节点 ${node.class_type}#${id} 必填 ${name} 缺失，已补默认值 ${JSON.stringify(v)}`);
+      } else missingLinks.push(`${node.class_type}#${id}.${name}`);
+    }
+  }
+  if (missingLinks.length)
+    throw new Error('工作流有必填输入没接上，已停提交（不瞎猜连线）：' + missingLinks.join('、') + '。在 ComfyUI 里打开工作流补齐后另存再跑。');
+}
 function pruneUnlinkedLoadNodes(prompt) {
   const referenced = new Set();
   for (const node of Object.values(prompt))
@@ -1308,9 +1346,11 @@ function injectH3(prompt, { promptText, seconds, ratio, imageNames, audioNames }
     if ('strict_prompt_tags' in inp) inp.strict_prompt_tags = true;
     if (ratio === '9:16' && inp.width > inp.height) [inp.width, inp.height] = [inp.height, inp.width];
     if (ratio === '16:9' && inp.height > inp.width) [inp.width, inp.height] = [inp.height, inp.width];
-    // 清旧参考槽：autogrow 前缀名 ref_images./ref_audios. 与旧扁平名都清
+    // 清旧参考槽：只清带编号的槽位。ref_image_size 这类参数名不是槽位，
+    // 旧正则 /^ref_(image|audio|video)(_|$)/ 把它误删，真机报 required_input_missing（v1.19.0 G01 实证）
     for (const k of Object.keys(inp))
-      if (/^ref_(images|audios|videos|video_audios)\./.test(k) || /^ref_(image|audio|video)(_|$)/.test(k) ||
+      if (/^ref_(images|audios|videos|video_audios)\.ref_(image|audio|video|video_audio)_\d+$/.test(k) ||
+          /^ref_(image|audio|video|video_audio)_\d+$/.test(k) ||
           ['drive_audio', 'final_audio', 'last_frame', 'first_frame'].includes(k)) delete inp[k];
     imgNodeIds.forEach((nid, i) => { inp[`ref_images.ref_image_${i}`] = [nid, 0]; });
     audNodeIds.forEach((nid, i) => { inp[`ref_audios.ref_audio_${i}`] = [nid, 0]; });
@@ -1404,6 +1444,7 @@ async function runMachineWorkflow({ candidates, inject, send, label, extRe, kind
   const objectInfo = await fetchObjectInfo(classes);
   const { prompt, warnings } = convertWorkflow(wf, objectInfo);
   const inj = inject(prompt);
+  fillRequiredDefaults(prompt, objectInfo, warnings);
   if (process.env.CANVAS_DEBUG_PROMPT) fs.writeFileSync(process.env.CANVAS_DEBUG_PROMPT.replace(/(\.json)?$/, suffix + '.json'), JSON.stringify({ prompt, warnings, inj, wfName }, null, 2));
   send(`${label}：提交到机器队列…`);
   const sub = await comfyJson('/prompt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, client_id: 'canvas-desktop' }) }, 60000);
@@ -1526,6 +1567,7 @@ ipcMain.handle('autodl:generate', async (e, job) => {
   const objectInfo = await fetchObjectInfo(classes);
   const { prompt, warnings } = convertWorkflow(wf, objectInfo);
   const { frames } = injectH3(prompt, { promptText: job.prompt, seconds: job.seconds, ratio: job.ratio, imageNames, audioNames });
+  fillRequiredDefaults(prompt, objectInfo, warnings);
   if (process.env.CANVAS_DEBUG_PROMPT) fs.writeFileSync(process.env.CANVAS_DEBUG_PROMPT, JSON.stringify({ prompt, warnings, frames }, null, 2));
   send('提交到机器队列…');
   const sub = await comfyJson('/prompt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, client_id: 'canvas-desktop' }) }, 60000);
