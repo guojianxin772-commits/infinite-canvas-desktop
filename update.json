@@ -1,6 +1,6 @@
 {
   "version": "1.19.2",
-  "commit": "",
+  "commit": "9ec82c470675be7df441e9d05ee46d1624fa2895",
   "notes": "紧急修复机器H3宽高转置：高清Conditioning模板640x1120竖屏与learned latent 1120x640横屏shape不一致。宽高连线到Primitive/手动尺寸/upscaler输出时旧代码不交换，现解析实际数值按比例方向纠正、接反输出口交换连线、两颗Conditioning对齐。升级后完全退出画布再打开，只重试G01一段验证。",
   "files": [
     {
