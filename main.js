@@ -438,6 +438,116 @@ ipcMain.handle('text:export', async (_e, { text, name }) => {
   fs.writeFileSync(r.filePath, String(text || ''), 'utf8');
   return { path: r.filePath };
 });
+// 成片审片 + 尾帧串镜（v1.19.0）：本机 ffmpeg/ffprobe 抽帧查时长/音轨/静音，
+// whisper CLI 可用才转录（不可用明说待人工，不假报）。画布不内置 ffmpeg，
+// 没装明说装法。抽帧存 assets/_review/，尾帧存 assets/<projectId>/。
+function runCmd(cmd, args, timeoutMs = 120000) {
+  const { spawn } = require('child_process');
+  return new Promise((resolve, reject) => {
+    const p = spawn(cmd, args, { windowsHide: true });
+    let out = '', err = '';
+    const timer = setTimeout(() => { try { p.kill(); } catch {} reject(new Error(cmd + ' 超时')); }, timeoutMs);
+    p.stdout.on('data', d => { out += d; if (out.length > 200000) out = out.slice(-200000); });
+    p.stderr.on('data', d => { err += d; if (err.length > 200000) err = err.slice(-200000); });
+    p.on('error', (e) => {
+      clearTimeout(timer);
+      if (e.code === 'ENOENT') reject(new Error(`本机没检测到 ${cmd}，审片/截尾帧用不了。装法：Windows 打开 PowerShell 执行 winget install ffmpeg，装完重启画布。`));
+      else reject(e);
+    });
+    p.on('close', (code) => { clearTimeout(timer); resolve({ code, out, err }); });
+  });
+}
+function assetInside(rel) {
+  const root = path.resolve(assetsDir());
+  const t = path.resolve(root, String(rel || ''));
+  if (!t.startsWith(root + path.sep)) throw new Error('素材路径不合法：' + rel);
+  if (!fs.existsSync(t)) throw new Error('素材文件不存在：' + rel);
+  return t;
+}
+async function probeVideo(abs) {
+  const r = await runCmd('ffprobe', ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,width,height', '-of', 'json', abs], 60000);
+  if (r.code !== 0) throw new Error('ffprobe 读不了这个视频：' + r.err.split('\n').filter(Boolean).slice(-2).join(' | '));
+  const j = JSON.parse(r.out || '{}');
+  const v = (j.streams || []).find(s => s.codec_type === 'video') || {};
+  return {
+    duration: j.format && j.format.duration ? +j.format.duration : null,
+    width: v.width || null, height: v.height || null,
+    hasAudio: (j.streams || []).some(s => s.codec_type === 'audio'),
+  };
+}
+async function silenceRatioOf(abs, duration) {
+  if (!duration) return null;
+  const r = await runCmd('ffmpeg', ['-i', abs, '-af', 'silencedetect=noise=-40dB:d=0.5', '-f', 'null', '-'], 180000);
+  const text = r.err || '';
+  let total = 0, start = null;
+  for (const line of text.split('\n')) {
+    const ms = /silence_start:\s*([\d.]+)/.exec(line);
+    const me = /silence_end:\s*([\d.]+)/.exec(line);
+    if (ms) start = +ms[1];
+    if (me && start != null) { total += Math.max(0, +me[1] - start); start = null; }
+  }
+  if (start != null) total += Math.max(0, duration - start);
+  return Math.min(1, total / duration);
+}
+async function whisperTranscript(abs) {
+  // 只在本机已有 whisper CLI 时转录；不自动下载模型之外的东西，失败明说待人工。
+  for (const cmd of ['whisper', 'whisper-cli']) {
+    let help;
+    try { help = await runCmd(cmd, ['--help'], 15000); }
+    catch (e) { if (/没检测到/.test(e.message)) continue; throw e; }
+    if (!help || (help.code !== 0 && !/usage/i.test(help.out + help.err))) continue;
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-whisper-'));
+    try {
+      const wav = path.join(tmpDir, 'audio.wav');
+      const ex = await runCmd('ffmpeg', ['-y', '-i', abs, '-vn', '-ac', '1', '-ar', '16000', wav], 120000);
+      if (ex.code !== 0) return { transcript: null, whisperNote: '抽音频失败，台词/串声待人工听' };
+      const args = cmd === 'whisper'
+        ? [wav, '--model', 'tiny', '--language', 'zh', '--output_format', 'txt', '--output_dir', tmpDir, '--fp16', 'False']
+        : ['-f', wav, '-l', 'zh', '-otxt', '-of', path.join(tmpDir, 'audio')];
+      const r = await runCmd(cmd, args, 300000);
+      const txtFile = fs.readdirSync(tmpDir).find(f => f.endsWith('.txt'));
+      if (r.code === 0 && txtFile) {
+        const text = fs.readFileSync(path.join(tmpDir, txtFile), 'utf8').trim();
+        if (text) return { transcript: text, whisperNote: '' };
+      }
+      return { transcript: null, whisperNote: `whisper 转录没出结果（退出码 ${r.code}），台词/串声待人工听` };
+    } finally { try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {} }
+  }
+  return { transcript: null, whisperNote: '本机无 whisper CLI，未转录：台词/串声待人工听（已抽帧）' };
+}
+ipcMain.handle('review:analyze', async (_e, { rel, nodeId, title }) => {
+  const abs = assetInside(rel);
+  const probe = await probeVideo(abs);
+  const dir = path.join(assetsDir(), '_review');
+  fs.mkdirSync(dir, { recursive: true });
+  const base = safeName(title || nodeId || 'seg').replace(/\s+/g, '_') || 'seg';
+  const frames = [];
+  const dur = probe.duration || 0;
+  for (let i = 0; i < 6; i++) {
+    const at = dur > 0 ? Math.min(dur - 0.05, dur * (i + 0.5) / 6) : i;
+    const name = `${base}-${i + 1}.jpg`;
+    const out = path.join(dir, name);
+    const r = await runCmd('ffmpeg', ['-y', '-ss', String(Math.max(0, at)), '-i', abs, '-frames:v', '1', '-vf', 'scale=480:-2', '-q:v', '4', out], 60000);
+    if (r.code === 0 && fs.existsSync(out)) frames.push(path.join('_review', name));
+  }
+  const silenceRatio = probe.hasAudio ? await silenceRatioOf(abs, dur) : null;
+  const wh = probe.hasAudio ? await whisperTranscript(abs)
+    : { transcript: null, whisperNote: '无音轨，未转录' };
+  return { ...probe, silenceRatio, frames, transcript: wh.transcript, whisperNote: wh.whisperNote };
+});
+ipcMain.handle('review:tailFrame', async (_e, { rel, projectId, title }) => {
+  const abs = assetInside(rel);
+  const probe = await probeVideo(abs);
+  const dir = path.join(assetsDir(), projectId || '_misc');
+  fs.mkdirSync(dir, { recursive: true });
+  const name = `tail-${safeName(title || 'seg').replace(/\s+/g, '_')}-${Date.now()}.png`;
+  const out = path.join(dir, name);
+  const at = probe.duration ? Math.max(0, probe.duration - 0.2) : 0;
+  const r = await runCmd('ffmpeg', ['-y', '-ss', String(at), '-i', abs, '-frames:v', '1', out], 60000);
+  if (r.code !== 0 || !fs.existsSync(out))
+    throw new Error('ffmpeg 截尾帧失败：' + r.err.split('\n').filter(Boolean).slice(-2).join(' | '));
+  return { rel: path.join(projectId || '_misc', name), fileName: name, duration: probe.duration };
+});
 // 时间线混音导出：本机 ffmpeg 把各段（硬切）+黑屏结尾+音乐轨（按音乐点音量自动化）
 // 混成一个 MP4。画布不内置 ffmpeg，没装就明说装法，不假装导出。
 // 音量表达式与预览同一平滑曲线：段界 smoothstep 过渡不断流，抽空渐弱到

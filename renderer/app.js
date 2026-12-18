@@ -7,19 +7,23 @@ let view = { x: 60, y: 40, k: 1 };
 let zTop = 1;
 const assetCache = {};
 const KIND_LABEL = { text: '文本', image: '图片', video: '视频', audio: '音频' };
-// 模型与预估单价（人民币/秒）。文戏 768p/1088p 为真真日志实测
-// （¥0.02415 / ¥0.0559），其余档位按标价比例推算；通用版一口价
-// $0.003/秒，按实测汇率系数约 ¥0.036/秒。预估仅供参考，实扣以
-// 任务 usage 为准。
+// 模型与预估单价（人民币/秒）。文戏 768p ¥0.024/秒、1088p ¥0.056/秒
+// 为真真日志实测约数，其余档位按标价比例推算；通用版实测约
+// ¥0.041/秒（12 秒约 ¥0.49，一口价不分分辨率）。预估仅供参考，
+// 实扣以任务 usage 为准。
 const MODELS = {
   wenxi: { label: '真真 H3 文戏', minSec: 5, res: ['480p', '704p', '768p', '928p', '1088p', '1440p', '2160p'],
-    rates: { '480p': 0.0153, '704p': 0.0228, '768p': 0.0242, '928p': 0.0400, '1088p': 0.0559, '1440p': 0.0681, '2160p': 0.0866 } },
+    rates: { '480p': 0.0153, '704p': 0.0228, '768p': 0.024, '928p': 0.0400, '1088p': 0.056, '1440p': 0.0681, '2160p': 0.0866 } },
   max: { label: '真真 H3 通用版', minSec: 3, res: ['480p', '608p', '768p', '896p', '1088p', '1280p', '1440p'],
-    rates: { '480p': 0.036, '608p': 0.036, '768p': 0.036, '896p': 0.036, '1088p': 0.036, '1280p': 0.036, '1440p': 0.036 } },
+    rates: { '480p': 0.041, '608p': 0.041, '768p': 0.041, '896p': 0.041, '1088p': 0.041, '1280p': 0.041, '1440p': 0.041 } },
   // 机器 H3：AutoDL 纯算力 ¥1.88/小时开机费，768p 双采（1344x768）
   autodl: { label: '机器 H3（AutoDL）', minSec: 5, res: ['768p'], rates: { '768p': 0 } },
 };
 const modelOf = (n) => MODELS[n.model] || MODELS.wenxi;
+// v1.19.0 五项新功能独立开关（prefs，默认全开；封面/环境音旧默认不动）：
+// preflightGate 预检总闸 / review 成片审片 / tailFrame 尾帧串镜 /
+// budgetGate 预算闸 / skillWork 技能包真干活。设置里逐项可关。
+function featOn(key) { try { return prefs()['feat_' + key] !== false; } catch { return true; } }
 
 function toast(msg, ms = 4200) {
   const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden');
@@ -281,6 +285,7 @@ async function nodeEl(n) {
     <div class="ntitle"><span>${{ text: 'T', image: '▦', video: '▶', audio: '∿' }[n.kind]}</span>
       <span class="t" title="双击改名">${esc(n.title)}</span>
       ${['video','image','audio'].includes(n.kind) && (n.history || []).length ? `<button class="hist" title="生成历史：抽卡对比">历史 ${n.history.length}版</button>` : ''}
+      ${n.kind === 'video' && n.rel && featOn('tailFrame') ? '<button class="tailBtn" title="截本段尾帧，挂到下一段作图1首帧参考（串镜）">截尾帧→下一段</button>' : ''}
       ${n.rel ? '<button class="dl">下载</button>' : ''}
       <button class="del">删除</button></div>
     <div class="card">${inner}${n.status ? `<div class="status">${esc(n.status)}</div>` : ''}</div>
@@ -323,6 +328,8 @@ async function nodeEl(n) {
   el.querySelector('.del').addEventListener('click', () => deleteNode(n.id));
   const histBtn = el.querySelector('.hist');
   if (histBtn) histBtn.addEventListener('click', () => openHistory(n.id));
+  const tailBtn = el.querySelector('.tailBtn');
+  if (tailBtn) tailBtn.addEventListener('click', () => tailFrameToNext(n));
   const dl = el.querySelector('.dl');
   if (dl) dl.addEventListener('click', async () => {
     const r = await window.api.saveAs({ rel: n.rel, title: n.title, projectId: proj.id, projectName: proj.name });
@@ -698,38 +705,107 @@ function refsOf(videoNode) {
   videoNode.refOrder = order;
   return order.map(nodeById).filter(Boolean);
 }
+// 预检：旧项（提示词/数量/音频合计/定义行(Sx)/(Sx)连续/Picture·Audio引用/Key）
+// 一直拦；v1.19.0 新增项（挂图挂声占位空缺、绑定S号核对）只在「预检总闸」
+// 开关开时拦，关掉恢复旧行为（新增项只在总闸表里标出、不拦生成）。
+// items 供预检总闸面板逐项过/毙展示。
 function preflight(n, refs) {
-  const errs = [], warns = [];
+  const gateOn = featOn('preflightGate');
+  const entries = []; // {msg, isNew}
+  const items = [];   // {name, ok, detail, isNew}
+  const warns = [];
+  const err = (msg, isNew) => entries.push({ msg, isNew: !!isNew });
+  const item = (name, ok, detail, isNew) => items.push({ name, ok: !!ok, detail: detail || '', isNew: !!isNew });
   const images = refs.filter(r => r.kind === 'image' && r.rel);
   const audios = refs.filter(r => r.kind === 'audio' && r.rel);
   const prompt = n.prompt || '';
-  if (!prompt.trim()) errs.push('提示词为空');
-  if (images.length > 9) errs.push(`参考图 ${images.length} 张，最多 9 张`);
-  if (audios.length > 3) errs.push(`参考音频 ${audios.length} 条，最多 3 条`);
+  // 新增：占位空缺位（refs 顺序即图N/AudioN 槽位，空占位也占槽）
+  let imgSlot = 0, audSlot = 0;
+  const emptyImgs = [], emptyAuds = [];
+  for (const r of refs) {
+    if (r.kind === 'image') { imgSlot++; if (!r.rel) emptyImgs.push(`图${imgSlot}「${r.title}」`); }
+    if (r.kind === 'audio') { audSlot++; if (!r.rel) emptyAuds.push(`Audio${audSlot}「${r.title}」`); }
+  }
+  emptyImgs.forEach(t => err(`挂图占位未填文件：${t}，把文件拖进画布填入或删掉该占位`, true));
+  emptyAuds.forEach(t => err(`挂声占位未填文件：${t}，把参考声拖进画布填入或删掉该占位`, true));
+  item('挂图占位', !emptyImgs.length, emptyImgs.length ? emptyImgs.join('、') + ' 未填' : `图 ${images.length} 张已填`, true);
+  item('挂声占位', !emptyAuds.length, emptyAuds.length ? emptyAuds.join('、') + ' 未填' : `Audio ${audios.length} 条已填`, true);
+  if (!prompt.trim()) err('提示词为空');
+  item('提示词', !!prompt.trim(), prompt.trim() ? prompt.trim().length + ' 字' : '为空');
+  if (images.length > 9) err(`参考图 ${images.length} 张，最多 9 张`);
+  if (audios.length > 3) err(`参考音频 ${audios.length} 条，最多 3 条`);
+  item('挂载数量', images.length <= 9 && audios.length <= 3, `图 ${images.length}/9 · Audio ${audios.length}/3`);
   const totalAudio = audios.reduce((s, a) => s + (a.duration || 0), 0);
-  if (totalAudio > 15) errs.push(`参考音频合计 ${totalAudio.toFixed(1)} 秒，超过 15 秒上限，先裁短（每条约 7 秒）`);
+  if (totalAudio > 15) err(`参考音频合计 ${totalAudio.toFixed(1)} 秒，超过 15 秒上限，先裁短（每条约 7 秒）`);
   else if (audios.length && audios.some(a => !a.duration)) warns.push('有参考音频时长还没读出来，合计秒数待确认');
+  item('参考音合计≤15秒', totalAudio <= 15, audios.length ? `合计 ${totalAudio.toFixed(1)} 秒` : '无参考音');
   // 定义行不许有 (Sx)：detailed_description 之前的部分
   const head = prompt.split(/detailed_description/i)[0];
-  if (/\(S\d+\)/.test(head)) errs.push('定义行里出现了 (Sx)，会被解析成多余说话人，删掉，定义里用文字写 first/second speaker');
+  const defBad = /\(S\d+\)/.test(head);
+  if (defBad) err('定义行里出现了 (Sx)，会被解析成多余说话人，删掉，定义里用文字写 first/second speaker');
+  item('定义行无(Sx)', !defBad, defBad ? '定义行有 (Sx)' : '干净');
   const sxs = [...prompt.matchAll(/\(S(\d+)\)/g)].map(m => +m[1]);
+  let sxOk = true; const sxDetail = sxs.length ? '首次出现 ' + [...new Set(sxs)].map(x => 'S' + x).join('、') : '无台词(Sx)';
   if (sxs.length) {
     const firstSeen = [...new Set(sxs)];
     const expect = firstSeen.map((_, i) => i + 1);
-    if (JSON.stringify(firstSeen) !== JSON.stringify(expect))
-      errs.push(`提示词 (Sx) 须从 S1 按说话顺序连续编号，现在首次出现顺序是 ${firstSeen.map(x => 'S' + x).join('、')}`);
+    if (JSON.stringify(firstSeen) !== JSON.stringify(expect)) {
+      sxOk = false;
+      err(`提示词 (Sx) 须从 S1 按说话顺序连续编号，现在首次出现顺序是 ${firstSeen.map(x => 'S' + x).join('、')}`);
+    }
     if (audios.length && firstSeen.length !== audios.length)
       warns.push(`说话人 ${firstSeen.length} 个、参考音频 ${audios.length} 条，对不上请核对挂声`);
   }
+  item('(Sx)从S1连续', sxOk, sxDetail);
   const picNums = [...prompt.matchAll(/<Picture (\d+)>/g)].map(m => +m[1]);
-  if (picNums.length && Math.max(...picNums) > images.length)
-    errs.push(`提示词引用到 Picture ${Math.max(...picNums)}，但只挂了 ${images.length} 张图`);
+  const picBad = picNums.length && Math.max(...picNums) > images.length;
+  if (picBad) err(`提示词引用到 Picture ${Math.max(...picNums)}，但只挂了 ${images.length} 张图`);
+  item('Picture引用≤挂图', !picBad, picNums.length ? `引用到 Picture ${Math.max(...picNums)}，挂图 ${images.length} 张` : '无引用');
   const audNums = [...prompt.matchAll(/<Audio (\d+)>/g)].map(m => +m[1]);
-  if (audNums.length && Math.max(...audNums) > audios.length)
-    errs.push(`提示词引用到 Audio ${Math.max(...audNums)}，但只挂了 ${audios.length} 条音频`);
-  if (n.model === 'autodl') { if (!settings.autodlTokenSet) errs.push('还没填 AutoDL Token，点右上角设置'); }
-  else if (!settings.zzaiKeySet) errs.push('还没填真真 API Key，点右上角设置');
-  return { errs, warns, images, audios, totalAudio };
+  const audBad = audNums.length && Math.max(...audNums) > audios.length;
+  if (audBad) err(`提示词引用到 Audio ${Math.max(...audNums)}，但只挂了 ${audios.length} 条音频`);
+  item('Audio引用≤挂声', !audBad, audNums.length ? `引用到 Audio ${Math.max(...audNums)}，挂声 ${audios.length} 条` : '无引用');
+  // 新增：绑定S号核对。n.bindings=[{audio:1,subject:3}]（导入全套包/分镜转生成带入）。
+  // 提示词 <Subject N> (Sx)：Audio 按说话顺序挂，AudioK 应绑 (SK) 的 Subject。
+  // 无 bindings 数据（旧画布/手动建段）只跳过本项，不假报。
+  const bindings = Array.isArray(n.bindings) ? n.bindings.filter(b => b && +b.audio > 0 && +b.subject > 0) : [];
+  if (bindings.length) {
+    const bindErrs = [];
+    const seenAudio = new Map(), seenSubject = new Map();
+    for (const b of bindings) {
+      if (seenAudio.has(+b.audio)) bindErrs.push(`Audio${b.audio} 重复绑定（绑S${seenAudio.get(+b.audio)} 又绑S${b.subject}）`);
+      if (seenSubject.has(+b.subject)) bindErrs.push(`S${b.subject} 被重复绑定（Audio${seenSubject.get(+b.subject)} 与 Audio${b.audio} 都绑它）`);
+      seenAudio.set(+b.audio, +b.subject); seenSubject.set(+b.subject, +b.audio);
+      if (+b.audio > audSlot) bindErrs.push(`Audio${b.audio} 绑S${b.subject}，但本段只挂了 ${audSlot} 条音频`);
+    }
+    const subjOfSpeaker = new Map(), speakerOfSubject = new Map();
+    for (const m of prompt.matchAll(/<Subject (\d+)>\s*\(S(\d+)\)/g)) {
+      if (!subjOfSpeaker.has(+m[2])) subjOfSpeaker.set(+m[2], +m[1]);
+      if (!speakerOfSubject.has(+m[1])) speakerOfSubject.set(+m[1], +m[2]);
+    }
+    for (const b of bindings) {
+      const wantSubj = subjOfSpeaker.get(+b.audio);
+      const wantSpeaker = speakerOfSubject.get(+b.subject);
+      if (wantSubj != null && wantSubj !== +b.subject)
+        bindErrs.push(`绑定不一致：Audio${b.audio}绑S${b.subject}，但提示词 (S${b.audio}) 是 <Subject ${wantSubj}>`);
+      else if (wantSpeaker != null && wantSpeaker !== +b.audio)
+        bindErrs.push(`绑定不一致：Audio${b.audio}绑S${b.subject}，但提示词 <Subject ${b.subject}> 是 (S${wantSpeaker})`);
+      else if (wantSubj == null && subjOfSpeaker.size)
+        warns.push(`Audio${b.audio}绑S${b.subject}，但提示词里没找到 (S${b.audio}) 台词行，绑定待人工核对`);
+    }
+    bindErrs.forEach(m => err(m, true));
+    item('绑定S号核对', !bindErrs.length,
+      bindErrs.length ? bindErrs.join('；') : bindings.map(b => `Audio${b.audio}绑S${b.subject}`).join('、') + ' 与提示词一致', true);
+  } else {
+    item('绑定S号核对', true, '无绑定数据（旧段/手动段），跳过不假报', true);
+  }
+  if (n.model === 'autodl') { if (!settings.autodlTokenSet) err('还没填 AutoDL Token，点右上角设置'); }
+  else if (!settings.zzaiKeySet) err('还没填真真 API Key，点右上角设置');
+  item('通道凭证', n.model === 'autodl' ? !!settings.autodlTokenSet : !!settings.zzaiKeySet,
+    n.model === 'autodl' ? 'AutoDL Token' : '真真 API Key');
+  const errs = entries.filter(e => gateOn || !e.isNew).map(e => e.msg);
+  const newErrs = entries.filter(e => e.isNew).map(e => e.msg);
+  return { errs, warns, images, audios, totalAudio, items, newErrs, allErrs: entries.map(e => e.msg), gateOn };
 }
 async function renderGenerator() {
   const n = nodeById(selId);
@@ -783,9 +859,9 @@ async function renderGenerator() {
     pf.warns.map(w => `<div class="warn">! ${esc(w)}</div>`).join('') +
     (!pf.errs.length ? `<div class="ok">✓ 绑定预检通过（图 ${pf.images.length} 张 · Audio ${pf.audios.length} 条${pf.totalAudio ? '合计 ' + pf.totalAudio.toFixed(1) + ' 秒' : ''}）</div>` : '');
   const isMachine = n.model === 'autodl';
-  const cost = (mdl.rates[n.resolution] ?? 0.036) * (n.seconds || 14);
+  const cost = (mdl.rates[n.resolution] ?? 0.041) * (n.seconds || 14);
   $('#genCost').textContent = (isMachine
-    ? '机器 ¥1.88/小时开机费（一条约几分钟，折几毛钱' + (['1080p','1440p'].includes(n.upscale) ? '，超清 ' + n.upscale + ' 再加几分钟' : '') + '）'
+    ? '机器 ¥1.88/小时开机费，粗估约 ¥' + estCost(n).toFixed(2) + '（段秒数×3折算' + (['1080p','1440p'].includes(n.upscale) ? '，超清 ' + n.upscale + ' 再加几分钟' : '') + '）'
     : `预估约 ¥${cost.toFixed(2)}`) +
     (n.lastUsage?.amount != null ? ` · 上次实扣 ${n.lastUsage.amount} ${n.lastUsage.currency || ''}` : '');
   // 机器行：状态 + 开关入口（顶栏也有常驻开关）
@@ -802,10 +878,10 @@ async function renderGenerator() {
   $('#genHistory').textContent = `历史 ${n.history.length}版`;
   $('#genHistory').disabled = !n.history.length;
   const machineBlocked = isMachine && !(machineState.status === 'running' && machineState.comfyReady);
-  $('#genBtn').disabled = pf.errs.length > 0 || n.generating || machineBlocked;
+  $('#genBtn').disabled = n.generating || machineBlocked;
   $('#genBtn').textContent = n.generating ? '生成中…'
     : machineBlocked ? (machineState.status === 'running' ? '等 ComfyUI 就绪' : '先开机')
-    : '生成';
+    : pf.errs.length ? '生成（预检有毙·点确认强制）' : '生成';
   $('#genStatus').textContent = n.generating ? (n.status || '生成中…') : '';
   const rq = $('#genRequery'); if (rq) rq.style.display = (!n.generating && n.pendingTaskId) ? '' : 'none';
   positionGenerator();
@@ -960,7 +1036,9 @@ function audioAsRef(n) {
 let genSeq = 0;
 function estCost(n) {
   const mdl = modelOf(n);
-  return (mdl.rates[n.resolution] ?? 0.036) * (n.seconds || 14);
+  // 机器粗估：生成时长约段秒数×3，¥1.88/小时折算（注明粗估，实扣看账本时长）
+  if (n.model === 'autodl') return (n.seconds || 14) * 3 * 1.88 / 3600;
+  return (mdl.rates[n.resolution] ?? 0.041) * (n.seconds || 14);
 }
 // 成本账本记账（面板在账本功能里看）：每次生成成功/失败都记一笔，
 // 真真记实扣 usage，机器记时长折算，失败记 0。旧数据无 ledger 自动建。
@@ -976,11 +1054,11 @@ function recordLedger(n, status, usage, taskId, errMsg, opts = {}) {
   });
 }
 // 单段生成核心（单点生成与批量队列共用）：预检不过直接抛，成功回填历史版
-async function generateNode(n) {
+async function generateNode(n, opts = {}) {
   if (n.generating) throw new Error('这一段正在生成中');
   const refs = refsOf(n);
   const pf = preflight(n, refs);
-  if (pf.errs.length) throw new Error(pf.errs[0]);
+  if (pf.errs.length && !opts.force) throw new Error(pf.errs[0]);
   n.generating = true; n.status = '提交中…'; save(); render();
   try {
     const job = {
@@ -1015,8 +1093,16 @@ async function generateNode(n) {
 async function doGenerate() {
   const n = nodeById(selId);
   if (!n || n.generating) return;
+  const pf = preflight(n, refsOf(n));
+  let force = false;
+  if (pf.errs.length) {
+    const ok = await askConfirm(`「${n.title}」预检有 ${pf.errs.length} 项毙：\n` +
+      pf.errs.map(e => '✕ ' + e).join('\n') + '\n\n仍要强制生成这一段？（空占位不会挂上，绑定/编号问题可能串声或报错）');
+    if (!ok) return;
+    force = true;
+  }
   try {
-    const r = await generateNode(n);
+    const r = await generateNode(n, { force });
     const amt = r.usage?.amount;
     toast(`生成完成，已存为第 ${n.history[n.history.length - 1].ver} 版${r.upscale ? '（超清版，原版在历史里可对比）' : ''}（点节点「历史」可对比旧版）` + (amt != null ? `，实际扣费 ${amt} ${r.usage.currency || ''}` : '') + (r.upscaleError ? `；超清失败（原版已保留）：${r.upscaleError}` : ''), r.upscaleError ? 12000 : 6000);
   } catch (e) { toast(e.message || String(e), 9000); }
@@ -1098,8 +1184,15 @@ function parsePack(text) {
       audios.push({ slot: +au[1], name, variant });
     }
     audios.sort((a, b) => a.slot - b.slot);
+    // 绑定：AudioN 后最近的「绑Sx」（写法 Audio1=voice/x.mp3，绑S2 或 Audio1绑S2）
+    const bindings = [];
+    { let lastAudio = 0;
+      for (const bm of h.rest.matchAll(/Audio\s*(\d+)|绑\s*S(\d+)/g)) {
+        if (bm[1]) lastAudio = +bm[1];
+        else if (bm[2] && lastAudio) bindings.push({ audio: lastAudio, subject: +bm[2] });
+      } }
     const subtitles=[...block[1].matchAll(/<d>\s*(?:\[[^\]]*\])?\s*([^<]+)<\/d>/g)].map(x=>x[1].trim()).filter(Boolean);
-    segs.push({ code: h.code, seconds, images, audios, notes, prompt: block[1].trim(), subtitles });
+    segs.push({ code: h.code, seconds, images, audios, bindings, notes, prompt: block[1].trim(), subtitles });
   }
   // 黑屏结尾：主卡「…」小字「…」
   let endCard = null;
@@ -1282,6 +1375,7 @@ async function importPack(file, mediaFiles, pos) {
     v.ratio = ratio; v.model = 'wenxi'; v.resolution = '768p';
     if (s.notes.length) v.importNote = s.notes.join('；');
     v.subtitles = s.subtitles || [];
+    v.bindings = s.bindings || [];
     v.yellowCard = (yellowCards || {})[s.code] || '';
     for (const r of refs) {
       if (!proj.edges.some(e => e.from === r.id && e.to === v.id))
@@ -1387,9 +1481,13 @@ function openBatch() {
   $('#batchPanel').classList.remove('hidden');
   const first = batchNodes()[0];
   if (first && MODELS[first.model]) $('#batchModel').value = first.model;
+  const bl = $('#batchBudget'); if (bl) bl.value = +prefs().budgetLimit || 0;
+  const bw = $('#batchBudgetWrap'); if (bw) bw.classList.toggle('hidden', !featOn('budgetGate'));
   syncBatchRes();
   renderBatch();
 }
+const batchForceOn = () => { const el = $('#batchForce'); return !!(el && el.checked); };
+const budgetLimit = () => Math.max(0, +prefs().budgetLimit || 0);
 function syncBatchRes() {
   const isM = $('#batchModel').value === 'autodl';
   $('#batchUpscaleWrap').classList.toggle('hidden', !isM);
@@ -1405,14 +1503,16 @@ function renderBatch() {
   const nodes = batchNodes();
   if (!nodes.length) { box.innerHTML = '<div class="histEmpty">画布上还没有视频节点，先导入全套包或建段节点。</div>'; $('#batchTotal').textContent = ''; return; }
   let total = 0, ready = 0, blocked = 0;
+  const force = batchForceOn();
+  const bModel = $('#batchModel').value, bRes = $('#batchRes').value;
   box.innerHTML = '';
   for (const n of nodes) {
     const refs = refsOf(n);
     const pf = preflight(n, refs);
     const st = batch.rows.get(n.id) || {};
     const included = st.included !== false;
-    const cost = estCost(n);
-    if (included && !pf.errs.length) { total += cost; ready++; }
+    const cost = estCost({ ...n, model: bModel, resolution: bModel === 'autodl' ? '768p' : bRes });
+    if (included && (!pf.errs.length || force)) { total += cost; ready++; }
     if (included && pf.errs.length) blocked++;
     const row = document.createElement('div');
     row.className = 'batchRow' + (st.status ? ' ' + st.status : '');
@@ -1424,7 +1524,7 @@ function renderBatch() {
         ${pf.warns.map(w => `<span class="warn">! ${esc(w)}</span>`).join(' ')}
         ${!pf.errs.length ? '<span class="ok">✓ 预检过</span>' : ''}
         ${n.importNote ? `<span class="warn">! ${esc(n.importNote)}</span>` : ''}</span>
-      <span class="bCost">${n.model === 'autodl' ? '机器时长' : '约 ¥' + cost.toFixed(2)}</span>
+      <span class="bCost">${bModel === 'autodl' ? '机器粗估 ¥' + cost.toFixed(2) : '约 ¥' + cost.toFixed(2)}</span>
       <span class="bStatus">${esc(st.msg || '')}</span>
       ${st.status === 'failed' && !batch.running ? '<button class="bRetry">重试</button>' : ''}`;
     row.querySelector('.bInc').addEventListener('change', (e) => {
@@ -1436,13 +1536,15 @@ function renderBatch() {
     box.appendChild(row);
   }
   const isMachine = $('#batchModel').value === 'autodl';
-  $('#batchTotal').textContent = `可跑 ${ready} 段${blocked ? ` · 预检不过跳过 ${blocked} 段` : ''} · ` +
-    (isMachine ? '机器 ¥1.88/小时开机费（跑完记得关机）' : `总预估约 ¥${total.toFixed(2)}`);
+  const limit = featOn('budgetGate') ? budgetLimit() : 0;
+  $('#batchTotal').textContent = `可跑 ${ready} 段${blocked ? (force ? ` · 含预检毙项强制跑 ${blocked} 段` : ` · 预检不过跳过 ${blocked} 段`) : ''} · ` +
+    (isMachine ? `机器粗估约 ¥${total.toFixed(2)}（¥1.88/小时，段秒数×3折算，跑完记得关机）` : `总预估约 ¥${total.toFixed(2)}`) +
+    (limit > 0 ? ` · 预算上限 ¥${limit.toFixed(2)}${total > limit ? ' ⚠ 已超限，开跑前会再确认' : ''}` : '');
   $('#batchStart').disabled = batch.running || !ready;
   $('#batchStart').textContent = batch.running ? '批量生成中…' : '全部生成';
   $('#batchStop').classList.toggle('hidden', !batch.running);
 }
-async function runBatch(list, isRetry = false) {
+async function runBatch(list, isRetry = false, opts = {}) {
   if (batch.running) return;
   const model = $('#batchModel').value;
   // 通道统一套到本批段上
@@ -1453,9 +1555,16 @@ async function runBatch(list, isRetry = false) {
     renderBatch(); return;
   }
   const total = list.reduce((s, n) => s + estCost(n), 0);
+  const forceSegs = list.filter(n => preflight(n, refsOf(n)).errs.length);
+  const force = !!opts.force || forceSegs.length > 0 && isRetry;
+  // 预算闸：超上限先弹窗确认，取消不跑
+  if (featOn('budgetGate') && budgetLimit() > 0 && total > budgetLimit()) {
+    const okB = await askConfirm(`⚠ 超预算：本批 ${list.length} 段预估约 ¥${total.toFixed(2)}，超过预算上限 ¥${budgetLimit().toFixed(2)}（超 ¥${(total - budgetLimit()).toFixed(2)}）。\n通道 ${MODELS[model].label}${model === 'autodl' ? '，机器为段秒数×3粗估' : ''}。\n仍要跑？点取消不跑。`);
+    if (!okB) { renderBatch(); toast('已取消：超预算未跑'); return; }
+  }
   const ok = await askConfirm(isRetry
-    ? `重试 ${list[0].title}？通道 ${MODELS[model].label}，预估约 ¥${total.toFixed(2)}。`
-    : `批量生成 ${list.length} 段？通道 ${MODELS[model].label}${model === 'autodl' ? '（¥1.88/小时开机费' + ($('#batchUpscale').value !== 'off' ? '，每段生成后超清 ' + $('#batchUpscale').value : '') + '）' : `，总预估约 ¥${total.toFixed(2)}`}。逐段排队跑，失败段可单独重试。`);
+    ? `重试 ${list[0].title}？通道 ${MODELS[model].label}，预估约 ¥${total.toFixed(2)}。${forceSegs.length ? '\n⚠ 本段预检有毙：' + preflight(list[0], refsOf(list[0])).errs.join('；') + '\n确认后强制跑。' : ''}`
+    : `批量生成 ${list.length} 段？通道 ${MODELS[model].label}${model === 'autodl' ? '（¥1.88/小时开机费，粗估约 ¥' + total.toFixed(2) + '，段秒数×3折算' + ($('#batchUpscale').value !== 'off' ? '，每段生成后超清 ' + $('#batchUpscale').value : '') + '）' : `，总预估约 ¥${total.toFixed(2)}`}。逐段排队跑，失败段可单独重试。${forceSegs.length ? '\n⚠ 含预检毙项强制跑 ' + forceSegs.length + ' 段：' + forceSegs.map(n => n.title).join('、') : ''}`);
   if (!ok) { renderBatch(); return; }
   batch.running = true; batch.stop = false;
   renderBatch();
@@ -1465,7 +1574,7 @@ async function runBatch(list, isRetry = false) {
     batch.rows.set(n.id, { ...batch.rows.get(n.id), status: 'running', msg: '生成中…' });
     renderBatch();
     try {
-      const r = await generateNode(n);
+      const r = await generateNode(n, { force });
       done++;
       batch.rows.set(n.id, { ...batch.rows.get(n.id), status: 'done',
         msg: `完成 第${n.history[n.history.length - 1].ver}版${r.upscale ? '（超清版）' : ''}${r.usage?.amount != null ? ' · 实扣 ' + r.usage.amount : ''}${r.upscaleError ? ' · 超清失败原版保留：' + r.upscaleError : ''}` });
@@ -1498,12 +1607,21 @@ function initBatch() {
       batchNodes().forEach(n => n.resolution = $('#batchRes').value);
     save(); renderBatch();
   });
+  const blEl = $('#batchBudget');
+  if (blEl) blEl.addEventListener('change', () => {
+    prefs().budgetLimit = Math.max(0, +blEl.value || 0); save(); renderBatch();
+    toast(prefs().budgetLimit > 0 ? `预算上限已设 ¥${prefs().budgetLimit.toFixed(2)}（超限开跑前弹窗确认）` : '预算上限已取消（0=不限）');
+  });
+  const bfEl = $('#batchForce');
+  if (bfEl) bfEl.addEventListener('change', renderBatch);
   $('#batchStart').onclick = () => {
+    const force = batchForceOn();
     const list = batchNodes().filter(n => {
       const st = batch.rows.get(n.id) || {};
-      return st.included !== false && !preflight(n, refsOf(n)).errs.length && !n.generating;
+      return st.included !== false && (force || !preflight(n, refsOf(n)).errs.length) && !n.generating;
     });
-    if (list.length) runBatch(list);
+    if (list.length) runBatch(list, false, { force });
+    else toast('没有可跑的段：预检不过的段默认跳过，勾「含毙项强制跑」才带上');
   };
   $('#batchStop').onclick = () => { batch.stop = true; toast('当前段跑完后停止，后面的不跑'); };
   $('#importPackBtn').onclick = () => $('#importPackFiles').click();
@@ -1697,7 +1815,7 @@ function ledgerSummary() {
     s.total++;
     if (e.status === 'success') s.success++; else s.failed++;
     const amt = e.amount != null ? +e.amount : 0;
-    if (e.model === 'autodl') s.machine += amt; else s.zzai += amt;
+    if (String(e.model || '').startsWith('autodl')) s.machine += amt; else s.zzai += amt;
     const nk = e.nodeTitle || e.nodeId;
     if (!s.nodes.has(nk)) s.nodes.set(nk, { title: nk, count: 0, amount: 0 });
     const nd = s.nodes.get(nk); nd.count++; nd.amount += amt;
@@ -1718,10 +1836,9 @@ function ledgerCsv() {
 function renderLedger() {
   const sum = ledgerSummary();
   $('#ledgerSummary').innerHTML = sum.length ? sum.map(s => `
-    <div class="ledgerCard"><b>${esc(s.name)}</b><br>
+    <div class="ledgerCard"><div class="ledgerTotal">「${esc(s.name)}」本故事总成本 ¥${(s.zzai + s.machine).toFixed(2)}</div>
       生成 ${s.total} 发（成功 ${s.success} · 失败 ${s.failed}）<br>
       真真实扣 ¥${s.zzai.toFixed(2)} · 机器折算约 ¥${s.machine.toFixed(2)}<br>
-      合计 <span class="big">¥${(s.zzai + s.machine).toFixed(2)}</span><br>
       <span>${[...s.nodes.values()].sort((a, b) => b.amount - a.amount)
         .map(n => `${esc(n.title)} ${n.count}发 ¥${n.amount.toFixed(2)}`).join(' · ')}</span></div>`).join('')
     : '<div class="histEmpty">还没有账目。生成一次后，每一发（成功/失败）都会记在这里。</div>';
@@ -2853,6 +2970,7 @@ function initChrome() {
     $('#autodlResult').textContent = '';
     $('#idleEnabled').checked = idleCfg().enabled;
     $('#idleMinutes').value = idleCfg().minutes;
+    document.querySelectorAll('.featSwitch').forEach(sw => { sw.checked = featOn(sw.dataset.feat); });
     $('#settings').classList.remove('hidden');
     renderDlCounters(); };
   // 下载编号按故事（画布）独立：设置里逐个故事显示下一次编号、可单独重置
@@ -2880,7 +2998,8 @@ function initChrome() {
       instanceId: $('#autodlInstance').value, manualComfyUrl: $('#autodlManualUrl').value });
     prefs().idleShutdownEnabled = $('#idleEnabled').checked;
     prefs().idleMinutes = Math.min(120, Math.max(1, +$('#idleMinutes').value || 10));
-    save();
+    document.querySelectorAll('.featSwitch').forEach(sw => { prefs()['feat_' + sw.dataset.feat] = sw.checked; });
+    save(); applyFeatVisibility(); renderSkillCards(); render();
     $('#settings').classList.add('hidden');
     toast('设置已保存');
     renderGenerator(); refreshBalance(); refreshMachine();
@@ -3001,7 +3120,7 @@ function parseScriptPipeline(text) {
     return {
       code, head: info.head, seconds: seg.seconds || (secM ? +secM[1] : 12),
       lines: info.lines.length ? info.lines : (seg.subtitles || []),
-      prompt: seg.prompt || '', images: seg.images || [], audios: seg.audios || [],
+      prompt: seg.prompt || '', images: seg.images || [], audios: seg.audios || [], bindings: seg.bindings || [],
       subtitles: seg.subtitles || info.lines, yellow: (pack.yellowCards || {})[code] || '',
       chars: [...chars.keys()].filter(n => hay.includes(n) ||
         (seg.audios || []).some(a => a.name.includes(n))),
@@ -3103,6 +3222,7 @@ async function storyboardToVideo(n) {
   const v = addNode(proj, 'video', Math.max(rx, n.x + 760), n.y, d.code || n.title);
   v.prompt = d.prompt || ''; v.seconds = Math.min(15, Math.max(5, d.seconds || 12));
   v.ratio = d.ratio || '16:9'; v.subtitles = d.subtitles || []; v.yellowCard = d.yellow || '';
+  v.bindings = d.bindings || [];
   for (const r of refs) { linkNodes(r, v); if (!v.refOrder.includes(r.id)) v.refOrder.push(r.id); }
   linkNodes(n, v);
   d.videoId = v.id; n.pipeData = d;
@@ -3438,6 +3558,8 @@ function renderSkillCards() {
       </div>
       <div class="skillDuty">${esc(s.duty)}</div>
       <div class="skillCheck">${s.check.map(c => '☐ ' + esc(c)).join('<br>')}</div>
+      ${featOn('skillWork') && s.id === 'continuity' ? '<button data-skill-work="continuity" class="primary">自动核对（跑全部段出过毙表）</button>' : ''}
+      ${featOn('skillWork') && s.id === 'director' ? '<button data-skill-work="director" class="primary">生成机位推算表</button>' : ''}
       <button data-skill-apply="${s.id}">应用到分镜</button>
     </div>`;
   }).join('');
@@ -3445,6 +3567,10 @@ function renderSkillCards() {
     prefs()['skill_' + sw.dataset.skillSwitch] = sw.checked; save();
   }));
   box.querySelectorAll('[data-skill-apply]').forEach(b => b.addEventListener('click', () => applySkill(b.dataset.skillApply)));
+  box.querySelectorAll('[data-skill-work]').forEach(b => b.addEventListener('click', () => {
+    if (b.dataset.skillWork === 'continuity') continuityAutoCheck();
+    else if (b.dataset.skillWork === 'director') directorCameraTable();
+  }));
 }
 function initSkillPack() {
   renderSkillCards();
@@ -3464,6 +3590,292 @@ function initSkillPack() {
   });
 }
 
+
+// ---- v1.19.0 五项：预检总闸 / 成片审片 / 尾帧串镜 / 预算闸 / 技能真干活 ----
+function applyFeatVisibility() {
+const map = { gateBtn: 'preflightGate', reviewBtn: 'review'};
+for (const [id, key] of Object.entries(map)) {
+const el = document.getElementById(id);
+if (el) el.style.display = featOn(key)? '': 'none';
+}
+const bw = $('#batchBudgetWrap');
+if (bw) bw.classList.toggle('hidden',!featOn('budgetGate'));
+}
+function focusNode(n) {
+if (!n) return;
+select(n.id);
+view.k = Math.max(view.k, 0.7);
+view.x = innerWidth / 2 - (n.x + 170) * view.k;
+view.y = innerHeight / 2 - (n.y + 140) * view.k;
+applyView(); render();
+}
+// 预检总闸：扫全部视频段，逐段逐项过/毙，点行定位到节点
+function renderGatePanel() {
+const box = $('#gateRows');
+const nodes = batchNodes();
+if (!nodes.length) { box.innerHTML = '<div class="histEmpty">画布上还没有视频段，先导入全套包或建段节点。</div>'; $('#gateSummary').textContent = ''; return;}
+let pass = 0;
+box.innerHTML = '';
+for (const n of nodes) {
+const pf = preflight(n, refsOf(n));
+const bad = pf.allErrs.length > 0;
+if (!bad) pass++;
+const row = document.createElement('div');
+row.className = 'gateRow ' + (bad? 'bad': 'good');
+row.title = '点此定位到该段节点';
+row.innerHTML = `<span class="gateBadge">${bad? '✕ 毙': '✓ 过'}</span><b>${esc(n.title)}</b>
+<span class="gateItems">${pf.items.map(i =>
+`<span class="${i.ok? 'ok': 'err'}">${i.ok? '✓': '✕'} ${esc(i.name)}${i.detail? '（' + esc(i.detail) + '）': ''}</span>`).join(' ')}
+${pf.warns.map(w => `<span class="warn">! ${esc(w)}</span>`).join(' ')}</span>`;
+row.addEventListener('click', () => { $('#gatePanel').classList.add('hidden'); focusNode(n);});
+box.appendChild(row);
+}
+$('#gateSummary').textContent = `共 ${nodes.length} 段：过 ${pass} · 毙 ${nodes.length - pass}` +
+(featOn('preflightGate')? '（新增项：占位空缺/绑定S号，毙项拦生成，单段可弹窗强制、批量默认跳过）': '（总闸开关已关：新增项只标出不拦生成）');
+}
+// 成片审片：抽帧+ffprobe+静音+whisper（可用才转录），判定不假报
+let reviewResults = new Map(); // nodeId -> {r, verdicts:[{level,text}], at}
+function dialogueOf(n) {
+const fromSubs = (n.subtitles || []).join('');
+if (fromSubs.trim()) return fromSubs;
+return [...String(n.prompt || '').matchAll(/<d>\s*(?:\[[^\]]*\])?\s*([^<]+)<\/d>/g)].map(m => m[1]).join('');
+}
+function overlapRatio(dialogue, transcript) {
+const chars = [...new Set(String(dialogue || '').match(/[\u3400-\u9fffA-Za-z0-9]/g) || [])];
+if (!chars.length ||!transcript) return null;
+const t = String(transcript);
+return chars.filter(c => t.includes(c)).length / chars.length;
+}
+function reviewVerdict(n, r) {
+const v = [];
+if (r.duration!= null && n.seconds && Math.abs(r.duration - n.seconds) > 2)
+v.push({ level: 'bad', text: `时长毙：成片 ${r.duration.toFixed(1)}秒 vs 段设定 ${n.seconds}秒，差 ${Math.abs(r.duration - n.seconds).toFixed(1)}秒（>2秒）`});
+else if (r.duration!= null) v.push({ level: 'ok', text: `时长过：${r.duration.toFixed(1)}秒（设定 ${n.seconds || '?'}秒）`});
+if (!r.hasAudio) v.push({ level: 'bad', text: '无音轨毙：成片没有音频轨'});
+else v.push({ level: 'ok', text: '音轨过：有音频轨'});
+if (r.hasAudio && r.silenceRatio!= null) {
+if (r.silenceRatio > 0.7) v.push({ level: 'suspect', text: `静音嫌疑：静音占比 ${Math.round(r.silenceRatio * 100)}%（>70%），可能没声/台词缺失`});
+else v.push({ level: 'ok', text: `静音过：占比 ${Math.round(r.silenceRatio * 100)}%`});
+}
+const dlg = dialogueOf(n);
+if (r.transcript) {
+const ov = overlapRatio(dlg, r.transcript);
+if (ov == null) v.push({ level: 'manual', text: '转录已出但本段无台词文本对照，待人工听'});
+else if (ov < 0.5) v.push({ level: 'suspect', text: `串声嫌疑：转录与台词重合 ${Math.round(ov * 100)}%（<50%），可能串声/说错词`});
+else if (ov <= 0.8) v.push({ level: 'manual', text: `台词重合 ${Math.round(ov * 100)}%（50–80%），待人工听一遍确认`});
+else v.push({ level: 'ok', text: `台词过：转录重合 ${Math.round(ov * 100)}%`});
+} else {
+v.push({ level: 'manual', text: r.whisperNote || '本机无 whisper 转录，台词/串声待人工听（已抽帧）'});
+}
+v.push({ level: 'manual', text: '字幕烧入 / POV本人出镜：机器不判，看下方抽帧缩略图人工确认'});
+return v;
+}
+async function renderReviewPanel() {
+const box = $('#reviewRows');
+const nodes = batchNodes().filter(n => n.rel);
+if (!nodes.length) { box.innerHTML = '<div class="histEmpty">还没有已生成（有成片）的段，先生成再审片。</div>'; return;}
+box.innerHTML = '';
+for (const n of nodes) {
+const res = reviewResults.get(n.id);
+const row = document.createElement('div');
+row.className = 'reviewRow';
+let thumbs = '';
+if (res && res.r.frames && res.r.frames.length) {
+const urls = await Promise.all(res.r.frames.map(f => assetUrl(f)));
+thumbs = `<div class="reviewThumbs">${urls.map(u => `<img src="${u}" title="抽帧（看字幕烧入/POV出镜）">`).join('')}</div>`;
+}
+row.innerHTML = `<div class="reviewHead"><b>${esc(n.title)}</b>
+<span>${n.seconds || '?'}秒设定${res? ` · 成片 ${res.r.duration!= null? res.r.duration.toFixed(1) + '秒': '?'} · ${res.r.width || '?'}×${res.r.height || '?'}`: ' · 未审'}</span>
+<span class="spacer"></span><button class="rvOne">${res? '重审本段': '审本段'}</button></div>
+${res? `<div class="reviewVerdicts">${res.verdicts.map(x =>
+`<div class="${x.level === 'bad'? 'err': x.level === 'ok'? 'ok': 'warn'}">${x.level === 'bad'? '✕': x.level === 'ok'? '✓': '!'} ${esc(x.text)}</div>`).join('')}
+${res.r.transcript? `<div class="reviewTranscript">转录：${esc(res.r.transcript.slice(0, 300))}</div>`: ''}</div>${thumbs}`: ''}`;
+row.querySelector('.rvOne').addEventListener('click', () => runReview([n]));
+box.appendChild(row);
+}
+}
+async function runReview(list) {
+for (const n of list) {
+try {
+toast(`审片中：${n.title}（抽帧+查音轨${'，whisper 可用才转录'}）…`, 6000);
+const r = await window.api.reviewAnalyze({ rel: n.rel, projectId: proj.id, nodeId: n.id, title: n.title});
+reviewResults.set(n.id, { r, verdicts: reviewVerdict(n, r), at: Date.now()});
+} catch (e) {
+reviewResults.set(n.id, { r: { frames: []}, verdicts: [{ level: 'bad', text: '审片失败：' + (e.message || e)}], at: Date.now()});
+}
+await renderReviewPanel();
+}
+const bad = [...reviewResults.values()].filter(x => x.verdicts.some(v => v.level === 'bad')).length;
+toast(`审片完成 ${list.length} 段${bad? `，其中 ${bad} 段有毙项（看面板逐项）`: '，无毙项（嫌疑/待人工项仍要看抽帧听一遍）'}`, 9000);
+}
+function reviewMarkdown() {
+const nodes = batchNodes().filter(n => n.rel);
+const lines = [`# 成片审片报告 · ${proj.name}`, '', `审片时间：${new Date().toLocaleString('zh-CN')} · 共 ${nodes.length} 段有成片`, ''];
+for (const n of nodes) {
+const res = reviewResults.get(n.id);
+lines.push(`## ${n.title}（设定 ${n.seconds || '?'}秒）`);
+if (!res) { lines.push('- 未审', ''); continue;}
+lines.push(`- 成片：${res.r.duration!= null? res.r.duration.toFixed(1) + '秒': '时长未知'} · ${res.r.width || '?'}×${res.r.height || '?'} · ${res.r.hasAudio? '有音轨': '无音轨'}${res.r.silenceRatio!= null? ' · 静音占比 ' + Math.round(res.r.silenceRatio * 100) + '%': ''}`);
+for (const v of res.verdicts) lines.push(`- ${v.level === 'bad'? '✕ 毙': v.level === 'ok'? '✓ 过': '! ' + (v.level === 'suspect'? '嫌疑': '待人工')}：${v.text}`);
+if (res.r.transcript) lines.push(`- 转录：${res.r.transcript.slice(0, 500)}`);
+if (res.r.frames && res.r.frames.length) lines.push(`- 抽帧：${res.r.frames.join('、')}（assets/_review/）`);
+lines.push('');
+}
+return lines.join('\n');
+}
+// 尾帧串镜：截本段尾帧挂下一段作图1（已有空图1占位则填入）
+async function tailFrameToNext(n) {
+if (!n.rel) { toast('本段还没有成片，先生成再截尾帧'); return;}
+let r;
+try {
+toast(`截尾帧中：${n.title}…`, 5000);
+r = await window.api.tailFrame({ rel: n.rel, projectId: proj.id, title: n.title});
+} catch (e) { toast('截尾帧失败：' + (e.message || e), 10000); return;}
+const nodes = batchNodes();
+const next = nodes[nodes.indexOf(n) + 1];
+if (!next) {
+const img = addNode(proj, 'image', n.x + 420, n.y, `${n.title}尾帧`);
+img.rel = r.rel; img.fileName = r.fileName || ''; ensureHistory(img);
+save(); await render(); select(img.id);
+toast(`已截「${n.title}」尾帧建图节点（后面没有下一段，手动连到目标段作图1）`, 9000);
+return;
+}
+const refs = refsOf(next);
+const firstImg = refs.find(x => x.kind === 'image');
+if (firstImg &&!firstImg.rel) {
+firstImg.rel = r.rel; firstImg.fileName = r.fileName || ''; firstImg.duration = 0;
+delete assetCache[r.rel]; ensureHistory(firstImg);
+save(); await render(); focusNode(next);
+toast(`「${n.title}」尾帧已填入「${next.title}」的图1空占位「${firstImg.title}」，串镜完成`, 9000);
+return;
+}
+const img = addNode(proj, 'image', next.x - 420, next.y, `${n.title}尾帧`);
+img.rel = r.rel; img.fileName = r.fileName || ''; ensureHistory(img);
+linkNodes(img, next);
+next.refOrder = [img.id,...(next.refOrder || []).filter(id => id!== img.id)];
+save(); await render(); focusNode(next);
+toast(`「${n.title}」尾帧已挂到「${next.title}」作图1（原图1顺延为图2，提示词 Picture 编号请核对）`, 10000);
+}
+// 技能真干活：场记自动核对 / 导演机位推算表（写报告节点，更新不叠加）
+function upsertReportNode(reportKind, title, body) {
+let n = proj.nodes.find(x => x.kind === 'text' && x.reportKind === reportKind);
+if (!n) {
+const baseY = proj.nodes.length? Math.max(...proj.nodes.map(x => x.y)) + 420: 80;
+n = addNode(proj, 'text', 80, baseY, title);
+n.reportKind = reportKind;
+}
+n.title = title; n.body = body;
+return n;
+}
+function buildContinuityReportText(rows) {
+const bad = rows.filter(r => r.badItems.length);
+const lines = [`场记自动核对报告 · ${new Date().toLocaleString('zh-CN')}`,
+`过毙表：共 ${rows.length} 段，过 ${rows.length - bad.length} · 毙 ${bad.length}（毙项退回对应工种补齐，不改创作内容）`, ''];
+for (const r of rows) {
+lines.push(`${r.badItems.length? '✕ 毙': '✓ 过'} ${r.title}（${r.seconds || '?'}秒）`);
+for (const i of r.items) lines.push(` ${i.ok? '✓': '✕'} ${i.name}${i.detail? '：' + i.detail: ''}`);
+for (const w of r.warns) lines.push(`! ${w}`);
+lines.push('');
+}
+return lines.join('\n');
+}
+async function continuityAutoCheck() {
+if (!featOn('skillWork')) { toast('「技能包真干活」开关已关，先在设置打开'); return;}
+const nodes = batchNodes();
+if (!nodes.length) { toast('画布上还没有视频段，先导入全套包或建段再自动核对', 8000); return;}
+const rows = nodes.map(n => {
+const refs = refsOf(n);
+const pf = preflight(n, refs);
+const items = [...pf.items];
+const warns = [...pf.warns];
+// 连续性附加项：图1首帧 / 挂载重复 / 台词与字幕 / 黄字 / 导入备注
+const firstImg = refs.find(x => x.kind === 'image');
+items.push({ name: '图1是首帧', ok:!!firstImg, detail: firstImg? `图1「${firstImg.title}」`: '没挂图，图1首帧缺失'});
+const dupRefs = refs.length!== new Set(refs.map(x => x.id)).size;
+items.push({ name: '挂载无重复节点', ok:!dupRefs, detail: dupRefs? '同一素材节点重复挂载': `共挂 ${refs.length} 个`});
+const dlg = dialogueOf(n);
+items.push({ name: '台词/字幕齐', ok:!!dlg.trim(), detail: dlg.trim()? `台词 ${dlg.trim().length} 字`: '无台词文本（纯空镜段可忽略，人工确认）'});
+if (n.importNote) warns.push('导入备注：' + n.importNote);
+const badItems = items.filter(i =>!i.ok &&!(i.name === '台词/字幕齐' &&!dlg.trim()));
+// 无台词不算毙（空镜合法），只在表里标出
+return { title: n.title, seconds: n.seconds, items, warns, badItems};
+});
+const node = upsertReportNode('continuity', '📋 场记自动核对报告', buildContinuityReportText(rows));
+save(); await render(); focusNode(node); renderSkillCards();
+const bad = rows.filter(r => r.badItems.length);
+toast(`场记自动核对完成：${rows.length} 段，过 ${rows.length - bad.length} · 毙 ${bad.length}${bad.length? '（' + bad.map(r => r.title).join('、') + '，毙项在报告节点逐项列明）': ''}，报告已写节点（重复点只更新不叠加）`, 10000);
+}
+function buildCameraTableText(rows) {
+const lines = [`机位推算表（导演草稿，可直接改）· ${new Date().toLocaleString('zh-CN')}`,
+'口径：先推 POV 站位/眼高/朝向与主体动作目标，景别服从揭示逻辑，运镜写物理量，承重不悬空、有门不翻墙。草稿项请按空间模型逐段改定。', ''];
+for (const r of rows) {
+lines.push(`${r.seconds || '?'}秒${r.scene? ' · ' + r.scene: ''}${r.head? ' · ' + r.head: ''}`);
+lines.push(` POV站位/眼高/朝向：${r.pov}`);
+lines.push(` 主体朝向/动作目标：${r.subject}`);
+lines.push(` 景别：${r.shotSize}`);
+lines.push(` 运镜物理量：${r.cameraMove}`);
+lines.push(` 承重/路径：${r.support}`);
+lines.push('');
+}
+return lines.join('\n');
+}
+async function directorCameraTable() {
+if (!featOn('skillWork')) { toast('「技能包真干活」开关已关，先在设置打开'); return;}
+const boards = proj.nodes.filter(n => n.pipe === 'storyboard');
+const linkedVideoIds = new Set(boards.map(b => (b.pipeData || {}).videoId).filter(Boolean));
+const vids = batchNodes().filter(v =>!linkedVideoIds.has(v.id));
+if (!boards.length &&!vids.length) { toast('先建剧本流水线分镜（或导入全套包建段），再生成机位推算表', 8000); return;}
+const infer = (text) => {
+const t = String(text || '');
+const shot = /特写|close-up/i.test(t)? '特写（草稿：贴主体，揭示点再推近）'
+: /远景|全景|wide/i.test(t)? '远景→拉近（草稿：首帧不贴脸，揭示逻辑拉近）'
+: /近景/.test(t)? '近景（草稿）': '中景（草稿：主体占画高0.7–0.9，待按揭示逻辑改）';
+const moves = [...t.matchAll(/[^。；;\n]*(?:推近|拉远|呼吸晃|视线游移|手持|push|dolly|camera)[^。；;\n]*/gi)].slice(0, 2).map(m => m[0].trim());
+return { shot, move: moves.length? moves.join('；'): '呼吸晃+视线游移（草稿：推近__cm/__秒，禁static shot，待写物理量）'};
+};
+const rows = [];
+for (const b of boards) {
+const d = b.pipeData || {};
+const inf = infer([d.head, d.prompt, stripSkillNotes(b.body)].join('\n'));
+rows.push({ code: d.code || b.title, seconds: d.seconds, scene: d.scene || '', head: d.head || '',
+pov: '镜头=POV本人眼睛（草稿：站位__、眼高约1.6m/蹲姿约1.0m、朝向主体，本人不出镜手只入下缘）',
+subject: (d.lines && d.lines.length? '冲镜头对话（台词' + d.lines.length + '句），听者反应链不断': '朝向动作目标（草稿待定）'),
+shotSize: inf.shot, cameraMove: inf.move,
+support: '承重/路径待核：不悬空、工具尖进缝作支点、行动路径合理（有门不翻墙）'});
+}
+for (const v of vids) {
+const inf = infer(v.prompt);
+rows.push({ code: v.title, seconds: v.seconds, scene: '', head: '',
+pov: '镜头=POV本人眼睛（草稿：站位__、眼高约1.6m/蹲姿约1.0m、朝向主体，本人不出镜手只入下缘）',
+subject: dialogueOf(v)? '冲镜头对话，听者反应链不断': '朝向动作目标（草稿待定）',
+shotSize: inf.shot, cameraMove: inf.move,
+support: '承重/路径待核：不悬空、工具尖进缝作支点、行动路径合理（有门不翻墙）'});
+}
+rows.sort((a, b) => segSort({ title: a.code}, { title: b.code}));
+const node = upsertReportNode('camera', '🎬 机位推算表（草稿）', buildCameraTableText(rows));
+save(); await render(); focusNode(node); renderSkillCards();
+toast(`机位推算表草稿已生成：${rows.length} 段（POV站位/朝向/景别/运镜物理量/承重逐段列明，在节点里直接改；提示词/挂图挂声未动，重复点只更新不叠加）`, 10000);
+}
+function initGateReview() {
+applyFeatVisibility();
+const gb = $('#gateBtn'), rb = $('#reviewBtn');
+if (gb) gb.onclick = () => { $('#gatePanel').classList.remove('hidden'); renderGatePanel();};
+if (rb) rb.onclick = () => { $('#reviewPanel').classList.remove('hidden'); renderReviewPanel();};
+$('#gateClose').onclick = () => $('#gatePanel').classList.add('hidden');
+$('#gatePanel').addEventListener('pointerdown', (e) => { if (e.target.id === 'gatePanel') $('#gatePanel').classList.add('hidden');});
+$('#reviewClose').onclick = () => $('#reviewPanel').classList.add('hidden');
+$('#reviewPanel').addEventListener('pointerdown', (e) => { if (e.target.id === 'reviewPanel') $('#reviewPanel').classList.add('hidden');});
+$('#reviewAll').onclick = () => {
+const list = batchNodes().filter(n => n.rel);
+if (!list.length) { toast('还没有已生成的段可审'); return;}
+runReview(list);
+};
+$('#reviewExport').onclick = async () => {
+const r = await window.api.exportText({ text: reviewMarkdown(), name: `审片报告-${proj.name}.md`});
+if (!r.canceled) toast('审片报告已导出到 ' + r.path);
+};
+}
+
 (async function init() {
   data = await window.api.loadData();
   if (!data || !data.projects?.length) {
@@ -3475,7 +3887,7 @@ function initSkillPack() {
   data.projects.forEach(pr => pr.nodes.forEach(n => { n.generating = false; n.status = ''; ensureHistory(n); }));
   settings = await window.api.getSettings();
   histLast = histSnapshot(); renderUndoButtons();
-  initCanvas(); initChrome(); initUpdate(); initMachine(); initBatch(); initSubjects(); initIdle(); initLedger(); initTimeline(); initGrid(); initScriptPipeline(); initSkillPack();
+  initCanvas(); initChrome(); initUpdate(); initMachine(); initBatch(); initSubjects(); initIdle(); initLedger(); initTimeline(); initGrid(); initScriptPipeline(); initSkillPack(); initGateReview();
   await render();
   refreshBalance();
 })();

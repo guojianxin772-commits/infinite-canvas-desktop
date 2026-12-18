@@ -265,3 +265,27 @@ select,input,textarea{background:#1a1a1a;color:#f2f2f2;border:1px solid #333;bor
 .gateItem.na{color:#888}
 .gateWarn{font-size:12px;color:#ffb3ab}
 .gateOk{font-size:12px;color:#9fe6a8}
+
+/* v1.19.0 预检总闸/审片/预算/账本突出行 */
+#gatePanel .panel,#reviewPanel .panel{background:#232323;border:1px solid #333;border-radius:16px;padding:18px;width:min(980px,94vw);max-height:92vh;overflow-y:auto;display:flex;flex-direction:column;gap:12px}
+#gatePanel,#reviewPanel{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;z-index:60}
+#gatePanel.hidden,#reviewPanel.hidden{display:none}
+#gateSummary{font-size:13px;color:#ffc93d}
+#gateRows,#reviewRows{display:flex;flex-direction:column;gap:6px}
+.gateRow{display:flex;gap:10px;align-items:flex-start;background:#1a1a1a;border:1px solid #333;border-radius:10px;padding:8px 12px;font-size:13px;cursor:pointer;flex-wrap:wrap}
+.gateRow:hover{border-color:#2ea8ff}
+.gateRow.bad{border-color:#6b2f2f}.gateRow.good{border-color:#2f5d2f}
+.gateBadge{font-weight:700}.gateRow.bad .gateBadge{color:#ff6b6b}.gateRow.good .gateBadge{color:#7dd87d}
+.gateItems{flex:1;min-width:260px;color:#bfbfbf;line-height:1.7}
+.gateItems .ok{color:#7dd87d}.gateItems .err{color:#ff6b6b}.gateItems .warn{color:#ffc93d}
+.reviewRow{background:#1a1a1a;border:1px solid #333;border-radius:10px;padding:10px 12px;font-size:13px;display:flex;flex-direction:column;gap:8px}
+.reviewHead{display:flex;gap:10px;align-items:center;color:#bfbfbf}
+.reviewVerdicts{line-height:1.7;color:#bfbfbf}
+.reviewVerdicts .ok{color:#7dd87d}.reviewVerdicts .err{color:#ff6b6b}.reviewVerdicts .warn{color:#ffc93d}
+.reviewTranscript{color:#9a9a9a}
+.reviewThumbs{display:flex;gap:6px;flex-wrap:wrap}
+.reviewThumbs img{width:150px;border-radius:6px;border:1px solid #333}
+.ledgerTotal{background:#2a2110;border:1px solid #8a6d1f;color:#ffc93d;font-size:16px;font-weight:700;border-radius:8px;padding:8px 10px;margin-bottom:8px}
+.tailBtn{color:#7dd8ff}
+
+#askTitle{white-space:pre-line;max-height:50vh;overflow-y:auto}
