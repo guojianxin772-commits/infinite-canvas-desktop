@@ -1538,9 +1538,20 @@ function injectH3(prompt, { promptText, seconds, ratio, imageNames, audioNames, 
     audNodeIds.forEach((nid, i) => { inp[`ref_audios.ref_audio_${i}`] = [nid, 0]; });
     if (audNodeIds.length && inp.audio_mode === 'lock_source') inp.audio_mode = 'reference_only';
   }
+  // 烧字幕防线（#177 G02 实证）：工作流模板若带字幕/文字叠加开关，默认关死。
+  // 扫全部节点 inputs，键名含 subtitle/caption/burn_text/text_overlay 的
+  // 布尔置 false、枚举 on/enable 置 off；没有这类开关则无操作（模型自发烧字幕靠预检黄标+防字幕句）。
+  const subtitleOff = [];
+  for (const [id, node] of Object.entries(prompt)) {
+    for (const [k, v] of Object.entries(node.inputs || {})) {
+      if (!/subtitle|caption|burn.?text|text.?overlay|overlay.?text/i.test(k)) continue;
+      if (v === true) { node.inputs[k] = false; subtitleOff.push(id + '.' + k); }
+      else if (typeof v === 'string' && /^(on|enable|enabled|true)$/i.test(v)) { node.inputs[k] = 'off'; subtitleOff.push(id + '.' + k); }
+    }
+  }
   if (imgNodeIds.length) prompt[baseId].inputs.first_frame = [imgNodeIds[0], 0];
   const pruned = pruneUnlinkedLoadNodes(prompt);
-  return { condIds, frames, baseId, pruned, swappedNodes: [...swappedNodes], condDims: Object.fromEntries(condIds.map(id => [id, dimsOf(prompt[id].inputs)])) };
+  return { condIds, frames, baseId, pruned, swappedNodes: [...swappedNodes], condDims: Object.fromEntries(condIds.map(id => [id, dimsOf(prompt[id].inputs)])), subtitleOff };
 }
 async function comfyUpload(absPath, label) {
   const buf = fs.readFileSync(absPath);

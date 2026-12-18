@@ -868,6 +868,16 @@ function preflight(n, refs) {
   } else {
     item('绑定S号核对', true, '无绑定数据（旧段/手动段），跳过不假报', true);
   }
+  // 烧字幕风险黄标（#177 G02 实证）：双人/长台词段模型易把台词烧成字幕，
+  // 防字幕句只有末尾一句压不住。只警告不拦生成。
+  const dlgLines = [...prompt.matchAll(/<d>\s*(?:\[[^\]]*\])?\s*([^<]+)<\/d>/g)].map(m => m[1].trim());
+  const dlgChars = dlgLines.join('').length;
+  const speakers = new Set(sxs).size;
+  const hasAntiSub = /no subtitles|no text (appear|overlay|on screen)/i.test(prompt);
+  const burnRisk = dlgLines.length && (speakers >= 2 || dlgChars >= 40);
+  if (burnRisk) warns.push(`烧字幕风险：${speakers}个说话人·台词${dlgChars}字，双人长台词段模型易烧字幕（#177 G02实证）${hasAntiSub ? '，已有防字幕句仍可能烧，成片查抽帧' : '，且提示词缺防字幕句，点「加防字幕句」补一遍'}`);
+  else if (dlgLines.length && !hasAntiSub) warns.push('提示词缺防字幕句，点「加防字幕句」补一遍（只一遍，重复反而易被烧成乱码）');
+  item('烧字幕风险', !burnRisk, burnRisk ? `${speakers}说话人·台词${dlgChars}字${hasAntiSub ? '·有防字幕句' : '·缺防字幕句'}` : (dlgLines.length ? `台词${dlgChars}字` : '无台词'), true);
   if (n.model === 'autodl') { if (!settings.autodlTokenSet) err('还没填 AutoDL Token，点右上角设置'); }
   else if (!settings.zzaiKeySet) err('还没填真真 API Key，点右上角设置');
   item('通道凭证', n.model === 'autodl' ? !!settings.autodlTokenSet : !!settings.zzaiKeySet,
@@ -3114,6 +3124,15 @@ function initChrome() {
     } catch (e) { $('#autodlResult').textContent = e.message; }
   };
   $('#genPrompt').addEventListener('input', (e) => { const n = nodeById(selId); if (n) { n.prompt = e.target.value; save(); renderGenerator(); } });
+$('#antiSubBtn')?.addEventListener('click', () => {
+  const n = nodeById(selId); if (!n) return;
+  const sentence = 'No subtitles, captions or any text appear anywhere in the image.';
+  if (/no subtitles/i.test(n.prompt || '')) { toast('已有防字幕句，不重复加（重复反而易被烧成乱码）'); return; }
+  const p = String(n.prompt || '');
+  // 插到 detailed_description 段末（overall_soundscape 之前），没有则加到末尾；只加一遍
+  n.prompt = /overall_soundscape/i.test(p) ? p.replace(/\noverall_soundscape/i, ' ' + sentence + '\noverall_soundscape') : (p.trimEnd() + ' ' + sentence);
+  save(); renderGenerator(); toast('防字幕句已加一遍');
+});
   $('#genRatio').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.ratio = e.target.value; save(); } });
   $('#genModel').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.model = e.target.value; save(); renderGenerator(); } });
   $('#genUpscale').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.upscale = e.target.value; save(); renderGenerator(); } });

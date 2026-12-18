@@ -1,11 +1,11 @@
 {
-  "version": "1.21.0",
+  "version": "1.21.1",
   "commit": "",
-  "notes": "新增去字幕（视频节点按钮/右键「本地去字幕」，设置可关）：本地 ffmpeg 三模式——裁切底部（比例滑杆，可放大回原高度补比例）、delogo 模糊涂抹（区域 x/y/w/h 可调，非 AI 重绘可能留痕）、黑条遮盖；先抽帧预览红框，处理后存历史新版原片保留。另加云端去字幕（真真）：火山字幕擦除标准/高精度按秒计费、LTX 去字幕水印 5–20 秒 ¥0.05/秒，提交前确认价格、实扣进账本。不连 AutoDL。升级后完全退出画布再打开。",
+  "notes": "防烧字幕（#177 G02实证）：机器工作流若带字幕/文字叠加开关提交前默认关死；预检总闸新增烧字幕风险黄标（双人/长台词段标黄，只警告不拦）；生成器新增「加防字幕句」一键补一遍、已有不重复。升级后完全退出画布再打开。",
   "files": [
     {
       "path": "main.js",
-      "sha256": "8852264f3c69444c368fb4c898e6ea328e7d85c4fc504a92c3706c49c5b22ee5"
+      "sha256": "0d674e395fec50920df01aa7764a86ba1b78af20f50a6bf1ffb4395ec65f34f9"
     },
     {
       "path": "preload.js",
@@ -13,11 +13,11 @@
     },
     {
       "path": "package.json",
-      "sha256": "d3aee670f0f927ac85482d664ff6000a0c8890bcb435d90dec2a8b60884fdf9a"
+      "sha256": "a40a6a2c4cd959cdbe780912e965a3752907a93c998619b27e3ce5471d3edf93"
     },
     {
       "path": "renderer/index.html",
-      "sha256": "81a64b1c62ca6db4fb95ec39d0bdd04d7de8938c1f54d3d558284bdfe6c007e6"
+      "sha256": "c062ac90aa2a8c42fdd68cda3de1d5ce06391334604998b06b5bd18525febe06"
     },
     {
       "path": "renderer/style.css",
@@ -25,7 +25,7 @@
     },
     {
       "path": "renderer/app.js",
-      "sha256": "70a6834b62f79d710121c4528a25f4d2434d80510922e4f882a25a2e1706a3ac"
+      "sha256": "33823d2986a5f5707aed5a032f23daaf90511119b5243c8d142cd6b1d6d76905"
     }
   ]
 }
