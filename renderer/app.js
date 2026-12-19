@@ -963,7 +963,7 @@ async function renderGenerator() {
     : machineBlocked ? (machineState.status === 'running' ? '等 ComfyUI 就绪' : '先开机')
     : pf.errs.length ? '生成（预检有毙·点确认强制）' : '生成';
   $('#genStatus').textContent = n.generating ? (n.status || '生成中…') : '';
-  const rq = $('#genRequery'); if (rq) rq.style.display = (!n.generating && n.pendingTaskId) ? '' : 'none';
+  const rq = $('#genRequery'); if (rq) { rq.style.display = !n.generating ? '' : 'none'; rq.textContent = n.pendingTaskId ? '重新查询' : '找回已生成'; }
   positionGenerator();
 }
 
@@ -1197,7 +1197,13 @@ async function doGenerate() {
 
 async function doRequery() {
   const n = nodeById(selId);
-  if (!n || !n.pendingTaskId || n.generating) return;
+  if (!n || n.generating) return;
+  if (!n.pendingTaskId) {
+    // 旧版成功未回填的节点没存任务号：手动粘真真任务日志里的任务号找回，不重新生成不扣费
+    const tid = await askText('粘贴真真任务号找回已生成的成片（不重新生成、不扣费）', '');
+    if (!tid) return;
+    n.pendingTaskId = tid.trim(); n.pendingModel = 'wenxi'; save();
+  }
   n.generating = true; n.status = '重新查询中…'; save(); render();
   try {
     const rqJob = { nodeId: n.id, projectId: proj.id, taskId: n.pendingTaskId };
