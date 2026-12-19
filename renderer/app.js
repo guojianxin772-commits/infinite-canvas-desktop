@@ -315,22 +315,7 @@ function applyView() {
 }
 // 生成器面板贴在选中视频节点正下方（像即梦），随平移/缩放/拖节点同步；
 // 节点靠近窗口底部时翻到节点上方，再不够就钳制在窗口内（顶栏下方）不溢出
-function positionGenerator() {
-  const gen = $('#generator');
-  if (!gen || gen.classList.contains('hidden') || !selId) return;
-  const el = document.querySelector(`.node[data-id="${selId}"]`);
-  if (!el) return;
-  const r = el.getBoundingClientRect();
-  const gw = gen.offsetWidth, gh = gen.offsetHeight;
-  const gap = 12, topLimit = 56; // 顶栏 48px + 8
-  let x = r.left + r.width / 2 - gw / 2;
-  x = Math.max(gap, Math.min(x, innerWidth - gw - gap));
-  let y = r.bottom + gap;
-  if (y + gh > innerHeight - gap) y = r.top - gh - gap; // 底部放不下，翻到节点上方
-  y = Math.max(topLimit, Math.min(y, innerHeight - gh - gap));
-  gen.style.left = x + 'px';
-  gen.style.top = y + 'px';
-}
+function positionGenerator() { /* v1.25 生成面板停靠右侧属性栏，不再跟随节点 */ }
 async function nodeEl(n) {
   const el = document.createElement('div');
   el.className = 'node' + (selIds.has(n.id) ? ' sel' : '') + (n.pipe ? ' pipe pipe-' + n.pipe : '');
@@ -485,9 +470,9 @@ async function nodeEl(n) {
   return el;
 }
 function portPos(n, side) {
-  const el = document.querySelector(`.node[data-id="${n.id}"] .card`);
-  const h = el ? el.offsetHeight : 160;
-  return { x: n.x + (side === 'out' ? 320 : 0), y: n.y + 24 + h / 2 };
+  const el = document.querySelector(`.node[data-id="${n.id}"]`);
+  const h = el ? el.offsetHeight : 240;
+  return { x: n.x + (side === 'out' ? 400 : 0), y: n.y + h / 2 };
 }
 function edgePath(a, b) {
   const d = Math.max(40, Math.abs(b.x - a.x) / 2);
@@ -511,7 +496,7 @@ function renderEdges() {
     }
     // 选中节点关联连线高亮；正在生成的视频节点入边加速+更亮（数据流入）
     g.setAttribute('class',
-      (selIds.has(ed.from) || selIds.has(ed.to) ? 'sel' : '') + (b.generating ? ' gen' : ''));
+      'src-' + a.kind + (selIds.has(ed.from) || selIds.has(ed.to) ? ' sel' : '') + (b.generating ? ' gen' : ''));
     const d = edgePath(portPos(a, 'out'), portPos(b, 'in'));
     g.querySelector('.edge-glow').setAttribute('d', d);
     g.querySelector('.edge-flow').setAttribute('d', d);
@@ -893,6 +878,7 @@ function preflight(n, refs) {
 }
 async function renderGenerator() {
   const n = nodeById(selId);
+  renderChromePanels(n);
   const gen = $('#generator');
   if (!n || !['video', 'image', 'audio'].includes(n.kind)) { gen.classList.add('hidden'); return; }
   if (n.kind === 'image') return renderImageGenerator(n);
@@ -3743,8 +3729,8 @@ function focusNode(n) {
 if (!n) return;
 select(n.id);
 view.k = Math.max(view.k, 0.7);
-view.x = innerWidth / 2 - (n.x + 170) * view.k;
-view.y = innerHeight / 2 - (n.y + 140) * view.k;
+view.x = 232 + (innerWidth - 232 - 324) / 2 - (n.x + 200) * view.k;
+view.y = 56 + (innerHeight - 56 - 62) / 2 - (n.y + 150) * view.k;
 applyView(); render();
 }
 // 预检总闸：扫全部视频段，逐段逐项过/毙，点行定位到节点
@@ -4192,4 +4178,41 @@ async function runSubtitleRemove() {
   ['subCropRatio', 'subX', 'subY', 'subW', 'subH'].forEach(id =>
     document.getElementById(id).addEventListener('input', renderSubBox));
   $('#subtitlePanel').addEventListener('pointerdown', (e) => { if (e.target.id === 'subtitlePanel') close(); });
+})();
+
+// ---- v1.25 方案1布局：底部分段条 / 左侧统计 / 右侧标题 / 顶栏下拉与搜索 ----
+function renderChromePanels(n) {
+  const segs = $('#bottomSegs'), stats = $('#sideStats'), title = $('#inspTitle');
+  if (!proj) return;
+  const vids = proj.nodes.filter(x => x.kind === 'video');
+  if (segs) {
+    segs.innerHTML = vids.map(v =>
+      `<button class="segChip${v.rel ? ' done' : ''}${selId === v.id ? ' sel' : ''}" data-seg="${v.id}">${esc(v.title)}${v.rel ? ' ✓' : ''}</button>`).join('')
+      || '<span style="color:#6b7280;font-size:12.5px">还没有视频段，导入全套包自动建段</span>';
+    segs.querySelectorAll('[data-seg]').forEach(b => b.onclick = () => { const v = nodeById(b.dataset.seg); if (v) focusNode(v); });
+  }
+  if (stats) {
+    const done = vids.filter(v => v.rel).length;
+    stats.innerHTML = `<b>${esc(proj.name || '当前画布')}</b><br>节点 <span class="amber">${proj.nodes.length}</span> · 视频段 <span class="amber">${vids.length}</span><br>已生成 <span class="amber">${done}/${vids.length}</span> 段`;
+  }
+  if (title && n) title.innerHTML = `${esc(n.title)}<small>${KIND_LABEL[n.kind]}节点${n.kind === 'video' ? ' · ' + (modelOf(n).label) + ' · ' + (n.seconds || 14) + '秒' : ''}</small>`;
+}
+(function wireChrome125() {
+  document.querySelectorAll('.ddBtn').forEach(btn => btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const dd = btn.parentElement, was = dd.classList.contains('open');
+    document.querySelectorAll('.dd.open').forEach(d => d.classList.remove('open'));
+    if (!was) dd.classList.add('open');
+  }));
+  document.addEventListener('click', () => document.querySelectorAll('.dd.open').forEach(d => d.classList.remove('open')));
+  document.querySelectorAll('.proxy').forEach(b => b.addEventListener('click', () => {
+    const t = document.getElementById(b.dataset.target); if (t) t.click();
+  }));
+  const search = $('#nodeSearch');
+  if (search) search.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || !proj) return;
+    const q = search.value.trim().toLowerCase(); if (!q) return;
+    const hit = proj.nodes.find(n => (n.title || '').toLowerCase().includes(q));
+    if (hit) focusNode(hit); else toast('没找到节点：' + search.value.trim());
+  });
 })();

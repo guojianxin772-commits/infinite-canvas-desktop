@@ -3,23 +3,29 @@
 <link rel="stylesheet" href="style.css"></head>
 <body>
 <div id="topbar">
-  <span class="logo">无限画布</span>
-  <select id="projectSel"></select>
-  <button id="newProject">新建画布</button>
-  <button id="renameProject">重命名</button>
-  <button id="delProject">删除画布</button>
-  <button id="undoBtn" title="撤销上一步（Ctrl+Z）">↩ 撤销</button>
-  <button id="redoBtn" title="重做（Ctrl+Shift+Z / Ctrl+Y）">↪ 重做</button>
-  <button id="importPackBtn" title="拖入全套包 md + 图包/音频，自动建段节点">导入全套包</button>
-  <button id="fillPlaceholdersBtn" title="把画布上游离的素材节点填进全套包占位">填入占位</button>
-  <button id="subjectsBtn" title="人物定版板+参考声音，跨画布复用">主体库</button>
-  <button id="ledgerBtn" title="每条故事花了多少、抽了几发">成本账本</button>
-  <button id="timelineBtn" title="各段拼播预览+黑屏结尾">时间线</button>
-  <button id="gridBtn" title="各段首帧拼3x3九宫格总览，可导出图片">九宫格</button>
-  <button id="batchBtn" title="全部段排队生成，先报总价确认">批量生成</button>
-  <button id="gateBtn" title="扫全部段逐项预检过/毙，点行定位">预检总闸</button>
-  <button id="reviewBtn" title="成片抽帧查时长/音轨/静音/台词，字幕与POV看抽帧人工判">审片</button>
+  <span class="logo"><b>无限画布</b><small>CANVAS</small></span>
+  <nav class="topNav"><span class="navTab active">画布</span></nav>
+  <select id="projectSel" title="当前画布"></select>
+  <div class="dd"><button class="ddBtn">文件 ▾</button><div class="ddMenu">
+    <button id="newProject">＋ 新建画布</button>
+    <button id="renameProject">✎ 重命名</button>
+    <button id="importPackBtn" title="拖入全套包 md + 图包/音频，自动建段节点">⇩ 导入全套包</button>
+    <button id="fillPlaceholdersBtn" title="把画布上游离的素材节点填进全套包占位">▦ 填入占位</button>
+    <button id="delProject" class="danger">🗑 删除画布</button>
+  </div></div>
+  <div class="dd"><button class="ddBtn">工具 ▾</button><div class="ddMenu">
+    <button id="subjectsBtn" title="人物定版板+参考声音，跨画布复用">◉ 主体库</button>
+    <button id="ledgerBtn" title="每条故事花了多少、抽了几发">¥ 成本账本</button>
+    <button id="timelineBtn" title="各段拼播预览+黑屏结尾">▶ 时间线</button>
+    <button id="gridBtn" title="各段首帧拼3x3九宫格总览，可导出图片">▦ 九宫格</button>
+    <button id="batchBtn" title="全部段排队生成，先报总价确认">⚡ 批量生成</button>
+    <button id="gateBtn" title="扫全部段逐项预检过/毙，点行定位">✓ 预检总闸</button>
+    <button id="reviewBtn" title="成片抽帧查时长/音轨/静音/台词，字幕与POV看抽帧人工判">◎ 审片</button>
+  </div></div>
+  <button id="undoBtn" class="iconBtn" title="撤销上一步（Ctrl+Z）">↩</button>
+  <button id="redoBtn" class="iconBtn" title="重做（Ctrl+Shift+Z / Ctrl+Y）">↪</button>
   <input id="importPackFiles" type="file" multiple accept=".md,.markdown,image/*,audio/*" class="hidden">
+  <span class="searchBox">⌕<input id="nodeSearch" placeholder="搜索节点…回车定位"></span>
   <span class="spacer"></span>
   <button id="taskBtn" title="正在生成的任务：哪段、通道、已耗时、阶段，点开看全部">任务</button>
   <span id="machineBox" title="AutoDL 纯算力机器（¥1.88/小时，开机才计费）">
@@ -29,18 +35,43 @@
   <span id="balanceLabel"></span>
   <span id="versionLabel"></span>
   <button id="updateBtn">检查更新</button>
-  <button id="settingsBtn">⚙ 设置</button>
+  <button id="settingsBtn" class="iconBtn" title="设置">⚙</button>
 </div>
 <div id="taskPanel" class="hidden">
   <div class="taskHead"><b>生成任务</b><span id="taskSummary"></span><span class="spacer"></span><button id="taskClear">清已结束</button><button id="taskClose">关闭</button></div>
   <div id="taskRows"></div>
 </div>
-<div id="toolbar">
-  <button data-add="text" title="文本">T<span>文本</span></button>
-  <button data-add="image" title="图片">▦<span>图片</span></button>
-  <button data-add="video" title="视频">▶<span>视频</span></button>
-  <button data-add="audio" title="音频">∿<span>音频</span></button>
-  <button id="scriptBtn" title="剧本→分集→角色→场景→分镜流水线">📜<span>剧本</span></button>
+<div id="sidebar">
+  <div class="sideHead"><span>节点库</span><span class="sideHeadIcons">⌖ ⤢</span></div>
+  <div id="toolbar">
+    <div class="sideGroup active"><span class="sgIcon">▦</span>全部节点</div>
+    <button data-add="image" title="图片节点"><i>▦</i>图像<span class="chev">›</span></button>
+    <button data-add="video" title="视频节点"><i>▶</i>视频<span class="chev">›</span></button>
+    <button data-add="audio" title="音频节点"><i>∿</i>音频<span class="chev">›</span></button>
+    <button data-add="text" title="文本节点"><i>T</i>文本<span class="chev">›</span></button>
+    <button id="scriptBtn" title="剧本→分集→角色→场景→分镜流水线"><i>📜</i>剧本<span class="chev">›</span></button>
+  </div>
+  <div class="sideSec">常用</div>
+  <div class="sideCards">
+    <button class="proxy" data-target="importPackBtn"><i>⇩</i><b>导入全套包</b><small>Import Pack</small></button>
+    <button class="proxy" data-target="batchBtn"><i>⚡</i><b>批量生成</b><small>Batch Gen</small></button>
+    <button class="proxy" data-target="gateBtn"><i>✓</i><b>预检总闸</b><small>Preflight</small></button>
+    <button class="proxy" data-target="timelineBtn"><i>▶</i><b>时间线</b><small>Timeline</small></button>
+  </div>
+  <div id="sideStats"></div>
+  <div class="sideHint">双击空白建节点<br>空格+拖平移 · 滚轮缩放<br>Ctrl+C/V 复制 · Ctrl+Z 撤销</div>
+</div>
+<div id="inspectorEmpty">
+  <div class="inspTabs"><span class="active">属性</span><span>生成</span><span>高级</span></div>
+  <div class="inspEmptyBody"><div class="inspEmptyIcon">◎</div><b>未选中节点</b><p>点一个视频 / 图片 / 音频节点，<br>这里显示它的生成属性。</p></div>
+</div>
+<div id="bottomBar">
+  <button class="proxy primary" data-target="timelineBtn">▶ 时间线</button>
+  <div id="bottomSegs"></div>
+  <span class="spacer"></span>
+  <button class="proxy" data-target="batchBtn">⚡ 批量生成</button>
+  <button class="proxy" data-target="gateBtn">✓ 预检</button>
+  <button class="proxy" data-target="reviewBtn">◎ 审片</button>
 </div>
 <div id="canvasWrap">
   <div id="world">
@@ -71,7 +102,11 @@
   </div>
 </div>
 <div id="generator" class="hidden">
+  <div class="inspTabs"><span>属性</span><span class="active">生成</span><span>高级</span></div>
+  <div id="inspTitle"></div>
+  <div class="inspSec">参考素材</div>
   <div id="genRefs"></div>
+  <div class="inspSec">提示词</div>
   <textarea id="genPrompt" placeholder="提示词：图1首帧、图2起定版板按说话顺序；(S1)第一说话人、(S2)第二说话人，定义行不要写 (Sx)"></textarea>
   <div><button id="antiSubBtn" title="给当前段提示词加一遍防字幕句（已有不重复加）">加防字幕句</button></div>
   <div id="preflight"></div>

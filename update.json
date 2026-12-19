@@ -1,7 +1,7 @@
 {
-  "version": "1.24.0",
-  "commit": "122f4564cdae1eb96817181a9a3f3947c41dcb4f",
-  "notes": "界面换方案1深色专业影视风：近黑底+琥珀强调，顶栏/左侧工具条/节点卡/生成面板/时间线/各弹窗统一；节点标题条按钮横排不折行，本地去字幕/截尾帧/删除收进「更多 ⋯」菜单，历史/下载保留在标题条。功能不动。升级后完全退出画布再打开确认1.24.0，只验界面与更多菜单。",
+  "version": "1.25.0",
+  "commit": "",
+  "notes": "界面按方案1真改布局：顶栏分组下拉+节点搜索、左侧节点库、右侧属性/生成面板停靠、底部时间线分段条、节点放大400圆角卡、连线按素材类型着色。功能不改。升级后完全退出画布再打开确认1.25.0，只验整体界面与点段生成面板。",
   "files": [
     {
       "path": "main.js",
@@ -13,19 +13,19 @@
     },
     {
       "path": "package.json",
-      "sha256": "388220892afe5a74a29cf1481756b9f7b59a1493257841f97470fe7684838634"
+      "sha256": "a38f7d1903313189a2960cc97af8cf5fa49aa11192d91bcffbb9ee49883eb727"
     },
     {
       "path": "renderer/index.html",
-      "sha256": "80d2a9c30dfd4da51fbb929a7c2c90f4c31b838b107acb3c4ed7efbae3fbaee0"
+      "sha256": "fe5afc66d288ef61b396ff2163765f26f738c956d14dcb25236a6faab1165a1a"
     },
     {
       "path": "renderer/style.css",
-      "sha256": "95fec95cc9b7462823d3912c863ac1556d46b22df292020442bfa79dc867cda3"
+      "sha256": "aeb57988f25b7e7c3b50e46cae887de77b942f2b6541053ee5102a732fd4b438"
     },
     {
       "path": "renderer/app.js",
-      "sha256": "c3c85e8eb1c99e99f703914166d710f177feed0425f5efdea5d01ead8276cbe6"
+      "sha256": "f6c049f509b2ea4e4ba94375a6492fdff8a61bab74eda7fdecac78aff9a31764"
     }
   ]
 }
