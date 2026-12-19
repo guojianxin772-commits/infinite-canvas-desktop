@@ -907,7 +907,7 @@ function preflight(n, refs) {
   }
   // 烧字幕风险黄标（#177 G02 实证）：双人/长台词段模型易把台词烧成字幕，
   // 防字幕句只有末尾一句压不住。只警告不拦生成。
-  const dlgLines = [...prompt.matchAll(/<d>\s*(?:\[[^\]]*\])?\s*([^<]+)<\/d>/g)].map(m => m[1].trim());
+  const dlgLines = extractDialogueLines(prompt);
   const dlgChars = dlgLines.join('').length;
   const speakers = new Set(sxs).size;
   const hasAntiSub = /no subtitles|no text (appear|overlay|on screen)/i.test(prompt);
@@ -1449,6 +1449,43 @@ function aliasesForName(name, learned) {
   if (cn && learned && learned[cn[0]]) out.push(learned[cn[0]]);
   return [...new Set(out)];
 }
+// ---- 分段排版：竖排每列最多12段，超过横向换列（SEV 2026-12-19：30镜竖排太长）----
+const SEG_PER_COL = 12, SEG_ROW_H = 480, SEG_REF_W = 360;
+function segColWidth(maxRefs) { return (Math.max(2, maxRefs) + 1) * SEG_REF_W + 420; } // 末尾420留连线空间
+function segPos(i, baseX, baseY, colW) {
+  const col = Math.floor(i / SEG_PER_COL), row = i % SEG_PER_COL;
+  return { x: baseX + col * colW, y: baseY + row * SEG_ROW_H, col, row };
+}
+// 已有画布重新排版：段节点按G码排序，每列12段横向分列，素材跟随对应段
+// （共享素材靠首次出现的段），只动坐标，不删节点不动连线，Ctrl+Z可撤销。
+function relayoutSegments() {
+  let segs = proj.nodes.filter(n => n.kind === 'video' && /^G\d+/i.test(n.title || ''));
+  if (!segs.length) segs = proj.nodes.filter(n => n.pipe === 'storyboard');
+  if (!segs.length) { toast('画布上还没有段节点，先导入全套包再排版', 8000); return; }
+  segs.sort((a, b) => (+((/\d+/.exec(a.title) || [0])[0])) - (+((/\d+/.exec(b.title) || [0])[0])));
+  const refsOfSeg = (v) => {
+    const ids = [...(v.refOrder || [])];
+    for (const e of proj.edges) if (e.to === v.id && !ids.includes(e.from)) ids.push(e.from);
+    return ids.map(id => nodeById(id)).filter(n => n && (n.kind === 'image' || n.kind === 'audio'));
+  };
+  const maxRefs = Math.max(2, ...segs.map(v => refsOfSeg(v).length));
+  const colW = segColWidth(maxRefs);
+  const baseX = Math.min(...segs.map(n => n.x)) - maxRefs * SEG_REF_W;
+  const baseY = Math.min(...segs.map(n => n.y));
+  const placed = new Set();
+  segs.forEach((v, i) => {
+    const pos = segPos(i, baseX, baseY, colW);
+    refsOfSeg(v).forEach((r, ri) => {
+      if (placed.has(r.id)) return; // 共享素材只靠首段放一次
+      placed.add(r.id);
+      r.x = pos.x + ri * SEG_REF_W; r.y = pos.y;
+    });
+    v.x = pos.x + Math.max(maxRefs, 2) * SEG_REF_W; v.y = pos.y;
+  });
+  save(); render();
+  const cols = Math.ceil(segs.length / SEG_PER_COL);
+  toast(`重新排版完成：${segs.length} 段，每列${SEG_PER_COL}段，共${cols}列横向排开，节点连线未动（Ctrl+Z可撤销）`, 9000);
+}
 async function importPack(file, mediaFiles, pos) {
   const text = await file.text();
   const { segs, endCard, ratio, yellowCards, publish } = parsePack(text);
@@ -1491,11 +1528,13 @@ async function importPack(file, mediaFiles, pos) {
     return n;
   }
   let matched = 0, placeholders = [];
+  const colW = segColWidth(Math.max(2, ...segs.map(sg => sg.images.length + sg.audios.length)));
   for (let i = 0; i < segs.length; i++) {
     const s = segs[i];
-    const rowY = baseY + i * 480;
+    const pos = segPos(i, baseX, baseY, colW); // 每列12段，超过横向换列
+    const rowY = pos.y;
     const refs = [];
-    let rx = baseX;
+    let rx = pos.x;
     for (const im of s.images) {
       const title = im.token;
       const n = await refNode('image', im.token, title || im.token, im.token, rx, rowY);
@@ -1509,7 +1548,7 @@ async function importPack(file, mediaFiles, pos) {
       rx += 360;
     }
     refs.forEach(n => { if (n.rel) matched++; else if (!placeholders.includes(n.title)) placeholders.push(n.title); });
-    const v = addNode(proj, 'video', Math.max(rx, baseX + 720), rowY, s.code);
+    const v = addNode(proj, 'video', Math.max(rx, pos.x + 720), rowY, s.code);
     v.prompt = s.prompt;
     v.seconds = Math.min(15, Math.max(5, s.seconds));
     v.ratio = ratio; v.model = 'wenxi'; v.resolution = '768p';
@@ -1532,7 +1571,7 @@ async function importPack(file, mediaFiles, pos) {
   }
   save(); await render();
   const notes = segs.flatMap(s => s.notes);
-  toast(`全套包导入完成：${segs.length} 段已建节点连线` +
+  toast(`全套包导入完成：${segs.length} 段已建节点连线（每列${SEG_PER_COL}段，共${Math.ceil(segs.length / SEG_PER_COL)}列）` +
     (placeholders.length ? `；${placeholders.length} 个素材没匹配到文件（占位：${placeholders.join('、')}），把图包/音频拖进画布会自动填` : '；素材全部匹配') +
     (notes.length ? `；注意：${notes.join('；')}` : ''), 12000);
   return { used };
@@ -1774,6 +1813,8 @@ function initBatch() {
   $('#importPackBtn').onclick = () => $('#importPackFiles').click();
   const fillBtn = $('#fillPlaceholdersBtn');
   if (fillBtn) fillBtn.onclick = () => fillPlaceholdersFromOrphans(true);
+  const rlBtn = $('#relayoutBtn');
+  if (rlBtn) rlBtn.onclick = () => relayoutSegments();
   $('#importPackFiles').addEventListener('change', async (e) => {
     const files = [...e.target.files];
     e.target.value = '';
@@ -2868,17 +2909,21 @@ const TRANSITIONS = { cut: '硬切', fade: '叠化', fadewhite: '闪白', zoomin
 const subStyleOf = () => Object.assign({ on: true, yellowOn: true, font: 'Microsoft YaHei', fontCustom: '', size: 40, margin: 42, yellowSize: 46 }, timelineCfg().subStyle || {});
 const transOf = () => Object.assign({ type: 'cut', dur: 0.6 }, timelineCfg().transition || {});
 
-// 台词提取：<d>标签 或 (Sx) says ...: "中文台词" / 「中文台词」两种格式都认
+// 台词提取：官方合用格式 (Sx) says ...: <d>[Chinese] 台词</d> 为主，
+// 兼容旧 (Sx) says ...: "中文台词" / 「中文台词」；新旧混排按出现顺序合并、不丢句。
 function extractDialogueLines(text) {
   const t = String(text || '');
-  const out = [...t.matchAll(/<d>\s*(?:\[[^\]]*\])?\s*([^<]+)<\/d>/g)].map(x => x[1].trim()).filter(Boolean);
-  if (out.length) return out;
+  const hits = [...t.matchAll(/<d>\s*(?:\[[^\]]*\])?\s*([^<]+)<\/d>/g)]
+    .map(x => ({ i: x.index, s: x[1].trim() })).filter(x => x.s);
+  let pos = 0;
   for (const line of t.split('\n')) {
+    const start = pos; pos += line.length + 1;
+    if (/<d>/.test(line)) continue;
     if (!/\(S\d+\)/.test(line) || !/says/i.test(line)) continue;
     const m = /[:：]\s*["“「]([^"”」]+)["”」]/.exec(line) || /["“]([\u3400-\u9fff][^"”]*)["”]/.exec(line);
-    if (m && /[\u3400-\u9fff]/.test(m[1])) out.push(m[1].trim());
+    if (m && /[\u3400-\u9fff]/.test(m[1])) hits.push({ i: start + m.index, s: m[1].trim() });
   }
-  return out;
+  return hits.sort((a, b) => a.i - b.i).map(x => x.s);
 }
 const rawSubsOf = (n) => (Array.isArray(n.subtitles) && n.subtitles.length ? n.subtitles : extractDialogueLines(n.prompt));
 const rawSubsOfOld = (n) => (Array.isArray(n.subtitles) && n.subtitles.length ? n.subtitles : [...String(n.prompt || '').matchAll(/<d>\s*(?:\[[^\]]*\])?\s*([^<]+)<\/d>/g)].map(x => x[1].trim()).filter(Boolean));
@@ -4131,7 +4176,7 @@ async function buildScriptPipeline(text) {
       { name: s.name, master: s.master });
     sceneNodes.set(s.name, n); linkNodes(script, n);
   });
-  let shotY = baseY;
+  let shotY = baseY, shotIdx = 0;
   for (const ep of parsed.episodes) {
     const epNode = pipeNode('episode', 460, shotY, '🎬 ' + ep.name,
       ep.shots.map(s => `${s.code} ${s.seconds}秒`).join(' · '));
@@ -4144,12 +4189,13 @@ async function buildScriptPipeline(text) {
         sh.audios.length ? '挂声：' + sh.audios.map(a => a.name).join('，') : '',
         sh.prompt ? '提示词已带入，转生成节点后可直接跑' : '无提示词（纯剧本），转生成节点后补写',
       ].filter(Boolean).join('\n');
-      const n = pipeNode('storyboard', 1220, shotY, `🎞 ${sh.code} 分镜`, body,
+      const sp = segPos(shotIdx, 1220, baseY, 460); // 分镜同样每列12个横向分列
+      const n = pipeNode('storyboard', sp.x, baseY + sp.row * 340, `🎞 ${sh.code} 分镜`, body,
         { ...sh, ratio: parsed.ratio });
       linkNodes(epNode, n);
       sh.chars.forEach(cn => { if (charNodes.has(cn)) linkNodes(charNodes.get(cn), n); });
       if (sh.scene && sceneNodes.has(sh.scene)) linkNodes(sceneNodes.get(sh.scene), n);
-      shotY += 340;
+      shotIdx++; shotY += 340;
     }
     shotY += 80;
   }
@@ -4616,7 +4662,7 @@ let reviewResults = new Map(); // nodeId -> {r, verdicts:[{level,text}], at}
 function dialogueOf(n) {
 const fromSubs = (n.subtitles || []).join('');
 if (fromSubs.trim()) return fromSubs;
-return [...String(n.prompt || '').matchAll(/<d>\s*(?:\[[^\]]*\])?\s*([^<]+)<\/d>/g)].map(m => m[1]).join('');
+return extractDialogueLines(n.prompt).join('');
 }
 function overlapRatio(dialogue, transcript) {
 const chars = [...new Set(String(dialogue || '').match(/[\u3400-\u9fffA-Za-z0-9]/g) || [])];
