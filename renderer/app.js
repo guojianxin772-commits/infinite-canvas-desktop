@@ -1331,7 +1331,7 @@ function parsePack(text) {
         if (bm[1]) lastAudio = +bm[1];
         else if (bm[2] && lastAudio) bindings.push({ audio: lastAudio, subject: +bm[2] });
       } }
-    const subtitles=[...block[1].matchAll(/<d>\s*(?:\[[^\]]*\])?\s*([^<]+)<\/d>/g)].map(x=>x[1].trim()).filter(Boolean);
+    const subtitles=extractDialogueLines(block[1]);
     segs.push({ code: h.code, seconds, images, audios, bindings, notes, prompt: block[1].trim(), subtitles });
   }
   // 黑屏结尾：主卡「…」小字「…」
@@ -2492,6 +2492,7 @@ async function tlAddSfxFiles(files, anchorNodeId) {
     if (!srcPath) { toast('拿不到「' + file.name + '」的本地路径，点「选本地音效」选'); continue; }
     const r = await window.api.importAsset({ srcPath, projectId: proj.id, nodeId: 'sfx-' + uid() });
     sfxList().push(sfxNew(r.rel, r.fileName || file.name, layer, anchorNodeId));
+    warnPremixBed(file.name);
     added++;
   }
   if (added) {
@@ -2605,11 +2606,65 @@ function parseManifestText(text) {
 }
 const segNodeByRef = (ref) => {
   if (!ref) return null;
-  const nodes = timelineNodes();
+  const nodes = timelineNodes().filter(tlIncluded);
+  const all = timelineNodes();
   const s = String(ref).trim();
-  return nodes.find(n => n.title === s) || nodes.find(n => n.title.includes(s) || s.includes(n.title)) ||
-    (/^G?\d+$/i.test(s) ? nodes.find(n => new RegExp('^' + s.replace(/^G/i, 'G0?') + '\\b', 'i').test(n.title) || n.title.toUpperCase().startsWith(s.toUpperCase())) : null) || null;
+  const hit = nodes.find(n => n.title === s) || nodes.find(n => n.title.includes(s) || s.includes(n.title)) ||
+    (/^G?\d+$/i.test(s) ? nodes.find(n => new RegExp('^' + s.replace(/^G/i, 'G0?') + '\\b', 'i').test(n.title) || n.title.toUpperCase().startsWith(s.toUpperCase())) : null);
+  if (hit) return hit;
+  // 标题对不上时按段号落到拼播顺序的同序号段（G07=第7段），不靠标题猜
+  const num = s.match(/^G?(\d{1,2})$/i);
+  if (num && nodes[+num[1] - 1]) return nodes[+num[1] - 1];
+  return all.find(n => n.title === s) || null;
 };
+// SEG-ANCHOR-BEGIN 声音包段锚定映射（纯函数，沙箱可抽测）
+// 病根：声音包按设计秒数混/定位（如20段设计115秒），生成片实际时长不同
+// （如拼播123.9秒），绝对秒定位越往后错得越多（末尾差8.9秒）。
+// 修法：设计时间轴段边界映射到画布实际每段 tlDur 累计边界，段内按比例缩放。
+// designSegs=[{segment,dur}], actualSegs=[{id,title,dur}]，段数相同才建映射。
+function buildSegAnchorMap(designSegs, actualSegs) {
+  const d = (designSegs || []).map(s => +s.dur || 0);
+  const a = (actualSegs || []).map(s => +s.dur || 0);
+  if (!d.length || d.length !== a.length || d.some(x => !(x > 0)) || a.some(x => !(x > 0))) return null;
+  const dB = [0], aB = [0];
+  d.forEach(x => dB.push(dB[dB.length - 1] + x));
+  a.forEach(x => aB.push(aB[aB.length - 1] + x));
+  const designTotal = dB[dB.length - 1], actualTotal = aB[aB.length - 1];
+  // 设计秒 t → {segIndex, offset(实际段内秒), abs(实际拼播秒), ratio}
+  const mapTime = (t) => {
+    const tt = Math.min(Math.max(0, +t || 0), designTotal);
+    let i = d.findIndex((_, k) => tt < dB[k + 1]);
+    if (i < 0) i = d.length - 1; // t==designTotal 落末段末端，末点精确对齐 actualTotal
+    const ratio = Math.min(1, Math.max(0, (tt - dB[i]) / d[i]));
+    const offset = ratio * a[i];
+    return { segIndex: i, offset, abs: aB[i] + offset, ratio };
+  };
+  return { designSegs, actualSegs, designBounds: dB, actualBounds: aB, designTotal, actualTotal, mapTime };
+}
+// 清单里的设计段表：designSegments/segments/shots/designDurations 多种写法都认
+function designSegsOfManifest(m) {
+  if (!m || typeof m !== 'object') return null;
+  const raw = m.designSegments || m.segments || m.shots || m.designDurations || m.设计段;
+  if (!Array.isArray(raw) || !raw.length) return null;
+  const segs = raw.map((s, i) => {
+    if (typeof s === 'number') return { segment: 'G' + String(i + 1).padStart(2, '0'), dur: s };
+    const dur = +s.dur || +s.duration || ((+s.end || 0) - (+s.start || 0)) || +s.seconds || 0;
+    return { segment: String(s.segment || s.id || s.title || ('G' + String(i + 1).padStart(2, '0'))), dur };
+  }).filter(s => s.dur > 0);
+  return segs.length === raw.length ? segs : null;
+}
+// 预混声音床识别：整条混死的单文件，段长一变就整体错位，只能警告不能锚定
+const isPremixBedName = (name) => /混合声音床|声音床|预混|premix|sound[-_ ]?bed/i.test(String(name || ''));
+// SEG-ANCHOR-END
+function warnPremixBed(name) {
+  if (!isPremixBedName(name)) return false;
+  const nodes = timelineNodes().filter(tlIncluded);
+  const actual = nodes.reduce((s, n) => s + tlDur(n), 0);
+  toast(`⚠「${name}」是预混声音床：按设计时长混死的单文件，当前拼播实际 ${actual.toFixed(1)} 秒` +
+    `（+黑屏 ${+timelineCfg().endSeconds || 7} 秒），段长对不上时音效/音乐点越往后越错位。` +
+    `建议改拖分轨声音包 zip（清单带段锚点，导入时按实际段长自动对齐）；床只作试听参考。`, 12000);
+  return true;
+}
 async function tlImportSoundPack(fileList) {
   const files = [...(fileList || [])];
   if (!files.length) return;
@@ -2633,7 +2688,16 @@ async function tlImportSoundPack(fileList) {
       imported.find(f => f.packPath.toLowerCase().endsWith('/' + s) || s.endsWith('/' + f.name.toLowerCase())) ||
       (() => { const n = proj.nodes.find(n => n.kind === 'audio' && n.rel && (n.title === ref || String(n.rel).split('/').pop() === s.split('/').pop())); return n ? { rel: n.rel, name: n.title, packPath: n.title } : null; })();
   };
-  const plan = { music: null, amb: null, sfx: [], cues: {}, unmatched: [], guessed: 0 };
+  const plan = { music: null, amb: null, sfx: [], cues: {}, unmatched: [], guessed: 0, anchored: 0, anchorMap: null };
+  // 段锚定：清单带设计段表且与当前拼播段数一致时，全部音效/音乐点按段映射到实际 tlDur
+  const designSegs = designSegsOfManifest(manifest);
+  if (designSegs) {
+    const inc = timelineNodes().filter(tlIncluded);
+    plan.anchorMap = buildSegAnchorMap(designSegs,
+      inc.map(n => ({ id: n.id, title: n.title, dur: tlDur(n) })));
+    if (!plan.anchorMap) plan.anchorNote = `清单设计段 ${designSegs.length} 段与当前拼播 ${inc.length} 段对不上，未锚定、按绝对秒定位`;
+  }
+  if (!manifest) imported.forEach(f => warnPremixBed(f.name));
   const usedRels = new Set();
   const layerOf = (it, fallback) => {
     const t = String(it.layer || it.track || it.type || it.kind || it.层级 || it.轨道 || '').toLowerCase();
@@ -2659,14 +2723,45 @@ async function tlImportSoundPack(fileList) {
       plan.amb = { rel: f.rel, name: f.name, vol: vol != null ? vol : 0.12 }; usedRels.add(f.rel); return;
     }
     const lay = SFX_LAYERS[layer] ? layer : (layer === 'ambTrack' ? 'amb' : 'action');
-    const segNode = segNodeByRef(it.segment || it.node || it.title2 || it.镜 || it.段 || it.shot);
+    const segRef = it.segment || it.node || it.title2 || it.镜 || it.段 || it.shot;
+    const segNode = segNodeByRef(segRef);
     const x = sfxNew(f.rel, f.name, lay, segNode ? segNode.id : '');
     const start = parseTimeVal(it.start != null ? it.start : (it.at != null ? it.at : (it.time != null ? it.time : it.起点)));
     const offset = parseTimeVal(it.offset != null ? it.offset : it.镜内);
-    if (segNode) x.offset = Math.max(0, offset != null ? offset : 0);
-    else x.start = Math.max(0, start != null ? start : 0);
     const dur = parseTimeVal(it.dur != null ? it.dur : (it.duration != null ? it.duration : it.时长));
-    if (dur != null) x.dur = Math.max(0, dur);
+    const end = parseTimeVal(it.end != null ? it.end : it.终点);
+    // 设计秒：优先 start/end；只有 segment+offset 时用设计段边界拼
+    let dStart = start, dEnd = end != null ? end : (start != null && dur != null ? start + dur : null);
+    if (dStart == null && plan.anchorMap && segRef) {
+      const di = plan.anchorMap.designSegs.findIndex(s => s.segment === String(segRef).trim());
+      if (di >= 0) {
+        dStart = plan.anchorMap.designBounds[di] + Math.max(0, offset || 0);
+        if (dEnd == null && dur != null) dEnd = dStart + dur;
+      }
+    }
+    if (plan.anchorMap && dStart != null) {
+      // 按段锚定：起点/终点各自映射（跨段底噪终点落到终点段），段内比例缩放
+      const ms = plan.anchorMap.mapTime(dStart);
+      const node = timelineNodes().filter(tlIncluded)[ms.segIndex];
+      if (node) {
+        x.nodeId = node.id; x.offset = +ms.offset.toFixed(3); x.start = +ms.abs.toFixed(3);
+        x.segRef = plan.anchorMap.designSegs[ms.segIndex].segment;
+        x.designStart = dStart; x.designEnd = dEnd;
+        if (dEnd != null) x.dur = Math.max(0, +(plan.anchorMap.mapTime(dEnd).abs - ms.abs).toFixed(3));
+        else if (dur != null) x.dur = dur;
+        plan.anchored++;
+      }
+    } else if (segNode) {
+      // 无设计段表：挂镜+镜内偏移，偏移按实际/设计段长比例缩放（清单给了 segDur 才缩）
+      const segDur = parseTimeVal(it.segDur != null ? it.segDur : it.段长);
+      const baseOff = Math.max(0, offset != null ? offset : 0);
+      x.offset = segDur > 0 && tlDur(segNode) > 0 ? +(baseOff * tlDur(segNode) / segDur).toFixed(3) : baseOff;
+      x.segRef = String(segRef || '');
+      if (dur != null) x.dur = segDur > 0 && tlDur(segNode) > 0 ? +(dur * tlDur(segNode) / segDur).toFixed(3) : dur;
+    } else {
+      x.start = Math.max(0, start != null ? start : 0);
+      if (dur != null) x.dur = Math.max(0, dur);
+    }
     if (vol != null) x.vol = vol;
     const fi = parseTimeVal(it.fadeIn != null ? it.fadeIn : it.淡入); if (fi != null) x.fadeIn = Math.max(0, fi);
     const fo = parseTimeVal(it.fadeOut != null ? it.fadeOut : it.淡出); if (fo != null) x.fadeOut = Math.max(0, fo);
@@ -2713,7 +2808,10 @@ async function tlImportSoundPack(fileList) {
     return;
   }
   const existing = (cfg.sfx || []).length;
-  if (existing && !(await askConfirm(`声音包识别完成：音乐${plan.music ? '1' : '0'} · 环境${plan.amb ? '1' : '0'} · 音效${plan.sfx.length}条。\n将替换当前音效轨的 ${existing} 条${plan.music ? '和音乐轨' : ''}${plan.amb ? '和环境音轨' : ''}（素材文件不删），继续？`))) return;
+  const anchorMsg = plan.anchorMap
+    ? `段锚定：设计 ${plan.anchorMap.designTotal.toFixed(1)} 秒 → 实际拼播 ${plan.anchorMap.actualTotal.toFixed(1)} 秒，${plan.anchored} 条按段比例对齐（末点对齐 ${plan.anchorMap.actualTotal.toFixed(1)} 秒）`
+    : (plan.anchorNote || '');
+  if (existing && !(await askConfirm(`声音包识别完成：音乐${plan.music ? '1' : '0'} · 环境${plan.amb ? '1' : '0'} · 音效${plan.sfx.length}条。${anchorMsg ? '\n' + anchorMsg + '。' : ''}\n将替换当前音效轨的 ${existing} 条${plan.music ? '和音乐轨' : ''}${plan.amb ? '和环境音轨' : ''}（素材文件不删），继续？`))) return;
   if (plan.music) { cfg.musicRel = plan.music.rel; cfg.musicName = plan.music.name; cfg.musicVol = plan.music.vol; }
   if (plan.amb) { cfg.ambRel = plan.amb.rel; cfg.ambName = plan.amb.name; cfg.ambVol = plan.amb.vol; cfg.ambOn = true; }
   if (Object.keys(plan.cues).length) cfg.cues = { ...(cfg.cues || {}), ...plan.cues };
@@ -2721,7 +2819,8 @@ async function tlImportSoundPack(fileList) {
   save();
   $('#timelinePanel').classList.remove('hidden');
   renderTimeline();
-  toast(`声音包已自动上轨：音乐${plan.music ? '「' + plan.music.name + '」' : '无'} · 环境${plan.amb ? '「' + plan.amb.name + '」' : '无'} · 音效${plan.sfx.length}条已按秒定位` +
+  toast(`声音包已自动上轨：音乐${plan.music ? '「' + plan.music.name + '」' : '无'} · 环境${plan.amb ? '「' + plan.amb.name + '」' : '无'} · 音效${plan.sfx.length}条${plan.anchored ? '已按段锚定对齐实际段长' : '已按秒定位'}` +
+    (anchorMsg ? `（${anchorMsg}）` : '') +
     (plan.guessed && !manifest ? '（没清单，按文件名归轨，秒数在音效轨里核）' : '') +
     (plan.unmatched.length ? `；${plan.unmatched.length}条清单文件包里没有：${plan.unmatched.slice(0, 4).join('、')}` : '') +
     '。从头拼播听混音。', 10000);
@@ -2755,7 +2854,8 @@ function initSfx() {
   $('#tlSfxExport').onclick = async () => {
     const segs = timelineNodes().filter(tlIncluded);
     const data = sfxList().map(x => ({ name: x.name, rel: x.rel, layer: x.layer,
-      segment: x.nodeId ? (nodeById(x.nodeId)?.title || '') : '', offset: x.nodeId ? +x.offset || 0 : null,
+      segment: x.segRef || (x.nodeId ? (nodeById(x.nodeId)?.title || '') : ''), offset: x.nodeId ? +x.offset || 0 : null,
+      designStart: x.designStart != null ? x.designStart : null, designEnd: x.designEnd != null ? x.designEnd : null,
       start: +sfxStartOf(x).toFixed(2), dur: +x.dur || 0, vol: x.vol, fadeIn: +x.fadeIn || 0, fadeOut: +x.fadeOut || 0, loop: !!x.loop }));
     const r = await window.api.exportText({ text: JSON.stringify({ project: proj.name, sfx: data }, null, 2), name: `${proj.name}-音效清单.json` });
     if (!r.canceled) toast('音效清单已导出到 ' + r.path);
@@ -2767,7 +2867,21 @@ function initSfx() {
 const TRANSITIONS = { cut: '硬切', fade: '叠化', fadewhite: '闪白', zoomin: '推镜' };
 const subStyleOf = () => Object.assign({ on: true, yellowOn: true, font: 'Microsoft YaHei', fontCustom: '', size: 40, margin: 42, yellowSize: 46 }, timelineCfg().subStyle || {});
 const transOf = () => Object.assign({ type: 'cut', dur: 0.6 }, timelineCfg().transition || {});
-const rawSubsOf = (n) => (Array.isArray(n.subtitles) && n.subtitles.length ? n.subtitles : [...String(n.prompt || '').matchAll(/<d>\s*(?:\[[^\]]*\])?\s*([^<]+)<\/d>/g)].map(x => x[1].trim()).filter(Boolean));
+
+// 台词提取：<d>标签 或 (Sx) says ...: "中文台词" / 「中文台词」两种格式都认
+function extractDialogueLines(text) {
+  const t = String(text || '');
+  const out = [...t.matchAll(/<d>\s*(?:\[[^\]]*\])?\s*([^<]+)<\/d>/g)].map(x => x[1].trim()).filter(Boolean);
+  if (out.length) return out;
+  for (const line of t.split('\n')) {
+    if (!/\(S\d+\)/.test(line) || !/says/i.test(line)) continue;
+    const m = /[:：]\s*["“「]([^"”」]+)["”」]/.exec(line) || /["“]([\u3400-\u9fff][^"”]*)["”]/.exec(line);
+    if (m && /[\u3400-\u9fff]/.test(m[1])) out.push(m[1].trim());
+  }
+  return out;
+}
+const rawSubsOf = (n) => (Array.isArray(n.subtitles) && n.subtitles.length ? n.subtitles : extractDialogueLines(n.prompt));
+const rawSubsOfOld = (n) => (Array.isArray(n.subtitles) && n.subtitles.length ? n.subtitles : [...String(n.prompt || '').matchAll(/<d>\s*(?:\[[^\]]*\])?\s*([^<]+)<\/d>/g)].map(x => x[1].trim()).filter(Boolean));
 // 一条 <d> 里常有好几句：按句末标点拆开，长句再按逗号断成短句，绝不整段堆屏。
 function splitSubtitleText(text) {
   const src = String(text || '').replace(/\s+/g, ' ').trim();
@@ -2868,7 +2982,7 @@ function tlSubtitleListText() {
 }
 function tlOverlayTick() {
   const subEl = $('#tlSubtitle'), yEl = $('#tlYellow'), video = $('#tlVideo');
-  if (!subEl || !tl.playing || tl.idx >= tl.list.length) { subEl?.classList.add('hidden'); yEl?.classList.add('hidden'); return; }
+  if (!subEl || tl.idx < 0 || tl.idx >= tl.list.length) { subEl?.classList.add('hidden'); yEl?.classList.add('hidden'); return; }
   const n = nodeById(tl.list[tl.idx]); if (!n) return;
   const st = subStyleOf(), dur = tlDur(n) || 1, t = video.currentTime || 0;
   const font = st.fontCustom || st.font;
@@ -3024,6 +3138,12 @@ function renderTimeline() {
       ar.innerHTML = `<span class="tLab">${esc(n.title)} 字幕时序</span><span class="tHint">已按句拆分自动排时（句前0.2秒入、说完出），起止秒可微调</span><button class="tSubAuto">重新自动排时</button>`;
       ar.querySelector('.tSubAuto').onclick = () => { delete n.subtitleCues; save(); renderTimeline(); tlOverlayTick(); toast(n.title + ' 字幕已重新按句自动排时'); };
       box.appendChild(ar);
+    } else {
+      const ar = document.createElement('div');
+      ar.className = 'tlEditRow';
+      ar.innerHTML = `<span class="tLab">${esc(n.title)} 字幕</span><span class="tHint">无字幕cue：提示词里没解析到台词（认 &lt;d&gt; 或 (S1) says: "台词" 格式）</span><button class="tSubGen">一键从提示词生成</button>`;
+      ar.querySelector('.tSubGen').onclick = () => { n.subtitles = extractDialogueLines(n.prompt); delete n.subtitleCues; save(); renderTimeline(); tlOverlayTick(); toast(n.subtitles.length ? n.title + ' 已生成' + n.subtitles.length + '句字幕' : n.title + ' 提示词里仍没台词，手动在生成器补台词行', 6000); };
+      box.appendChild(ar);
     }
   });
   const total = nodes.filter(tlIncluded).reduce((s, n) => s + tlDur(n), 0) + (+cfg.endSeconds || 7);
@@ -3134,7 +3254,8 @@ async function tlSetMusicFile(file) {
   const cfg = timelineCfg();
   cfg.musicRel = r.rel; cfg.musicName = r.fileName || file.name;
   save(); renderTimeline();
-  toast('音乐已挂上：' + cfg.musicName + '。套个模板或逐段设音乐点，然后从头拼播听混音');
+  if (!warnPremixBed(file.name))
+    toast('音乐已挂上：' + cfg.musicName + '。套个模板或逐段设音乐点，然后从头拼播听混音');
 }
 function initTimeline() {
   $('#timelineBtn').onclick = () => { $('#timelinePanel').classList.remove('hidden'); renderTimeline(); };
@@ -3288,7 +3409,9 @@ function initTimeline() {
     const cfg = timelineCfg();
     cfg.ambRel = r.rel; cfg.ambName = r.fileName || file.name; cfg.ambOn = true;
     if (cfg.ambVol == null) cfg.ambVol = 0.12;
-    save(); renderTimeline(); toast('环境音已挂上并启用：' + cfg.ambName + '（垫底' + Math.round(cfg.ambVol * 100) + '%，可关）');
+    save(); renderTimeline();
+    if (!warnPremixBed(file.name))
+      toast('环境音已挂上并启用：' + cfg.ambName + '（垫底' + Math.round(cfg.ambVol * 100) + '%，可关）');
   }
   const ambBar = $('#tlAmbBar');
   ambBar.addEventListener('dragover', (e) => { e.preventDefault(); ambBar.classList.add('dragover'); });
