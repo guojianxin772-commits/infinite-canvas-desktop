@@ -498,10 +498,15 @@ async function nodeEl(n) {
     };
     addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
   });
-  // 拖文件到节点
-  el.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('Files') || e.dataTransfer.types.includes('text/plain')) e.preventDefault(); });
+  // 拖文件到节点：素材节点直接覆盖、段节点按类型/文件名匹配挂载素材覆盖（2026-12-20 SEV）
+  el.addEventListener('dragover', (e) => {
+    if (e.dataTransfer.types.includes('Files') || e.dataTransfer.types.includes('text/plain')) {
+      e.preventDefault(); el.classList.add('dropReplace');
+    }
+  });
+  el.addEventListener('dragleave', () => el.classList.remove('dropReplace'));
   el.addEventListener('drop', async (e) => {
-    e.preventDefault(); e.stopPropagation();
+    e.preventDefault(); e.stopPropagation(); el.classList.remove('dropReplace');
     if (!e.dataTransfer.files.length && !(e.dataTransfer.getData('text/plain') || '').startsWith('subject:')) return; // 内部拖拽一律忽略
     const subjId = (e.dataTransfer.getData('text/plain') || '').replace(/^subject:/, '');
     if (subjId && subjects().some(x => x.id === subjId)) {
@@ -509,10 +514,7 @@ async function nodeEl(n) {
       else placeSubject(subjId, { x: n.x + 360, y: n.y });
       return;
     }
-    const files = [...e.dataTransfer.files];
-    // 批量文件落在节点上也要走占位填入，不能只取第一个、其余静默丢掉
-    if (files.length > 1) { await handleCanvasDrop(files, { x: n.x, y: n.y }); return; }
-    if (files[0]) await importToNode(n, files[0]);
+    await handleNodeDrop(n, [...e.dataTransfer.files]);
   });
   return el;
 }
@@ -622,17 +624,88 @@ function pasteClipboard(at) {
   toast(`已粘贴 ${newNodes.length} 个节点`);
 }
 function duplicateSelection() { if (copySelection()) pasteClipboard(); }
-async function importToNode(n, file) {
+async function importToNode(n, file, opts = {}) {
   const srcPath = window.api.getPathForFile(file);
   if (!srcPath) { toast('拿不到文件路径，请从资源管理器拖文件进来。'); return false; }
   const r = await window.api.importAsset({ srcPath, projectId: proj.id, nodeId: n.id });
-  if (['video','image','audio'].includes(n.kind)) addHistory(n, r.rel);
+  // 覆盖替换走历史版：旧素材留在「历史」里可切回，节点 id/连线/挂载顺序/位置全不动，
+  // 生成时 refsOf 读的是节点当前 rel，所以下一次生成自动用新素材。
+  if (['video','image','audio'].includes(n.kind)) addHistory(n, r.rel, opts.label ? { label: opts.label } : {});
   else { n.rel = r.rel; n.duration = 0; }
   n.fileName = r.fileName;
-  if (n.title === KIND_LABEL[n.kind]) n.title = r.fileName.replace(/\.[^.]+$/, '');
+  if (!opts.keepTitle && n.title === KIND_LABEL[n.kind]) n.title = r.fileName.replace(/\.[^.]+$/, '');
   delete assetCache[n.rel];
   save(); render();
   return true;
+}
+// ---- 拖入覆盖（2026-12-20 SEV：新图/参考音频/定版板拖进来直接覆盖原来的）----
+// 不弹窗打断；旧版进历史可切回，整步走 save() 快照，Ctrl+Z 可撤销。
+async function replaceAsset(n, file) {
+  if (kindOfFile(file.name) !== n.kind) return false;
+  const had = !!n.rel;
+  const ok = await importToNode(n, file, { keepTitle: true, label: had ? '拖入覆盖' : '' });
+  return ok ? (had ? 'replaced' : 'filled') : false;
+}
+// 段节点落点匹配：先按文件名对挂载素材打分（占位/已挂都算），高分唯一或≥90全覆盖；
+// 对不上名就填该类型第一个空占位；再没有就覆盖该类型第一个挂载素材（图=图1首帧、声=Audio1）。
+function segmentDropTargets(v, file) {
+  const kind = kindOfFile(file.name);
+  const refs = refsOf(v).filter(r => r.kind === kind);
+  if (!refs.length) return [];
+  const scored = refs.map(r => ({ r, sc: Math.max(matchScore(nodeKeys(r), file.name), matchScore([r.fileName || ''], file.name)) }))
+    .sort((a, b) => b.sc - a.sc);
+  if (scored[0].sc >= 60 && (scored.length === 1 || scored[0].sc > scored[1].sc || scored[0].sc >= 90))
+    return scored.filter(x => x.sc === scored[0].sc).map(x => x.r);
+  const empty = refs.find(r => !r.rel);
+  return [empty || refs[0]];
+}
+async function handleNodeDrop(n, files) {
+  const mds = files.filter(f => /\.md$|\.markdown$/i.test(f.name));
+  const media = files.filter(f => !mds.includes(f));
+  if (mds.length) await handleCanvasDrop(mds, { x: n.x, y: n.y });
+  const done = [], rest = [];
+  if (n.kind === 'image' || n.kind === 'audio') {
+    // 拖到素材节点：第一个同类型文件直接覆盖本节点，其余走画布逻辑（同名覆盖/填占位）
+    let usedSelf = false;
+    for (const f of media) {
+      if (!usedSelf && kindOfFile(f.name) === n.kind) {
+        const r = await replaceAsset(n, f);
+        if (r) { done.push(`${r === 'replaced' ? '已覆盖' : '已填入'}「${n.title}」← ${f.name}`); usedSelf = true; continue; }
+      }
+      rest.push(f);
+    }
+  } else if (n.kind === 'video') {
+    // 拖到段节点：视频文件覆盖本段成片；图/音频按类型匹配占位或已挂素材覆盖，不动成片
+    for (const f of media) {
+      const kind = kindOfFile(f.name);
+      if (kind === 'video') {
+        const r = await replaceAsset(n, f);
+        if (r) done.push(`${r === 'replaced' ? '已覆盖' : '已填入'}「${n.title}」← ${f.name}`); else rest.push(f);
+        continue;
+      }
+      if (kind !== 'image' && kind !== 'audio') { rest.push(f); continue; }
+      const targets = segmentDropTargets(n, f);
+      if (!targets.length) {
+        // 本段还没有该类型挂载：建素材节点挂到本段（连线+refOrder 末尾）
+        const a = addNode(proj, kind, n.x - 380, n.y + proj.nodes.filter(x => x.kind === kind).length % 3 * 160);
+        if (await importToNode(a, f)) {
+          proj.edges.push({ id: uid(), from: a.id, to: n.id });
+          if (!n.refOrder.includes(a.id)) n.refOrder.push(a.id);
+          save(); render();
+          done.push(`已挂到「${n.title}」← ${f.name}`);
+        } else { proj.nodes = proj.nodes.filter(x => x.id !== a.id); rest.push(f); }
+        continue;
+      }
+      let any = false;
+      for (const t of targets) {
+        const r = await replaceAsset(t, f);
+        if (r) { done.push(`${r === 'replaced' ? '已覆盖' : '已填入'}「${t.title}」← ${f.name}`); any = true; }
+      }
+      if (!any) rest.push(f);
+    }
+  } else rest.push(...media);
+  if (rest.length) await handleCanvasDrop(rest, { x: n.x, y: n.y + 520 });
+  if (done.length) toast(done.join('；') + '（旧版在节点「历史」里可切回，Ctrl+Z可撤销，下次生成用新素材）', 9000);
 }
 function kindOfFile(name) {
   const e = name.split('.').pop().toLowerCase();
@@ -1585,7 +1658,7 @@ async function handleCanvasDrop(files, pos) {
     const r = await importPack(md, media, pos);
     r.used.forEach(f => used.add(f));
   }
-  let i = 0, filled = 0;
+  let i = 0, filled = 0, overwritten = 0;
   const failed = [];
   // 音频 7 秒版优先：同名原版+7秒版一起拖入时先填 7 秒版（原版占位有变体隔离，不会被抢）
   const ordered = [...media].sort((a, b) => (/7s/i.test(b.name) ? 1 : 0) - (/7s/i.test(a.name) ? 1 : 0));
@@ -1604,14 +1677,28 @@ async function handleCanvasDrop(files, pos) {
         }
         continue;
       }
+      // 同名文件拖入画布自动覆盖同名素材节点（2026-12-20 SEV）：只认精确同名
+      // （文件名/importKey/标题归一化 stem 相等且变体不冲突），不靠模糊分乱盖；
+      // 同名副本一并覆盖保持一致，旧版进历史、Ctrl+Z可撤销，不弹窗。
+      if (kind === 'image' || kind === 'audio' || kind === 'video') {
+        const sameName = proj.nodes.filter(n => n.kind === kind && n.rel &&
+          Math.max(matchScore(nodeKeys(n), f.name), matchScore([n.fileName || ''], f.name)) >= 100);
+        if (sameName.length) {
+          let any = false;
+          for (const n of sameName) if (await replaceAsset(n, f)) { overwritten++; any = true; }
+          if (any) continue;
+        }
+      }
       const n = addNode(proj, kind, pos.x + i * 340, pos.y + (mds.length ? 520 : 0));
       if (await importToNode(n, f)) i++; else { proj.nodes = proj.nodes.filter(x => x.id !== n.id); failed.push(f.name); }
     } catch (e) { failed.push(`${f.name}（${e.message || e}）`); } // 单文件失败不中断整批
   }
   save(); await render();
   const missing = proj.nodes.filter(n => !n.rel && n.importKey && (n.kind === 'image' || n.kind === 'audio'));
-  if (filled || missing.length || failed.length)
-    toast(`素材填入占位 ${filled} 个` + (missing.length ? `；还缺 ${missing.length} 个（${[...new Set(missing.map(n => n.title))].join('、')}）` : '；占位全填满') +
+  if (filled || overwritten || missing.length || failed.length)
+    toast((filled ? `素材填入占位 ${filled} 个` : '') +
+      (overwritten ? `${filled ? '；' : ''}同名覆盖 ${overwritten} 个素材（旧版在历史里，Ctrl+Z可撤销）` : '') +
+      (missing.length ? `；还缺 ${missing.length} 个（${[...new Set(missing.map(n => n.title))].join('、')}）` : (filled ? '；占位全填满' : '')) +
       (failed.length ? `；导入失败 ${failed.length} 个：${failed.join('、')}` : ''), 12000);
   await fillPlaceholdersFromOrphans(false);
 }

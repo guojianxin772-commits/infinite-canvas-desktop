@@ -550,3 +550,5 @@ body{font-size:14px}
 .sfxPlanRow button{padding:2px 9px;font-size:12px}
 .sfxOk{color:#7dd87d}.sfxPending{color:#ffb84d}.sfxMark{color:#9a9a9a}
 .tlRow.dragover{border-color:#c07fff;background:#22162e}
+/* 拖文件到节点上覆盖：落点高亮（2026-12-20） */
+.node.dropReplace .card{outline:none;border-color:#2ea8ff;box-shadow:0 0 0 2px #2ea8ff,0 0 26px rgba(46,168,255,.45)}
