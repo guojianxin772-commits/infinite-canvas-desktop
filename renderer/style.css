@@ -516,3 +516,12 @@ body{font-size:14px}
 #taskPanel{top:calc(var(--topH) + 8px)}
 #toast{top:calc(var(--topH) + 12px)}
 @media (max-width:1280px){:root{--sideW:200px;--inspW:288px}.searchBox{display:none}}
+
+/* ===== v1.25.1 生成面板改回节点下方浮窗（SEV：那样方便），其余方案1风格保留 ===== */
+#inspectorEmpty{display:none!important}
+#canvasWrap{inset:var(--topH) 0 var(--botH) var(--sideW)}
+#generator{right:auto;bottom:auto;width:min(760px,calc(100vw - var(--sideW) - 16px));max-height:calc(100vh - var(--topH) - var(--botH) - 16px);overflow-y:auto;border:1px solid #5a4318;border-radius:14px;background:rgba(19,21,27,.98);padding:14px 16px;box-shadow:0 18px 48px rgba(0,0,0,.65),0 0 0 1px rgba(232,160,32,.08);z-index:40}
+#genPrompt{min-height:110px}
+#generator .inspTabs,#generator #inspTitle,#generator .inspSec{display:none}
+#generator #genPrompt{min-height:84px}
+#generator{padding:12px 14px}

@@ -315,7 +315,24 @@ function applyView() {
 }
 // 生成器面板贴在选中视频节点正下方（像即梦），随平移/缩放/拖节点同步；
 // 节点靠近窗口底部时翻到节点上方，再不够就钳制在窗口内（顶栏下方）不溢出
-function positionGenerator() { /* v1.25 生成面板停靠右侧属性栏，不再跟随节点 */ }
+function positionGenerator() {
+  const gen = $('#generator');
+  if (!gen || gen.classList.contains('hidden') || !selId) return;
+  const el = document.querySelector(`.node[data-id="${CSS.escape(selId)}"]`);
+  if (!el) return;
+  const sideW = innerWidth <= 1280 ? 200 : 232;
+  const bounds = { left: sideW + 8, right: innerWidth - 8, top: 56 + 8, bottom: innerHeight - 62 - 8 };
+  const availW = Math.max(320, bounds.right - bounds.left);
+  gen.style.width = Math.min(760, availW) + 'px';
+  const r = el.getBoundingClientRect();
+  const gw = gen.offsetWidth, gh = gen.offsetHeight;
+  let left = Math.min(Math.max(r.left, bounds.left), Math.max(bounds.left, bounds.right - gw));
+  const below = r.bottom + 10, above = r.top - 10 - gh;
+  let top = (below + gh <= bounds.bottom || bounds.bottom - below >= r.top - bounds.top) ? below : above;
+  top = Math.min(Math.max(top, bounds.top), Math.max(bounds.top, bounds.bottom - gh));
+  gen.style.left = left + 'px';
+  gen.style.top = top + 'px';
+}
 async function nodeEl(n) {
   const el = document.createElement('div');
   el.className = 'node' + (selIds.has(n.id) ? ' sel' : '') + (n.pipe ? ' pipe pipe-' + n.pipe : '');
@@ -3729,7 +3746,7 @@ function focusNode(n) {
 if (!n) return;
 select(n.id);
 view.k = Math.max(view.k, 0.7);
-view.x = 232 + (innerWidth - 232 - 324) / 2 - (n.x + 200) * view.k;
+view.x = 232 + (innerWidth - 232) / 2 - (n.x + 200) * view.k;
 view.y = 56 + (innerHeight - 56 - 62) / 2 - (n.y + 150) * view.k;
 applyView(); render();
 }
