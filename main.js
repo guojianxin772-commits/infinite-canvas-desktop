@@ -397,7 +397,7 @@ ipcMain.handle('asset:import', (_e, { srcPath, projectId, nodeId }) => {
   return { rel: path.join(projectId, name), abs: dest, fileName: path.basename(srcPath) };
 });
 
-// 声音包拖入自动处理：zip / 文件夹 / 一批文件 -> 解出音频+清单进素材库。
+// 音乐包拖入自动处理：zip / 文件夹 / 一批文件 -> 解出音频+清单进素材库（只上音乐+环境）。
 // zip 用 zlib 手写解析（打包版不带第三方依赖），防 zip-slip、限大小，只收音频与清单文本。
 ipcMain.handle('soundpack:import', (_e, { srcPaths, projectId }) => {
   const zlib = require('zlib');
@@ -410,7 +410,7 @@ ipcMain.handle('soundpack:import', (_e, { srcPaths, projectId }) => {
   const usedNames = new Set();
   const saveBuf = (buf, packPath) => {
     totalBytes += buf.length;
-    if (totalBytes > 600 * 1024 * 1024) throw new Error('声音包太大（超过600MB），分开拖');
+    if (totalBytes > 600 * 1024 * 1024) throw new Error('音乐包太大（超过600MB），分开拖');
     let base = path.basename(packPath).replace(/[^\w.\-一-龥]/g, '_');
     let name = base, i = 2;
     while (usedNames.has(name.toLowerCase())) { const ext = path.extname(base); name = base.slice(0, -ext.length || undefined) + '-' + (i++) + ext; }
@@ -914,27 +914,6 @@ function buildAss(job, segs, totalSeg, endSec) {
   }
   return lines.join('\n');
 }
-// 自动规划音效混音（v1.26.1）：有 rel 的按绝对时间 adelay+volume 混入，
-// 音量=cue.vol×规划总音量（默认50%不盖人声）；无 rel/静默标记跳过
-// （renderer 确认框已明说待选文件条数不进成片）。转场重叠时随段前移 segIndex*td。
-// SFX-PLAN-FILTER-START 纯逻辑（沙箱单测抽取本块验证 filter 字符串）
-function sfxPlanFilterChains(sfxCues, startIdx, masterVol, total, segTransitionDur) {
-  const filters = [], labels = [];
-  let idx = startIdx, skipped = 0;
-  const master = Math.min(1, Math.max(0, masterVol != null ? +masterVol : 0.5));
-  const td = Math.max(0, +segTransitionDur || 0);
-  (sfxCues || []).forEach((c, i) => {
-    if (!c || !c.rel || c.cat === '静默') { skipped++; return; }
-    const at = Math.max(0, (+c.at || 0) - (+c.segIndex || 0) * td);
-    const ms = Math.round(at * 1000);
-    const vol = Math.min(1, Math.max(0, (+c.vol || 0) * master));
-    const label = 'aplan' + i;
-    filters.push(`[${idx}:a]aresample=48000,volume=${vol.toFixed(3)},adelay=${ms}:all=1,apad=whole_dur=${(+total || 0).toFixed(3)},atrim=duration=${(+total || 0).toFixed(3)},asetpts=PTS-STARTPTS[${label}]`);
-    labels.push('[' + label + ']'); idx++;
-  });
-  return { filters, labels, nextIdx: idx, skipped };
-}
-// SFX-PLAN-FILTER-END
 // 五大痛点2/6：响度测量与语音活动检测（本机 ffmpeg）
 // loudnorm print_format=json 测 integrated LUFS/true peak；silencedetect 取语音段
 function runFfmpeg(args) {
@@ -1022,17 +1001,9 @@ ipcMain.handle('timeline:exportMix', async (_e, job) => {
   if (musicPath) args.push('-stream_loop', '-1', '-i', musicPath);
   const ambIdx = ambPath ? nextIdx++ : -1;
   if (ambPath) args.push('-stream_loop', '-1', '-i', ambPath);
-  // 音效轨（混合配音）：多条定位到秒，逐条音量/淡入淡出/循环，与预览同一口径
-  const sfxIn = (Array.isArray(job.sfx) ? job.sfx : []).slice(0, 60)
-    .map(x => ({ ...x, path: inside(x.rel) }));
-  const sfxIdx = sfxIn.map(x => { const i = nextIdx++; if (x.loop) args.push('-stream_loop', '-1'); args.push('-i', x.path); return i; });
-  const sfxPlanIn = (Array.isArray(job.sfxCues) ? job.sfxCues : []).slice(0, 120)
-    .filter(c => c && c.rel && c.cat !== '静默');
   const stemDlgPath = job.stemDialogueRel ? inside(job.stemDialogueRel) : '';
   const stemDlgIdx = stemDlgPath ? nextIdx++ : -1;
   if (stemDlgPath) args.push('-i', stemDlgPath);
-  const sfxPlanStartIdx = nextIdx;
-  sfxPlanIn.forEach(c => { args.push('-i', inside(c.rel)); nextIdx++; });
   const filters = [];
   segs.forEach((s, i) => {
     filters.push(`[${i}:v]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,fps=30,format=yuv420p,setsar=1,trim=duration=${s.dur.toFixed(3)},setpts=PTS-STARTPTS[v${i}]`);
@@ -1094,26 +1065,6 @@ ipcMain.handle('timeline:exportMix', async (_e, job) => {
     const ambGain = job.loudnessOn && isFinite(+job.ambGainDb) ? `volume=${(+job.ambGainDb).toFixed(2)}dB,` : '';
     filters.push(`[${ambIdx}:a]aresample=48000,atrim=duration=${total.toFixed(3)},asetpts=PTS-STARTPTS,${ambGain}volume=${av.toFixed(3)},afade=t=in:st=0:d=1,afade=t=out:st=${Math.max(0, total - 2).toFixed(3)}:d=2[aamb]`);
     audioIns.push('[aamb]');
-  }
-  sfxIn.forEach((x, k) => {
-    // 转场重叠时挂镜音效随该镜整体前移 segIndex*td 秒
-    const st = Math.max(0, (+x.start || 0) - (x.segIndex >= 0 ? x.segIndex * td : 0));
-    if (st >= total) return;
-    const dur = +x.dur > 0 ? Math.min(+x.dur, total - st) : total - st;
-    const vol = Math.min(1, Math.max(0, x.vol != null ? +x.vol : 0.5));
-    const fi = Math.min(dur / 2, Math.max(0, +x.fadeIn || 0));
-    const fo = Math.min(dur / 2, Math.max(0, +x.fadeOut || 0));
-    const xGain = job.loudnessOn && isFinite(+x.gainDb) ? `volume=${(+x.gainDb).toFixed(2)}dB,` : '';
-    let f = `[${sfxIdx[k]}:a]aresample=48000,atrim=duration=${dur.toFixed(3)},asetpts=PTS-STARTPTS,${xGain}volume=${vol.toFixed(3)}`;
-    if (fi > 0.01) f += `,afade=t=in:st=0:d=${fi.toFixed(3)}`;
-    if (fo > 0.01) f += `,afade=t=out:st=${Math.max(0, dur - fo).toFixed(3)}:d=${fo.toFixed(3)}`;
-    f += `,adelay=${Math.round(st * 1000)}:all=1,apad,atrim=duration=${total.toFixed(3)}[asfx${k}]`;
-    filters.push(f); audioIns.push(`[asfx${k}]`);
-  });
-  if (sfxPlanIn.length) {
-    const plan = sfxPlanFilterChains(sfxPlanIn, sfxPlanStartIdx, job.sfxVol, total, td);
-    filters.push(...plan.filters);
-    audioIns.push(...plan.labels);
   }
   if (audioIns.length > 1) filters.push(`${audioIns.join('')}amix=inputs=${audioIns.length}:duration=first:dropout_transition=0:normalize=0[aout]`);
   else filters.push(`[${aLabel}]anull[aout]`);

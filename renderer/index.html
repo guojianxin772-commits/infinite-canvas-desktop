@@ -94,7 +94,7 @@
       <span class="spacer"></span>
       <label title="关掉后左侧不再显示剧本入口，已建节点不受影响"><input type="checkbox" id="scriptSwitch" checked> 显示剧本入口</label>
     </div>
-    <div class="histHead"><h3>AI技能包 · 八工种+声音设计+成片诊断</h3><span class="spacer"></span>
+    <div class="histHead"><h3>AI技能包 · 八工种+成片诊断</h3><span class="spacer"></span>
       <span class="histTip">按剧组分工把关：每卡只管一块，缺交接物标红；选中分镜应用单个，未选应用全部分镜</span>
       <button id="skillExport">导出md</button>
       <label class="tlMusicFile">导入md<input id="skillImport" type="file" accept=".md,.markdown,.txt" hidden></label></div>
@@ -206,7 +206,7 @@
     </div>
     <div id="tlLoudBar">
       <span class="tlMusicTitle">📊 响度/对齐</span>
-      <button id="tlLoudCheck" title="测每段对白/音乐/环境/音效的LUFS与峰值，自动算归一增益(对白-16/音乐低11LU/底噪-30)，导出时套用">响度预检+归一</button>
+      <button id="tlLoudCheck" title="测每段对白/音乐/环境的LUFS与峰值，自动算归一增益(对白-16/音乐低11LU/底噪-30)，导出时套用">响度预检+归一</button>
       <button id="tlAlignSubs" title="按每段实际音频的语音活动把台词cue对齐到真实说话位置，匹配率低标黄">字幕强制对齐</button>
       <button id="tlExportSrt">导出SRT</button>
       <span id="tlLoudSummary" class="histTip">还没测响度：点「响度预检+归一」，导出自动套增益</span>
@@ -229,36 +229,8 @@
       <button id="tlAmbClear">清除</button>
       <label>垫底音量 <input id="tlAmbVol" type="range" min="0" max="60" value="12"></label><span id="tlAmbVolVal">12%</span>
       <button id="tlAmbTemplate" title="环境音全程垫底12%，淡入淡出，不盖人声">套垫底模板</button>
+      <label class="tlMusicFile" title="选音乐包zip/清单+音频，只自动上音乐+环境轨，音效条目忽略">📦 拖入/选音乐包自动上轨<input id="tlSoundPackFile" type="file" accept=".zip,.json,.md,.txt,audio/*" multiple hidden></label>
       <audio id="tlAmb" loop preload="auto"></audio>
-    </div>
-    <div id="tlSfxBar">
-      <span class="tlMusicTitle">🔊 音效轨（混合配音）</span>
-      <label><input id="tlSfxOn" type="checkbox" checked> 启用音效（不勾不用）</label>
-      <span id="tlSfxCount" class="histTip">还没加音效：把音效文件拖到这里（可多选），或拖到下面某一镜行上就挂到那一镜</span>
-      <label>新音效层级 <select id="tlSfxLayer">
-        <option value="amb">环境底噪 · 12%循环垫底</option>
-        <option value="action" selected>动作音效 · 60%</option>
-        <option value="emotion">情绪音效 · 45%</option>
-        <option value="near">近场声 · 35%</option>
-      </select></label>
-      <select id="tlSfxNode"><option value="">从音频节点加…</option></select>
-      <label class="tlMusicFile">选本地音效（可多选）<input id="tlSfxFile" type="file" accept="audio/*" multiple hidden></label>
-      <label class="tlMusicFile" title="选声音包zip/文件夹内全部文件/清单+音频，自动上音乐/环境/音效轨并按秒定位">📦 拖入/选声音包自动上轨<input id="tlSoundPackFile" type="file" accept=".zip,.json,.md,.txt,audio/*" multiple hidden></label>
-      <label class="tlMusicFile" title="导入声音设计清单JSON：按文件名匹配已导入音效/音频节点，带入秒数/层级/音量/淡入淡出">导入配音清单<input id="tlSfxImport" type="file" accept=".json,application/json" hidden></label>
-      <button id="tlSfxExport">导出音效清单</button>
-      <button id="tlSfxClear">清空音效</button>
-      <span class="histTip">把整个声音包 zip 直接拖进时间线（或画布）就自动识别清单、音乐/环境/音效自动上轨按秒定位，不用手动摆。每条也可手动定位到秒、挂到某一镜、调音量/时长/淡入淡出/循环；标尺圆点可拖改秒数。拼播预览和导出混音都会带上。</span>
-      <div id="tlSfxRuler" title="音效定位标尺：色块=各镜，圆点=音效起点，拖圆点改秒数"></div>
-      <div id="tlSfxRows"></div>
-      <div id="tlSfxPlan">
-        <span class="tlMusicTitle">🎚 自动规划（声音设计）</span>
-        <label>规划总音量 <input id="tlSfxPlanVol" type="range" min="0" max="100" value="50"></label><span id="tlSfxPlanVolVal">50%</span>
-        <button id="tlSfxAuto" class="primary" title="扫描时间线段落，按标题/提示词/台词关键词配底噪/动作/情绪/转场/静默，并从画布音频节点匹配音效文件">自动配音效</button>
-        <button id="tlSfxPlanClear">清空规划重配</button>
-        <button id="tlSfxPlanExport">导出规划清单</button>
-        <span id="tlSfxPlanSummary" class="histTip"></span>
-        <div id="tlSfxPlanList"></div>
-      </div>
     </div>
     <div id="tlPubBar">
       <span class="tlMusicTitle">📣 发布文案</span>
@@ -415,12 +387,11 @@
       <label><input type="checkbox" class="featSwitch" data-feat="skillWork" checked> 技能包真干活</label>
       <label><input type="checkbox" class="featSwitch" data-feat="taskPanel" checked> 正在生成任务面板</label>
       <label><input type="checkbox" class="featSwitch" data-feat="localSubtitle" checked> 本地去字幕</label>
-      <label><input type="checkbox" class="featSwitch" data-feat="soundDesign" checked> 声音设计/自动配音效</label>
       <label><input type="checkbox" class="featSwitch" data-feat="quoteAudit" checked> 预检引号审计+旁白大脸警告</label>
       <label><input type="checkbox" class="featSwitch" data-feat="loudness" checked> 响度预检LUFS+归一</label>
       <label><input type="checkbox" class="featSwitch" data-feat="sidechainDuck" checked> 音乐侧链ducking+EQ挖槽(导出)</label>
       <label><input type="checkbox" class="featSwitch" data-feat="loudnormExport" checked> 导出loudnorm两遍-15LUFS+报告</label>
-      <label><input type="checkbox" class="featSwitch" data-feat="stemCue" checked> 声音包stem+cue段锚定</label>
+      <label><input type="checkbox" class="featSwitch" data-feat="stemCue" checked> 音乐包stem导入（音乐/环境/对白）</label>
       <label><input type="checkbox" class="featSwitch" data-feat="forcedAlign" checked> 字幕强制对齐(轻量)</label>
     </div>
     <label>下载自动编号（每个故事独立计数，文件名「故事名-节点名-编号」）</label>
