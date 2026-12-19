@@ -2008,6 +2008,282 @@ function initLedger() {
   };
 }
 
+// ---- 声音设计 / 音效轨规划（v1.26.1）----
+// 混合配音五层：对白100%基准 / 环境底噪8-12% / 动作音效贴动作帧35-60% /
+// 情绪音效只在转折同秒≤2 / 音乐台词下12-18%、无台词25-35%、高潮40% /
+// 金句前抽空留静默0.5-1秒。规划默认开、总音量默认50%压住不盖人声，可关。
+// SFX-LOGIC-START 纯逻辑（沙箱单测抽取本块验证，勿依赖 DOM/proj）
+const SFX_CATS = ['底噪', '动作', '情绪', '转场', '静默'];
+const SFX_AMBIENT_RULES = [
+  { keys: ['雨', '暴雨', '下雨'], name: '雨声底噪', vol: 0.10, match: ['雨声', '下雨', 'rain'] },
+  { keys: ['风', '刮风'], name: '风声底噪', vol: 0.09, match: ['风声', 'wind'] },
+  { keys: ['街道', '马路', '国道', '路边', '车流'], name: '街道车流底噪', vol: 0.09, match: ['街道', '车流', '马路', 'traffic'] },
+  { keys: ['医院', '病房', '走廊'], name: '医院走廊底噪', vol: 0.08, match: ['医院', '走廊', 'hospital'] },
+  { keys: ['厨房', '食堂', '做饭'], name: '厨房底噪', vol: 0.08, match: ['厨房', '食堂', 'kitchen'] },
+  { keys: ['教室', '学校', '校园'], name: '校园底噪', vol: 0.08, match: ['校园', '教室', 'school'] },
+  { keys: ['市场', '菜市场', '店铺', '店里', '小店'], name: '市集店铺底噪', vol: 0.09, match: ['市场', '市集', '店铺', 'market'] },
+  { keys: ['院子', '村里', '村口', '田里', '山里', '河边', '户外', '地里'], name: '户外乡村底噪', vol: 0.09, match: ['乡村', '院子', '户外', '田野', 'countryside'] },
+  { keys: ['夜里', '夜晚', '深夜', '晚上'], name: '夜晚虫鸣底噪', vol: 0.08, match: ['虫鸣', '夜晚', 'cricket', 'night'] },
+  { keys: ['客厅', '屋里', '房间', '家里', '卧室', '室内'], name: '室内房间底噪', vol: 0.08, match: ['房间', '室内', 'room tone'] },
+];
+const SFX_ACTION_RULES = [
+  { keys: ['敲门'], name: '敲门声', vol: 0.50, match: ['敲门', 'knock'] },
+  { keys: ['开门', '推门', '关门', '门开了', '门关上'], name: '开关门声', vol: 0.45, match: ['开门', '关门', '门声', 'door'] },
+  { keys: ['脚步', '走来', '跑来', '走进', '跑进', '奔跑', '跑向', '走出', '跑出'], name: '脚步声', vol: 0.40, match: ['脚步', 'footstep', '走路', '跑步'] },
+  { keys: ['碗', '筷', '盘子', '吃饭', '盛饭'], name: '碗筷声', vol: 0.35, match: ['碗筷', '碗', '筷', '餐具'] },
+  { keys: ['水龙头', '倒水', '流水', '洗手', '洗碗', '河水', '水声', '喝水', '水杯'], name: '水声', vol: 0.40, match: ['水声', '流水', '水龙头', 'water'] },
+  { keys: ['狗叫', '狗吠', '汪汪', '叫了两声'], name: '狗叫声', vol: 0.55, match: ['狗叫', '汪', 'bark', 'dog'] },
+  { keys: ['猫叫', '喵'], name: '猫叫声', vol: 0.45, match: ['猫叫', '喵', 'meow', 'cat'] },
+  { keys: ['电话响', '手机响', '铃声', '来电'], name: '电话铃声', vol: 0.50, match: ['铃声', '电话', 'ring'] },
+  { keys: ['刹车', '摩托', '汽车', '开车'], name: '车辆声', vol: 0.50, match: ['刹车', '车辆', '摩托', '汽车', 'car'] },
+  { keys: ['刨土', '刨开', '刨'], name: '刨土声', vol: 0.45, match: ['刨土', '刨', 'dig'] },
+  { keys: ['钥匙', '锁门', '开锁'], name: '钥匙锁声', vol: 0.40, match: ['钥匙', '锁', 'key'] },
+  { keys: ['拍桌', '敲桌', '敲打'], name: '敲击声', vol: 0.45, match: ['敲击', '拍桌', 'tap'] },
+  { keys: ['雨打', '雨点'], name: '雨打窗声', vol: 0.40, match: ['雨打', '雨点'] },
+];
+const SFX_EMOTION_RULES = [
+  { keys: ['突然', '猛地', '撞上', '倒下', '摔倒', '晕倒', '出血', '救命'], name: '情绪重击 impact', vol: 0.55, match: ['impact', '重击', '撞击'] },
+  { keys: ['愣住', '怔住', '僵住', '没想到', '原来', '竟然', '崩溃', '跪下', '去世', '死了', '哽咽', '哭出声'], name: '心跳声', vol: 0.35, match: ['心跳', 'heartbeat'] },
+  { keys: ['转折', '反转', '揭示', '真相'], name: '情绪上升 riser', vol: 0.30, match: ['riser', '上升', '情绪上升'] },
+];
+const SFX_TRANSITION_KEYS = ['第二天', '多年后', '后来', '回忆', '闪回', '切到', '转场', '与此同时', '几天后', '那一年'];
+const sfxRound1 = (x) => Math.round(x * 10) / 10;
+// 从画布音频节点按标题/文件名关键词匹配音效文件；参考声/配乐节点不冒充音效
+function matchSfxFile(matchKeys, audioNodes) {
+  const keys = (matchKeys || []).map(k => String(k).toLowerCase()).filter(Boolean);
+  if (!keys.length) return null;
+  for (const a of audioNodes || []) {
+    if (!a || !a.rel) continue;
+    const title = String(a.title || '');
+    if (/参考声|参考音|人声|配音|片外词|bgm|音乐|配乐/i.test(title)) continue;
+    const hay = (title + ' ' + String(a.fileName || '')).toLowerCase();
+    if (keys.some(k => hay.includes(k))) return a;
+  }
+  return null;
+}
+// seg: {title, text, dur, hasDialogue, index, total, musicMode?} → cues[]
+// 每段必有底噪+静默（关键词没命中也不空段）；动作最多3个贴关键词位置估进点；
+// 情绪最多1个（同秒≤2）；转场只在时间/场景跳跃词命中时给。
+function planSfxForSegment(seg, audioNodes) {
+  const text = String((seg && seg.text) || '');
+  const dur = Math.max(2, +(seg && seg.dur) || 12);
+  const clampAt = (x) => sfxRound1(Math.min(Math.max(0, x), Math.max(0, dur - 0.3)));
+  const posAt = (pos) => clampAt(0.5 + (pos / Math.max(1, text.length)) * Math.max(1, dur - 1.5));
+  const cues = [];
+  const add = (cat, rule, at, why) => {
+    const cue = { cat, name: rule.name, at: clampAt(at), vol: rule.vol, why };
+    if (cat !== '静默') {
+      const hit = matchSfxFile(rule.match, audioNodes);
+      if (hit) { cue.rel = hit.rel; cue.nodeTitle = hit.title; }
+    }
+    cues.push(cue); return cue;
+  };
+  const amb = SFX_AMBIENT_RULES.find(r => r.keys.some(k => text.includes(k)));
+  if (amb) add('底噪', amb, 0, `命中场景词「${amb.keys.find(k => text.includes(k))}」，全程垫底${Math.round(amb.vol * 100)}%不盖人声`);
+  else add('底噪', { name: '通用环境底噪（按场景选文件）', vol: 0.08, match: ['通用底噪', '环境底噪', 'ambience', 'room tone'] }, 0, '没命中场景词也给底噪：全程垫底8%不盖人声，文件按场景选');
+  const actions = [];
+  for (const r of SFX_ACTION_RULES) {
+    let best = -1, bestKey = '';
+    for (const k of r.keys) { const p = text.indexOf(k); if (p >= 0 && (best < 0 || p < best)) { best = p; bestKey = k; } }
+    if (best >= 0) actions.push({ rule: r, pos: best, key: bestKey });
+  }
+  actions.sort((a, b) => a.pos - b.pos).slice(0, 3)
+    .forEach(a => add('动作', a.rule, posAt(a.pos), `命中「${a.key}」，贴动作帧进，${Math.round(a.rule.vol * 100)}%（35-60%档）`));
+  const emo = SFX_EMOTION_RULES.find(r => r.keys.some(k => text.includes(k)));
+  if (emo) {
+    const key = emo.keys.find(k => text.includes(k));
+    const at = emo.name.includes('impact') ? posAt(text.indexOf(key)) : Math.max(0.5, dur * 0.55);
+    add('情绪', emo, at, `命中转折词「${key}」，只在转折点进（同秒情绪音效≤2，此处1个），${Math.round(emo.vol * 100)}%`);
+  }
+  const trKey = SFX_TRANSITION_KEYS.find(k => text.includes(k));
+  if (trKey) add('转场', { name: '转场 whoosh', vol: 0.30, match: ['whoosh', '转场'] }, 0, `命中「${trKey}」时间/场景跳跃，段首转场30%`);
+  if (seg && seg.hasDialogue)
+    add('静默', { name: '金句前静默（抽空0.8秒）', vol: 0, match: [] }, Math.max(0.5, dur - 2.8), '金句前音乐/音效抽空留静默0.5-1秒，只作标记不播');
+  else
+    add('静默', { name: '段尾静默留白（0.5秒）', vol: 0, match: [] }, Math.max(0.5, dur - 1.2), '无台词段尾留白0.5秒，只作标记不播');
+  const order = Object.fromEntries(SFX_CATS.map((c, i) => [c, i]));
+  return cues.sort((a, b) => a.at - b.at || order[a.cat] - order[b.cat]);
+}
+function planSfxForSegments(segs, audioNodes) {
+  const out = {};
+  (segs || []).forEach((s, i) => {
+    out[s.id] = planSfxForSegment({ ...s, index: i, total: (segs || []).length }, audioNodes);
+  });
+  return out;
+}
+// 音乐点建议（五层里的音乐层；时间线已有音乐点时按 mode 说清层级）
+function sfxMusicPoint(seg) {
+  const mode = seg && seg.musicMode;
+  if (mode === 'mute') return '音乐抽空渐弱留底，金句前留静默0.5-1秒';
+  if (mode === 'full') return '音乐砸满到高潮档40%，金句落点前收住';
+  if (mode === 'raise') return '无台词空镜音乐抬到25-35%';
+  if (mode === 'fadein') return '音乐进点淡入，台词下压到12-18%';
+  if (mode === 'fadeout') return '音乐段尾淡出，黑屏2秒收干净';
+  if (seg && seg.hasDialogue) return '音乐台词下压到12-18%，不盖人声';
+  return '无台词段音乐25-35%，高潮段才到40%';
+}
+const sfxCueFileState = (cue) => cue.cat === '静默' ? '标记（不播）' : cue.rel ? `已挂文件「${cue.nodeTitle || cue.rel}」` : '待选文件';
+const formatSfxCueLine = (segTitle, cue) =>
+  `${segTitle}｜${cue.cat}｜${cue.name}｜进点+${(+cue.at || 0).toFixed(1)}秒｜音量${Math.round((+cue.vol || 0) * 100)}%｜${sfxCueFileState(cue)}${cue.why ? '｜' + cue.why : ''}`;
+// 逐镜声音清单文本（声音设计卡交付物）：五层逐段写满，没命中的层也明说
+function buildSoundDesignText(rows) {
+  const lines = ['逐镜声音清单（声音设计）· ' + new Date().toLocaleString('zh-CN'),
+    '五层层级：对白100%基准｜环境底噪8-12%｜动作音效贴动作帧35-60%｜情绪音效只在转折同秒≤2｜音乐台词下12-18%、无台词25-35%、高潮40%｜金句前抽空留静默0.5-1秒。',
+    '音效轨总音量默认50%压住不盖人声；待选文件=画布音频节点没匹配到，不假装有声，选好文件再进预览/成片。', ''];
+  for (const r of rows || []) {
+    lines.push(`## ${r.title}（${(+r.dur || 0).toFixed(1)}秒）`);
+    lines.push(`- 对白层：100%基准${r.hasDialogue ? '（本段有台词，其余层全部让位）' : '（本段无台词）'}`);
+    for (const cat of SFX_CATS) {
+      const cs = (r.cues || []).filter(c => c.cat === cat);
+      if (!cs.length) { lines.push(`- ${cat}层：无（不硬加）`); continue; }
+      for (const c of cs)
+        lines.push(`- ${cat}层：${c.name}｜进点+${(+c.at || 0).toFixed(1)}秒｜音量${Math.round((+c.vol || 0) * 100)}%｜${sfxCueFileState(c)}${c.why ? '｜' + c.why : ''}`);
+    }
+    lines.push(`- 音乐层：${sfxMusicPoint(r)}`);
+    lines.push('');
+  }
+  if (!(rows || []).length) lines.push('（画布上还没有视频/分镜段，先导入全套包或建段再生成）');
+  return lines.join('\n');
+}
+// SFX-LOGIC-END
+
+// 时间线音效轨状态：cfg.sfxOn 默认开规划（关掉预览/导出都不出音效），
+// cfg.sfxVol 总音量默认50%，cfg.sfxCues={nodeId:[{cat,name,at,vol,rel?,nodeTitle?,why?}]}
+const sfxFeatOn = () => featOn('soundDesign');
+const sfxOn = () => sfxFeatOn() && timelineCfg().sfxOn !== false;
+const sfxMaster = () => { const v = timelineCfg().sfxVol; return v != null ? Math.min(1, Math.max(0, +v)) : 0.5; };
+const sfxSegText = (n) => [n.title, n.prompt, (n.subtitles || []).join(' '), n.yellowCard, n.importNote].filter(Boolean).join('\n');
+function tlSfxCounts() {
+  const cfg = timelineCfg();
+  let total = 0, matched = 0, pending = 0;
+  for (const n of timelineNodes().filter(tlIncluded))
+    for (const c of (cfg.sfxCues || {})[n.id] || []) {
+      total++;
+      if (c.cat !== '静默') { if (c.rel) matched++; else pending++; }
+    }
+  return { total, matched, pending };
+}
+function tlAutoSfx() {
+  if (!sfxFeatOn()) { toast('「声音设计/音效轨」开关已关，先在设置打开'); return; }
+  const nodes = timelineNodes().filter(tlIncluded);
+  if (!nodes.length) { toast('没有可配音效的段（先生成并勾选段）'); return; }
+  const audioNodes = proj.nodes.filter(n => n.kind === 'audio' && n.rel);
+  const cfg = timelineCfg();
+  cfg.sfxCues = planSfxForSegments(nodes.map(n => ({
+    id: n.id, title: n.title, text: sfxSegText(n), dur: tlDur(n) || n.seconds || 12,
+    hasDialogue: !!dialogueOf(n).trim(),
+  })), audioNodes);
+  cfg.sfxOn = true;
+  if (cfg.sfxVol == null) cfg.sfxVol = 0.5;
+  save(); renderTimeline();
+  const c = tlSfxCounts();
+  toast(`自动配音效完成：${nodes.length} 段共 ${c.total} 条（已挂文件 ${c.matched} 条，待选文件 ${c.pending} 条不假装有声）；总音量${Math.round(sfxMaster() * 100)}%压住不盖人声，可逐条删`, 9000);
+}
+function tlSfxListText() {
+  const cfg = timelineCfg();
+  const nodes = timelineNodes().filter(tlIncluded);
+  const c = tlSfxCounts();
+  const lines = [`# ${proj.name} 音效轨逐段清单`, '',
+    `音效轨：${sfxOn() ? '开' : '关'} · 总音量 ${Math.round(sfxMaster() * 100)}% · 共 ${c.total} 条（已挂文件 ${c.matched} · 待选文件 ${c.pending}，待选不进预览/成片）`,
+    '层级：对白100%基准｜底噪8-12%｜动作35-60%贴动作帧｜情绪只在转折同秒≤2｜音乐台词下12-18%/无台词25-35%/高潮40%｜金句前静默0.5-1秒', ''];
+  for (const n of nodes) {
+    const cues = (cfg.sfxCues || {})[n.id] || [];
+    lines.push(`## ${n.title}（${tlDur(n).toFixed(1)}秒）`);
+    if (!cues.length) lines.push('- （还没配：点「自动配音效」生成）');
+    for (const cue of cues) lines.push('- ' + formatSfxCueLine(n.title, cue));
+    lines.push('');
+  }
+  return lines.join('\n');
+}
+function renderSfxPlan() {
+  const bar = $('#tlSfxPlan');
+  if (!bar) return;
+  bar.style.display = sfxFeatOn() ? '' : 'none';
+  if (!sfxFeatOn()) return;
+  const cfg = timelineCfg();
+  const pct = Math.round(sfxMaster() * 100);
+  $('#tlSfxPlanVol').value = pct; $('#tlSfxPlanVolVal').textContent = pct + '%';
+  const c = tlSfxCounts();
+  $('#tlSfxPlanSummary').textContent = c.total
+    ? `共 ${c.total} 条 · 已挂文件 ${c.matched} · 待选文件 ${c.pending}（待选不进预览/成片）`
+    : '还没配：点「自动配音效」按段标题/提示词/台词关键词生成';
+  const list = $('#tlSfxPlanList');
+  const nodes = timelineNodes().filter(tlIncluded);
+  const rows = [];
+  for (const n of nodes)
+    ((cfg.sfxCues || {})[n.id] || []).forEach((cue, i) => rows.push({ n, cue, i }));
+  list.innerHTML = rows.length ? rows.map(({ n, cue, i }) =>
+    `<div class="sfxPlanRow"><span class="sfxSeg">${esc(n.title)}</span><span class="sfxCat">${esc(cue.cat)}</span>` +
+    `<span class="sfxName">${esc(cue.name)}</span><span>进点+${(+cue.at || 0).toFixed(1)}秒</span>` +
+    `<span>音量${Math.round((+cue.vol || 0) * 100)}%</span>` +
+    `<span class="${cue.rel ? 'sfxOk' : cue.cat === '静默' ? 'sfxMark' : 'sfxPending'}">${esc(sfxCueFileState(cue))}</span>` +
+    `<span class="spacer"></span><button data-sfx-plan-del="${n.id}:${i}" title="删掉这一条">删</button></div>`).join('')
+    : '<div class="histEmpty">音效清单是空的。点「自动配音效」生成逐段清单（底噪+静默每段都有，动作/情绪按关键词配）。</div>';
+  list.querySelectorAll('[data-sfx-plan-del]').forEach(b => b.onclick = () => {
+    const [nodeId, idx] = b.dataset.sfxDel.split(':');
+    const arr = (timelineCfg().sfxCues || {})[nodeId];
+    if (arr) { arr.splice(+idx, 1); save(); renderTimeline(); }
+  });
+}
+// 拼播预览音效：有 rel 的在对应段进点播一次（音量=cue.vol×总音量），
+// 静默只作标记不播；切段/停止统一清理定时器与已播音频。
+let tlSfxPlanTimers = [], tlSfxPlanAudios = [];
+function tlSfxPlanStop() {
+  tlSfxPlanTimers.forEach(t => clearTimeout(t)); tlSfxPlanTimers = [];
+  tlSfxPlanAudios.forEach(a => { try { a.pause(); a.removeAttribute('src'); } catch {} });
+  tlSfxPlanAudios = [];
+}
+function tlSfxPlanSchedule(n, offsetSec) {
+  tlSfxPlanStop();
+  if (!n || !sfxOn() || !tl.playing) return;
+  const cues = (timelineCfg().sfxCues || {})[n.id] || [];
+  for (const cue of cues) {
+    if (cue.cat === '静默' || !cue.rel) continue;
+    const delay = Math.max(0, ((+cue.at || 0) - (+offsetSec || 0)) * 1000);
+    if ((+cue.at || 0) < (+offsetSec || 0)) continue;
+    tlSfxPlanTimers.push(setTimeout(async () => {
+      if (!tl.playing || !sfxOn()) return;
+      try {
+        const a = new Audio(await assetUrl(cue.rel));
+        a.volume = Math.min(1, Math.max(0, (+cue.vol || 0) * sfxMaster()));
+        tlSfxPlanAudios.push(a);
+        a.play().catch(() => {});
+      } catch {}
+    }, delay));
+  }
+}
+// 声音设计卡真干活：按画布视频/分镜节点逐段生成报告节点（更新不叠加）
+async function soundDesignReport() {
+  if (!featOn('skillWork')) { toast('「技能包真干活」开关已关，先在设置打开'); return; }
+  if (!sfxFeatOn()) { toast('「声音设计/音效轨」开关已关，先在设置打开'); return; }
+  if (!skillEnabled('sounddesign')) { toast('「声音设计」技能已关，先打开卡上开关'); return; }
+  const boards = proj.nodes.filter(n => n.pipe === 'storyboard');
+  const linkedVideoIds = new Set(boards.map(b => (b.pipeData || {}).videoId).filter(Boolean));
+  const vids = batchNodes().filter(v => !linkedVideoIds.has(v.id));
+  if (!boards.length && !vids.length) { toast('先建剧本流水线分镜（或导入全套包建段），再生成逐镜声音清单', 8000); return; }
+  const audioNodes = proj.nodes.filter(n => n.kind === 'audio' && n.rel);
+  const rows = [];
+  for (const b of boards) {
+    const d = b.pipeData || {};
+    const text = [b.title, d.head, d.scene, d.prompt, (d.lines || []).join(' '), stripSkillNotes(b.body)].filter(Boolean).join('\n');
+    const dur = d.seconds || 12;
+    const hasDialogue = !!((d.lines || []).length || (d.subtitles || []).length);
+    rows.push({ title: d.code || b.title, dur, hasDialogue,
+      cues: planSfxForSegment({ text, dur, hasDialogue }, audioNodes) });
+  }
+  for (const v of vids) {
+    const dur = tlDur(v) || v.seconds || 12;
+    const hasDialogue = !!dialogueOf(v).trim();
+    rows.push({ title: v.title, dur, hasDialogue, musicMode: cueOf(v).mode,
+      cues: planSfxForSegment({ text: sfxSegText(v), dur, hasDialogue }, audioNodes) });
+  }
+  rows.sort((a, b) => segSort({ title: a.title }, { title: b.title }));
+  const node = upsertReportNode('sounddesign', '🔊 逐镜声音清单', buildSoundDesignText(rows));
+  save(); await render(); focusNode(node); renderSkillCards();
+  const pending = rows.reduce((s, r) => s + r.cues.filter(c => c.cat !== '静默' && !c.rel).length, 0);
+  toast(`逐镜声音清单已生成：${rows.length} 段五层逐段写满（待选文件 ${pending} 条明说不假装有声；提示词/挂图挂声未动，重复点只更新不叠加）`, 10000);
+}
+
 // ---- 时间线预览 + 自动配乐 ----
 // proj.timeline: {order, excluded, endLine1, endLine2, endSeconds,
 //   musicRel, musicName, musicVol(0-1), cues:{nodeId:{mode,vol}}}
@@ -2655,6 +2931,7 @@ function renderTimeline() {
   }
   if (cov.size) $('#tlCoverSize').value = cov.size;
   renderSfx();
+  renderSfxPlan();
   const nodes = timelineNodes();
   const box = $('#tlRows');
   box.innerHTML = '';
@@ -2783,6 +3060,7 @@ function tlCueListText() {
   }
   lines.push(`- ${fmt(t)}–${fmt(t + (+cfg.endSeconds || 7))} 黑屏结尾（${+cfg.endSeconds || 7}秒）音乐：2秒淡出`);
   lines.push('', '口径：台词压低=音乐让出台词；空镜抬高=无台词段音乐抬起；抽空=金句/冲突段音乐渐弱到留底不归零；砸满=高潮段音乐拉满。');
+  lines.push('', tlSfxListText());
   return lines.join('\n');
 }
 async function tlPlayFrom(startId) {
@@ -2805,6 +3083,7 @@ async function tlPlayFrom(startId) {
   await tlPlayCurrent();
 }
 async function tlPlayCurrent() {
+  tlSfxPlanStop(); // 切段清理上一段自动规划音效
   const cfg = timelineCfg();
   const video = $('#tlVideo'), card = $('#tlEndCard');
   if (tl.idx >= tl.list.length) { // 黑屏结尾，音乐 2 秒淡出
@@ -2831,11 +3110,12 @@ async function tlPlayCurrent() {
   }
   renderTimeline();
   video.play().catch(() => {});
+  tlSfxPlanSchedule(n);
 }
 function tlStop() {
   tl.playing = false; tl.idx = -1;
   clearTimeout(tl.timer); clearInterval(tl.subTimer);
-  $('#tlSubtitle')?.classList.add('hidden'); $('#tlYellow')?.classList.add('hidden'); $('#tlAmb')?.pause(); tlSfxStop();
+  $('#tlSubtitle')?.classList.add('hidden'); $('#tlYellow')?.classList.add('hidden'); $('#tlAmb')?.pause(); tlSfxStop(); tlSfxPlanStop();
   tlMusicStop();
   const video = $('#tlVideo');
   if (video) { video.pause(); }
@@ -2861,12 +3141,24 @@ function initTimeline() {
   $('#tlClose').onclick = () => { tlStop(); $('#timelinePanel').classList.add('hidden'); };
   $('#timelinePanel').addEventListener('pointerdown', (e) => { if (e.target.id === 'timelinePanel') { tlStop(); $('#timelinePanel').classList.add('hidden'); } });
   initSfx();
+  // 自动规划音效（声音设计）：总音量默认50%不盖人声；自动配/逐条删/清空重配/导出规划清单
+  $('#tlSfxPlanVol').addEventListener('input', (e) => {
+    timelineCfg().sfxVol = e.target.value / 100;
+    $('#tlSfxPlanVolVal').textContent = e.target.value + '%';
+    save();
+  });
+  $('#tlSfxAuto').onclick = tlAutoSfx;
+  $('#tlSfxPlanClear').onclick = () => { timelineCfg().sfxCues = {}; tlSfxPlanStop(); save(); renderTimeline(); toast('自动规划清单已清空，点「自动配音效」重新配'); };
+  $('#tlSfxPlanExport').onclick = async () => {
+    const r = await window.api.exportText({ text: tlSfxListText(), name: `${proj.name}-音效轨规划清单.md` });
+    if (!r.canceled) toast('音效轨规划清单已导出到 ' + r.path);
+  };
   $('#tlPlay').onclick = () => tlPlayFrom(null);
   $('#tlStop').onclick = tlStop;
   const video = $('#tlVideo');
   video.addEventListener('ended', () => { if (tl.playing) { tl.idx++; tlPlayCurrent(); } });
-  video.addEventListener('pause', () => { if (tl.playing && !video.ended) { $('#tlMusic').pause(); tlSfxStop(); } });
-  video.addEventListener('play', () => { if (!tl.playing) return; if (timelineCfg().musicRel) $('#tlMusic').play().catch(() => {}); if (!tl.sfxScheduled) tlSfxStart(tlAbsNow()); });
+  video.addEventListener('pause', () => { if (tl.playing && !video.ended) { $('#tlMusic').pause(); tlSfxStop(); tlSfxPlanStop(); } });
+  video.addEventListener('play', () => { if (!tl.playing) return; if (timelineCfg().musicRel) $('#tlMusic').play().catch(() => {}); if (!tl.sfxScheduled) tlSfxStart(tlAbsNow()); const cur = nodeById(tl.list[tl.idx]); if (cur) tlSfxPlanSchedule(cur, video.currentTime || 0); });
   const bindEnd = (id, key, num) => $(id).addEventListener('input', (e) => {
     timelineCfg()[key] = num ? Math.min(30, Math.max(1, +e.target.value || 7)) : e.target.value;
     save(); renderTimelineTotalOnly();
@@ -2952,7 +3244,8 @@ function initTimeline() {
     const nodes = timelineNodes().filter(tlIncluded);
     if (!nodes.length) { toast('没有可导出的段（先生成并勾选）'); return; }
     const stC = subStyleOf(), trC = transOf();
-    if (!(await askConfirm(`一键成片开关：字幕${stC.on ? '开' : '关'} · 黄字${stC.yellowOn ? '开' : '关'} · 转场${TRANSITIONS[trC.type]} · 音乐${cfg.musicRel ? '开' : '无'} · 环境音${cfg.ambOn && cfg.ambRel ? '开' : '关'} · 音效${cfg.sfxOn !== false && (cfg.sfx || []).length ? (cfg.sfx || []).length + '条' : '无'}。不合适的先取消去关掉。\n导出前核对字幕（错别字回时间线逐句改）：\n` +
+    const sfxPC = tlSfxCounts();
+    if (!(await askConfirm(`一键成片开关：字幕${stC.on ? '开' : '关'} · 黄字${stC.yellowOn ? '开' : '关'} · 转场${TRANSITIONS[trC.type]} · 音乐${cfg.musicRel ? '开' : '无'} · 环境音${cfg.ambOn && cfg.ambRel ? '开' : '关'} · 音效${cfg.sfxOn !== false && (cfg.sfx || []).length ? (cfg.sfx || []).length + '条' : '无'} · 自动规划音效${sfxOn() ? `开（共${sfxPC.total}条，已挂文件${sfxPC.matched}条进成片，待选文件${sfxPC.pending}条不进成片）` : '关'}。不合适的先取消去关掉。\n导出前核对字幕（错别字回时间线逐句改）：\n` +
       nodes.map(n => `${n.title}：${subsOf(n).join(' / ') || '（无字幕）'}${n.yellowCard ? '；黄字：' + n.yellowCard : ''}`).join('\n')))) return;
     btn.disabled = true; const old = btn.textContent; btn.textContent = '成片导出中…';
     try {
@@ -2974,6 +3267,12 @@ function initTimeline() {
           start: +sfxStartOf(x).toFixed(3), segIndex: x.nodeId ? nodes.findIndex(n => n.id === x.nodeId) : -1,
           dur: +x.dur || 0, vol: x.vol != null ? +x.vol : 0.5,
           fadeIn: +x.fadeIn || 0, fadeOut: +x.fadeOut || 0, loop: !!x.loop })),
+        // 自动规划音效：只传已挂文件的（待选文件/静默标记不进成片，确认框已明说条数）
+        sfxVol: sfxMaster(),
+        sfxCues: sfxOn() ? nodes.flatMap((n, segIndex) => ((cfg.sfxCues || {})[n.id] || [])
+          .filter(c => c.rel && c.cat !== '静默')
+          .map(c => ({ rel: c.rel, cat: c.cat, name: c.name, segIndex,
+            at: segs[segIndex].start + (+c.at || 0), vol: +c.vol || 0 }))) : [],
       });
       if (!r.canceled) toast(label + '已导出到 ' + r.path);
     } catch (err) {
@@ -3874,6 +4173,13 @@ const SKILL_PACK = [
     downstream: '交生成：音频挂载清单（每声挂一次、合计≤15秒）；交后期特效：环境音层清单',
     duty: '环境音三层：底噪全程垫底8-12%、动作声跟动作走、近场声贴台词气口；金句前抽空、黑屏停；参考音直接挂下载样本借音色不用生成片外词，3-8秒干净人声无笑声无背景音乐；声音锚点逐字复用、串声退片。',
     check: ['三层逐段有落点', '参考音原版+7秒版齐', '合计≤15秒', '对白归属逐句核对防串声'] },
+  { id: 'sounddesign', name: '声音设计', icon: '🔊', stage: '声音设计阶段把关',
+    only: '五层声音逐镜清单（对白/环境底噪/动作音效/情绪音效/音乐+静默）/ 音效进出点 / 音量层级 / 静默使用',
+    not: '台词内容归编剧；画面构图归导演与美术指导；挂声编号与参考音归场记与收音；字幕转场归后期特效',
+    upstream: '接编剧：剧本台词表；接导演：分镜（段标题/提示词/台词关键词）',
+    downstream: '交后期：音效轨逐段清单（类别/名称/进点/音量/文件状态），进时间线音效轨自动规划预览与成片混音',
+    duty: '混合配音五层把气氛抬起来但不盖人声：对白100%基准，其余层全部让位；环境底噪全程垫底8-12%；动作音效贴动作帧进、35-60%（门/脚步/碗筷/水/狗叫/风雨等按关键词配）；情绪音效只在转折点进、同秒≤2（心跳/riser/impact）；音乐台词下12-18%、无台词25-35%、高潮40%；金句前抽空留静默0.5-1秒。关键词没命中也要给底噪+静默建议，不许空段；文件没匹配到标待选文件，不假装有声。自动规划总音量默认50%，独立开关可关。',
+    check: ['五层逐段有落点不空段', '底噪8-12%不盖人声', '动作音效贴动作帧35-60%', '情绪音效只在转折同秒≤2', '金句前静默0.5-1秒', '待选文件明说不假装有声'] },
   { id: 'post', name: '后期特效', icon: '✨', stage: '后期阶段把关',
     only: '字幕黄字 / 转场 / 配乐点 / 特效与成片导出清单',
     not: '生成提示词归导演、灯光与场记把关；台词归编剧；画面内容不回改',
@@ -3897,6 +4203,7 @@ const PIPE_STAGES = [
   { stage: '生成前', skill: 'action', handoff: '动作链（文戏不适用）' },
   { stage: '全程', skill: 'continuity', handoff: '过毙表' },
   { stage: '声音层', skill: 'sound', handoff: '音频挂载清单' },
+  { stage: '声音设计', skill: 'sounddesign', handoff: '逐镜声音清单' },
   { stage: '后期', skill: 'post', handoff: '发布包' },
   { stage: '成片诊断', skill: 'diagnosis', handoff: '四维评分+止损清单' },
 ];
@@ -4051,7 +4358,7 @@ async function applySkill(skillId) {
     (miss.length ? `；仍缺交接物：${miss.slice(0, 3).join('、')}` : ''), miss.length ? 9000 : 4200);
 }
 function skillPackMarkdown() {
-  return '# AI技能包（八工种+成片诊断）\n\n> 按影视剧组分工+本地生产规则提炼，可编辑后导入更新。每卡四件事：只负责/不负责/上游接/下游交。\n\n' +
+  return '# AI技能包（八工种+声音设计+成片诊断）\n\n> 按影视剧组分工+本地生产规则提炼，可编辑后导入更新。每卡四件事：只负责/不负责/上游接/下游交。\n\n' +
     SKILL_PACK.map(s => `## ${s.icon} ${s.name}（${s.id}）\n\n阶段：${s.stage}\n只负责：${s.only}\n不负责：${s.not}\n上游接：${s.upstream}\n下游交：${s.downstream}\n职责：${s.duty}\n\n检查清单：\n${s.check.map(c => '- ' + c).join('\n')}`).join('\n\n') + '\n';
 }
 function importSkillPackMarkdown(text) {
@@ -4104,6 +4411,7 @@ function renderSkillCards() {
       ${featOn('skillWork') && s.id === 'continuity' ? '<button data-skill-work="continuity" class="primary">自动核对（跑全部段出过毙表）</button>' : ''}
       ${featOn('skillWork') && s.id === 'director' ? '<button data-skill-work="director" class="primary">生成机位推算表</button>' : ''}
       ${featOn('skillWork') && s.id === 'diagnosis' ? '<button data-skill-work="diagnosis" class="primary">生成四维诊断表</button>' : ''}
+      ${featOn('skillWork') && featOn('soundDesign') && s.id === 'sounddesign' ? '<button data-skill-work="sounddesign" class="primary">生成逐镜声音清单</button>' : ''}
       <button data-skill-apply="${s.id}">应用到分镜</button>
     </div>`;
   }).join('');
@@ -4115,6 +4423,7 @@ function renderSkillCards() {
     if (b.dataset.skillWork === 'continuity') continuityAutoCheck();
     else if (b.dataset.skillWork === 'director') directorCameraTable();
     else if (b.dataset.skillWork === 'diagnosis') diagnosisTable();
+    else if (b.dataset.skillWork === 'sounddesign') soundDesignReport();
   }));
 }
 function initSkillPack() {
@@ -4122,7 +4431,7 @@ function initSkillPack() {
   $('#skillExport').onclick = () => {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([skillPackMarkdown()], { type: 'text/markdown' }));
-    a.download = 'AI技能包-八工种加成片诊断.md'; a.click(); URL.revokeObjectURL(a.href);
+    a.download = 'AI技能包-八工种加声音设计加成片诊断.md'; a.click(); URL.revokeObjectURL(a.href);
     toast('技能包已导出md，改完可导入更新');
   };
   $('#skillImport').addEventListener('change', async (e) => {

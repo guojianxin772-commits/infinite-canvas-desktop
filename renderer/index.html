@@ -93,7 +93,7 @@
       <span class="spacer"></span>
       <label title="关掉后左侧不再显示剧本入口，已建节点不受影响"><input type="checkbox" id="scriptSwitch" checked> 显示剧本入口</label>
     </div>
-    <div class="histHead"><h3>AI技能包 · 八工种+成片诊断</h3><span class="spacer"></span>
+    <div class="histHead"><h3>AI技能包 · 八工种+声音设计+成片诊断</h3><span class="spacer"></span>
       <span class="histTip">按剧组分工把关：每卡只管一块，缺交接物标红；选中分镜应用单个，未选应用全部分镜</span>
       <button id="skillExport">导出md</button>
       <label class="tlMusicFile">导入md<input id="skillImport" type="file" accept=".md,.markdown,.txt" hidden></label></div>
@@ -241,6 +241,15 @@
       <span class="histTip">把整个声音包 zip 直接拖进时间线（或画布）就自动识别清单、音乐/环境/音效自动上轨按秒定位，不用手动摆。每条也可手动定位到秒、挂到某一镜、调音量/时长/淡入淡出/循环；标尺圆点可拖改秒数。拼播预览和导出混音都会带上。</span>
       <div id="tlSfxRuler" title="音效定位标尺：色块=各镜，圆点=音效起点，拖圆点改秒数"></div>
       <div id="tlSfxRows"></div>
+      <div id="tlSfxPlan">
+        <span class="tlMusicTitle">🎚 自动规划（声音设计）</span>
+        <label>规划总音量 <input id="tlSfxPlanVol" type="range" min="0" max="100" value="50"></label><span id="tlSfxPlanVolVal">50%</span>
+        <button id="tlSfxAuto" class="primary" title="扫描时间线段落，按标题/提示词/台词关键词配底噪/动作/情绪/转场/静默，并从画布音频节点匹配音效文件">自动配音效</button>
+        <button id="tlSfxPlanClear">清空规划重配</button>
+        <button id="tlSfxPlanExport">导出规划清单</button>
+        <span id="tlSfxPlanSummary" class="histTip"></span>
+        <div id="tlSfxPlanList"></div>
+      </div>
     </div>
     <div id="tlPubBar">
       <span class="tlMusicTitle">📣 发布文案</span>
@@ -397,6 +406,7 @@
       <label><input type="checkbox" class="featSwitch" data-feat="skillWork" checked> 技能包真干活</label>
       <label><input type="checkbox" class="featSwitch" data-feat="taskPanel" checked> 正在生成任务面板</label>
       <label><input type="checkbox" class="featSwitch" data-feat="localSubtitle" checked> 本地去字幕</label>
+      <label><input type="checkbox" class="featSwitch" data-feat="soundDesign" checked> 声音设计/自动配音效</label>
     </div>
     <label>下载自动编号（每个故事独立计数，文件名「故事名-节点名-编号」）</label>
     <div id="dlCounterList"></div>

@@ -541,4 +541,12 @@ body{font-size:14px}
 .sfxRow input[type=range]{width:74px;vertical-align:middle}
 .sfxRow .sLab{color:#9a9a9a}
 .sfxRow button{padding:2px 8px;font-size:12px}
+#tlSfxPlan{flex:1 1 100%;display:flex;gap:8px;align-items:center;flex-wrap:wrap;border-top:1px dashed #444;padding-top:8px}
+#tlSfxPlanList{flex:1 1 100%;display:flex;flex-direction:column;gap:4px;max-height:240px;overflow:auto}
+.sfxPlanRow{display:flex;gap:10px;align-items:center;background:#141414;border:1px solid #2c2c2c;border-radius:8px;padding:5px 10px;font-size:12.5px;flex-wrap:wrap}
+.sfxPlanRow .sfxSeg{font-weight:700;min-width:56px}
+.sfxPlanRow .sfxCat{color:#c07fff;min-width:34px}
+.sfxPlanRow .sfxName{font-weight:600}
+.sfxPlanRow button{padding:2px 9px;font-size:12px}
+.sfxOk{color:#7dd87d}.sfxPending{color:#ffb84d}.sfxMark{color:#9a9a9a}
 .tlRow.dragover{border-color:#c07fff;background:#22162e}

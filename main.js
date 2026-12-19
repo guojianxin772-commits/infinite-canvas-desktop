@@ -914,6 +914,27 @@ function buildAss(job, segs, totalSeg, endSec) {
   }
   return lines.join('\n');
 }
+// 自动规划音效混音（v1.26.1）：有 rel 的按绝对时间 adelay+volume 混入，
+// 音量=cue.vol×规划总音量（默认50%不盖人声）；无 rel/静默标记跳过
+// （renderer 确认框已明说待选文件条数不进成片）。转场重叠时随段前移 segIndex*td。
+// SFX-PLAN-FILTER-START 纯逻辑（沙箱单测抽取本块验证 filter 字符串）
+function sfxPlanFilterChains(sfxCues, startIdx, masterVol, total, segTransitionDur) {
+  const filters = [], labels = [];
+  let idx = startIdx, skipped = 0;
+  const master = Math.min(1, Math.max(0, masterVol != null ? +masterVol : 0.5));
+  const td = Math.max(0, +segTransitionDur || 0);
+  (sfxCues || []).forEach((c, i) => {
+    if (!c || !c.rel || c.cat === '静默') { skipped++; return; }
+    const at = Math.max(0, (+c.at || 0) - (+c.segIndex || 0) * td);
+    const ms = Math.round(at * 1000);
+    const vol = Math.min(1, Math.max(0, (+c.vol || 0) * master));
+    const label = 'aplan' + i;
+    filters.push(`[${idx}:a]aresample=48000,volume=${vol.toFixed(3)},adelay=${ms}:all=1,apad=whole_dur=${(+total || 0).toFixed(3)},atrim=duration=${(+total || 0).toFixed(3)},asetpts=PTS-STARTPTS[${label}]`);
+    labels.push('[' + label + ']'); idx++;
+  });
+  return { filters, labels, nextIdx: idx, skipped };
+}
+// SFX-PLAN-FILTER-END
 ipcMain.handle('timeline:exportMix', async (_e, job) => {
   const { spawn } = require('child_process');
   const segsIn = job.segments || [];
@@ -951,6 +972,10 @@ ipcMain.handle('timeline:exportMix', async (_e, job) => {
   const sfxIn = (Array.isArray(job.sfx) ? job.sfx : []).slice(0, 60)
     .map(x => ({ ...x, path: inside(x.rel) }));
   const sfxIdx = sfxIn.map(x => { const i = nextIdx++; if (x.loop) args.push('-stream_loop', '-1'); args.push('-i', x.path); return i; });
+  const sfxPlanIn = (Array.isArray(job.sfxCues) ? job.sfxCues : []).slice(0, 120)
+    .filter(c => c && c.rel && c.cat !== '静默');
+  const sfxPlanStartIdx = nextIdx;
+  sfxPlanIn.forEach(c => { args.push('-i', inside(c.rel)); nextIdx++; });
   const filters = [];
   segs.forEach((s, i) => {
     filters.push(`[${i}:v]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,fps=30,format=yuv420p,setsar=1,trim=duration=${s.dur.toFixed(3)},setpts=PTS-STARTPTS[v${i}]`);
@@ -1009,6 +1034,11 @@ ipcMain.handle('timeline:exportMix', async (_e, job) => {
     f += `,adelay=${Math.round(st * 1000)}:all=1,apad,atrim=duration=${total.toFixed(3)}[asfx${k}]`;
     filters.push(f); audioIns.push(`[asfx${k}]`);
   });
+  if (sfxPlanIn.length) {
+    const plan = sfxPlanFilterChains(sfxPlanIn, sfxPlanStartIdx, job.sfxVol, total, td);
+    filters.push(...plan.filters);
+    audioIns.push(...plan.labels);
+  }
   if (audioIns.length > 1) filters.push(`${audioIns.join('')}amix=inputs=${audioIns.length}:duration=first:dropout_transition=0:normalize=0[aout]`);
   else filters.push(`[${aLabel}]anull[aout]`);
   args.push('-filter_complex', filters.join(';'), '-map', '[vout]', '-map', '[aout]',
