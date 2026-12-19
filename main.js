@@ -396,6 +396,87 @@ ipcMain.handle('asset:import', (_e, { srcPath, projectId, nodeId }) => {
   fs.copyFileSync(srcPath, dest);
   return { rel: path.join(projectId, name), abs: dest, fileName: path.basename(srcPath) };
 });
+
+// 声音包拖入自动处理：zip / 文件夹 / 一批文件 -> 解出音频+清单进素材库。
+// zip 用 zlib 手写解析（打包版不带第三方依赖），防 zip-slip、限大小，只收音频与清单文本。
+ipcMain.handle('soundpack:import', (_e, { srcPaths, projectId }) => {
+  const zlib = require('zlib');
+  const AUDIO_RE = /\.(mp3|wav|m4a|aac|ogg|flac)$/i;
+  const MANIFEST_RE = /(清单|manifest|sound|声音|配音|音效|sfx|music|audio).*(\.json|\.md|\.txt)$|(\.json)$/i;
+  const stamp = 'soundpack-' + Date.now().toString(36);
+  const destDir = path.join(assetsDir(), projectId || '_misc', stamp);
+  fs.mkdirSync(destDir, { recursive: true });
+  const files = []; let manifestText = '', manifestName = '', totalBytes = 0;
+  const usedNames = new Set();
+  const saveBuf = (buf, packPath) => {
+    totalBytes += buf.length;
+    if (totalBytes > 600 * 1024 * 1024) throw new Error('声音包太大（超过600MB），分开拖');
+    let base = path.basename(packPath).replace(/[^\w.\-一-龥]/g, '_');
+    let name = base, i = 2;
+    while (usedNames.has(name.toLowerCase())) { const ext = path.extname(base); name = base.slice(0, -ext.length || undefined) + '-' + (i++) + ext; }
+    usedNames.add(name.toLowerCase());
+    fs.writeFileSync(path.join(destDir, name), buf);
+    files.push({ rel: path.join(projectId || '_misc', stamp, name), name: path.basename(packPath), packPath: String(packPath).replace(/\\/g, '/') });
+  };
+  const consider = (buf, packPath) => {
+    const p = String(packPath).replace(/\\/g, '/');
+    if (p.includes('__MACOSX/') || path.basename(p).startsWith('.')) return;
+    if (AUDIO_RE.test(p)) saveBuf(buf, p);
+    else if (MANIFEST_RE.test(p) && buf.length < 2 * 1024 * 1024) {
+      const text = buf.toString('utf8');
+      // 优先含 sfx/music/音效 关键词的清单
+      if (!manifestText || /sfx|music|音效|配乐|环境/.test(text) && !/sfx|music|音效|配乐|环境/.test(manifestText)) {
+        manifestText = text; manifestName = p;
+      }
+    }
+  };
+  const readZip = (zipPath) => {
+    const buf = fs.readFileSync(zipPath);
+    let eocd = -1;
+    for (let i = buf.length - 22; i >= Math.max(0, buf.length - 22 - 65536); i--) {
+      if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+    }
+    if (eocd < 0) throw new Error('这个 zip 读不了（找不到目录），重新打包再拖');
+    const count = buf.readUInt16LE(eocd + 10);
+    let off = buf.readUInt32LE(eocd + 16);
+    for (let n = 0; n < count && off + 46 <= buf.length; n++) {
+      if (buf.readUInt32LE(off) !== 0x02014b50) break;
+      const method = buf.readUInt16LE(off + 10);
+      const compSize = buf.readUInt32LE(off + 20);
+      const nameLen = buf.readUInt16LE(off + 28);
+      const extraLen = buf.readUInt16LE(off + 30);
+      const commentLen = buf.readUInt16LE(off + 32);
+      const localOff = buf.readUInt32LE(off + 42);
+      const name = buf.toString('utf8', off + 46, off + 46 + nameLen);
+      off += 46 + nameLen + extraLen + commentLen;
+      if (name.endsWith('/') || name.includes('..')) continue;
+      if (!AUDIO_RE.test(name) && !MANIFEST_RE.test(name)) continue;
+      if (buf.readUInt32LE(localOff) !== 0x04034b50) continue;
+      const lNameLen = buf.readUInt16LE(localOff + 26);
+      const lExtraLen = buf.readUInt16LE(localOff + 28);
+      const dataStart = localOff + 30 + lNameLen + lExtraLen;
+      const comp = buf.subarray(dataStart, dataStart + compSize);
+      let data;
+      if (method === 0) data = Buffer.from(comp);
+      else if (method === 8) data = zlib.inflateRawSync(comp, { maxOutputLength: 250 * 1024 * 1024 });
+      else continue;
+      consider(data, name);
+    }
+  };
+  const walk = (p, relBase) => {
+    const st = fs.statSync(p);
+    if (st.isDirectory()) {
+      for (const ent of fs.readdirSync(p)) walk(path.join(p, ent), relBase ? relBase + '/' + ent : ent);
+    } else if (/\.zip$/i.test(p)) readZip(p);
+    else consider(fs.readFileSync(p), relBase || path.basename(p));
+  };
+  for (const p of srcPaths || []) {
+    if (!p || !fs.existsSync(p)) continue;
+    walk(p, '');
+  }
+  return { files, manifestText, manifestName };
+});
+
 ipcMain.handle('asset:abs', (_e, rel) => path.join(assetsDir(), rel));
 ipcMain.handle('asset:saveAs', async (_e, { rel, title, projectId, projectName }) => {
   const src = path.join(assetsDir(), rel);
@@ -866,6 +947,10 @@ ipcMain.handle('timeline:exportMix', async (_e, job) => {
   if (musicPath) args.push('-stream_loop', '-1', '-i', musicPath);
   const ambIdx = ambPath ? nextIdx++ : -1;
   if (ambPath) args.push('-stream_loop', '-1', '-i', ambPath);
+  // 音效轨（混合配音）：多条定位到秒，逐条音量/淡入淡出/循环，与预览同一口径
+  const sfxIn = (Array.isArray(job.sfx) ? job.sfx : []).slice(0, 60)
+    .map(x => ({ ...x, path: inside(x.rel) }));
+  const sfxIdx = sfxIn.map(x => { const i = nextIdx++; if (x.loop) args.push('-stream_loop', '-1'); args.push('-i', x.path); return i; });
   const filters = [];
   segs.forEach((s, i) => {
     filters.push(`[${i}:v]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,fps=30,format=yuv420p,setsar=1,trim=duration=${s.dur.toFixed(3)},setpts=PTS-STARTPTS[v${i}]`);
@@ -910,6 +995,20 @@ ipcMain.handle('timeline:exportMix', async (_e, job) => {
     filters.push(`[${ambIdx}:a]aresample=48000,atrim=duration=${total.toFixed(3)},asetpts=PTS-STARTPTS,volume=${av.toFixed(3)},afade=t=in:st=0:d=1,afade=t=out:st=${Math.max(0, total - 2).toFixed(3)}:d=2[aamb]`);
     audioIns.push('[aamb]');
   }
+  sfxIn.forEach((x, k) => {
+    // 转场重叠时挂镜音效随该镜整体前移 segIndex*td 秒
+    const st = Math.max(0, (+x.start || 0) - (x.segIndex >= 0 ? x.segIndex * td : 0));
+    if (st >= total) return;
+    const dur = +x.dur > 0 ? Math.min(+x.dur, total - st) : total - st;
+    const vol = Math.min(1, Math.max(0, x.vol != null ? +x.vol : 0.5));
+    const fi = Math.min(dur / 2, Math.max(0, +x.fadeIn || 0));
+    const fo = Math.min(dur / 2, Math.max(0, +x.fadeOut || 0));
+    let f = `[${sfxIdx[k]}:a]aresample=48000,atrim=duration=${dur.toFixed(3)},asetpts=PTS-STARTPTS,volume=${vol.toFixed(3)}`;
+    if (fi > 0.01) f += `,afade=t=in:st=0:d=${fi.toFixed(3)}`;
+    if (fo > 0.01) f += `,afade=t=out:st=${Math.max(0, dur - fo).toFixed(3)}:d=${fo.toFixed(3)}`;
+    f += `,adelay=${Math.round(st * 1000)}:all=1,apad,atrim=duration=${total.toFixed(3)}[asfx${k}]`;
+    filters.push(f); audioIns.push(`[asfx${k}]`);
+  });
   if (audioIns.length > 1) filters.push(`${audioIns.join('')}amix=inputs=${audioIns.length}:duration=first:dropout_transition=0:normalize=0[aout]`);
   else filters.push(`[${aLabel}]anull[aout]`);
   args.push('-filter_complex', filters.join(';'), '-map', '[vout]', '-map', '[aout]',

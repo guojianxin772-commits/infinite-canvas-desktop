@@ -31,6 +31,7 @@ contextBridge.exposeInMainWorld('api', {
   subtitleRemove: (a) => ipcRenderer.invoke('subtitle:remove', a),
   subtitleCloud: (a) => ipcRenderer.invoke('subtitle:cloud', a),
   exportMix: (a) => ipcRenderer.invoke('timeline:exportMix', a),
+  importSoundPack: (a) => ipcRenderer.invoke('soundpack:import', a),
   onProgress: (cb) => ipcRenderer.on('gen:progress', (_e, m) => cb(m)),
   getPathForFile: (f) => { try { return webUtils.getPathForFile(f); } catch { return f.path || ''; } },
   updateInfo: () => ipcRenderer.invoke('update:info'),

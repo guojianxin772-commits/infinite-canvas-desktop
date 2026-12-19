@@ -2132,6 +2132,362 @@ function tlMusicStop() {
   if (music) music.pause();
 }
 
+
+// ---- 音效轨（混合配音）：多条音效定位到秒 / 挂到某一镜 ----
+// cfg.sfx: [{id,rel,name,layer,start,nodeId,offset,dur,vol,fadeIn,fadeOut,loop}]
+// nodeId 非空时起点=该镜拼播起点+offset（段序/排除变化自动跟随）；否则用绝对秒 start。
+// dur=0 表示原长（循环时到片尾）；预览拼播与导出混音同一口径。
+const SFX_LAYERS = {
+  amb:     { label: '环境底噪', vol: 0.12, fadeIn: 1,   fadeOut: 2,   loop: true },
+  action:  { label: '动作音效', vol: 0.6,  fadeIn: 0,   fadeOut: 0.1, loop: false },
+  emotion: { label: '情绪音效', vol: 0.45, fadeIn: 0.3, fadeOut: 0.8, loop: false },
+  near:    { label: '近场声',   vol: 0.35, fadeIn: 0.05,fadeOut: 0.2, loop: false },
+};
+const sfxList = () => { const c = timelineCfg(); if (!Array.isArray(c.sfx)) c.sfx = []; return c.sfx; };
+const sfxStartOf = (x) => x.nodeId ? tlOffsetOf(x.nodeId) + (+x.offset || 0) : Math.max(0, +x.start || 0);
+function sfxNew(rel, name, layer, anchorNodeId) {
+  const p = SFX_LAYERS[layer] || SFX_LAYERS.action;
+  return { id: uid(), rel, name: name || rel, layer: layer || 'action',
+    start: anchorNodeId ? 0 : 0, nodeId: anchorNodeId || '', offset: 0,
+    dur: 0, vol: p.vol, fadeIn: p.fadeIn, fadeOut: p.fadeOut, loop: p.loop };
+}
+let sfxPreviewAudio = null;
+function tlSfxStop() {
+  (tl.sfxTimers || []).forEach(clearTimeout); tl.sfxTimers = [];
+  (tl.sfxAudios || []).forEach(a => { try { a.pause(); } catch {} }); tl.sfxAudios = [];
+  tl.sfxScheduled = false;
+  if (sfxPreviewAudio) { try { sfxPreviewAudio.pause(); } catch {} sfxPreviewAudio = null; }
+}
+function tlAbsNow() {
+  const segs = tlSegsForMusic();
+  const totalSeg = segs.length ? segs[segs.length - 1].start + segs[segs.length - 1].dur : 0;
+  if (tl.idx >= tl.list.length) return totalSeg + (Date.now() - (tl.blackAt || Date.now())) / 1000;
+  return (segs[tl.idx] ? segs[tl.idx].start : 0) + ($('#tlVideo')?.currentTime || 0);
+}
+// 从拼播绝对秒 fromT 起调度全部音效（中途起播自动 seek 到对应位置）
+async function tlSfxStart(fromT) {
+  tlSfxStop();
+  const cfg = timelineCfg();
+  if (cfg.sfxOn === false || !sfxList().length) return;
+  tl.sfxScheduled = true;
+  const nodes = timelineNodes().filter(tlIncluded);
+  const total = nodes.reduce((s, n) => s + tlDur(n), 0) + (+cfg.endSeconds || 7);
+  for (const x of sfxList()) {
+    const st = sfxStartOf(x);
+    const dur = +x.dur > 0 ? +x.dur : (x.loop ? Math.max(0, total - st) : 0);
+    if (dur > 0 && st + dur <= fromT) continue;
+    const url = await assetUrl(x.rel).catch(() => '');
+    if (!url || !tl.playing) continue;
+    const a = new Audio(url); a.loop = !!x.loop; a.preload = 'auto';
+    const vol = Math.min(1, Math.max(0, x.vol != null ? +x.vol : 0.5));
+    const begin = () => {
+      if (!tl.playing) return;
+      const into = Math.max(0, fromT - st);
+      if (into > 0) { try { a.currentTime = (a.duration && isFinite(a.duration) && a.duration > 0) ? into % a.duration : into; } catch {} }
+      const fi = Math.max(0, +x.fadeIn || 0), fo = Math.max(0, +x.fadeOut || 0);
+      a.volume = fi > 0 && into < fi ? vol * (into / fi) : vol;
+      a.play().catch(() => {});
+      if ((fi > 0 && into < fi) || (fo > 0 && dur > 0)) {
+        const t0 = Date.now();
+        const ramp = setInterval(() => {
+          if (a.paused) { clearInterval(ramp); return; }
+          const el = into + (Date.now() - t0) / 1000;
+          let v = vol;
+          if (fi > 0 && el < fi) v = vol * (el / fi);
+          if (fo > 0 && dur > 0 && el > dur - fo) v = Math.min(v, vol * Math.max(0, (dur - el) / fo));
+          a.volume = Math.min(1, Math.max(0, v));
+          if (el >= Math.max(fi, dur)) clearInterval(ramp);
+        }, 60);
+        tl.sfxTimers.push(ramp);
+      }
+      if (dur > 0) tl.sfxTimers.push(setTimeout(() => { try { a.pause(); } catch {} }, Math.max(0, (dur - into) * 1000)));
+    };
+    tl.sfxAudios.push(a);
+    const delay = Math.max(0, (st - fromT) * 1000);
+    if (delay > 30) tl.sfxTimers.push(setTimeout(begin, delay)); else begin();
+  }
+}
+async function tlAddSfxFiles(files, anchorNodeId) {
+  const layer = $('#tlSfxLayer')?.value || 'action';
+  let added = 0;
+  for (const file of [...(files || [])]) {
+    if (!/^audio\//.test(file.type || '') && !/\.(mp3|wav|m4a|aac|ogg|flac)$/i.test(file.name)) continue;
+    const srcPath = window.api.getPathForFile(file);
+    if (!srcPath) { toast('拿不到「' + file.name + '」的本地路径，点「选本地音效」选'); continue; }
+    const r = await window.api.importAsset({ srcPath, projectId: proj.id, nodeId: 'sfx-' + uid() });
+    sfxList().push(sfxNew(r.rel, r.fileName || file.name, layer, anchorNodeId));
+    added++;
+  }
+  if (added) {
+    timelineCfg().sfxOn = true; save(); renderTimeline();
+    const anchor = anchorNodeId ? nodeById(anchorNodeId) : null;
+    toast(`已加 ${added} 条音效（${SFX_LAYERS[layer].label}预设）` + (anchor ? `，挂在「${anchor.title}」镜首` : '，在音效轨里改秒数/挂镜'));
+  } else toast('没加成：音效轨只收 mp3/wav/m4a 等音频文件');
+}
+function renderSfx() {
+  const cfg = timelineCfg(), list = sfxList();
+  const on = $('#tlSfxOn'); if (!on) return;
+  on.checked = cfg.sfxOn !== false;
+  $('#tlSfxCount').textContent = list.length
+    ? `已加 ${list.length} 条音效（${cfg.sfxOn === false ? '已停用' : '启用中'}）`
+    : '还没加音效：把音效文件拖到这里（可多选），或拖到下面某一镜行上就挂到那一镜';
+  const audNodes = proj.nodes.filter(n => n.kind === 'audio' && n.rel);
+  $('#tlSfxNode').innerHTML = '<option value="">从音频节点加…</option>' +
+    audNodes.map(n => `<option value="${n.id}">${esc(n.title)}</option>`).join('');
+  const segs = timelineNodes().filter(tlIncluded);
+  const total = Math.max(1, segs.reduce((s, n) => s + tlDur(n), 0) + (+cfg.endSeconds || 7));
+  // 标尺：镜色块 + 音效圆点（可拖改秒数，拖动后变绝对秒定位）
+  const ruler = $('#tlSfxRuler'); ruler.innerHTML = '';
+  let acc = 0;
+  for (const n of segs) {
+    const d = tlDur(n), blk = document.createElement('div');
+    blk.className = 'segBlk'; blk.style.left = (acc / total * 100) + '%'; blk.style.width = (d / total * 100) + '%';
+    blk.textContent = n.title; blk.title = `${n.title} ${acc.toFixed(1)}–${(acc + d).toFixed(1)}秒`;
+    ruler.appendChild(blk); acc += d;
+  }
+  for (const x of list) {
+    const dot = document.createElement('div');
+    dot.className = 'sfxDot'; dot.style.left = Math.min(100, sfxStartOf(x) / total * 100) + '%';
+    dot.title = `${x.name} @ ${sfxStartOf(x).toFixed(1)}秒（拖动改秒数）`;
+    dot.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); dot.setPointerCapture(e.pointerId);
+      const move = (ev) => {
+        const r = ruler.getBoundingClientRect();
+        const t = Math.min(total, Math.max(0, (ev.clientX - r.left) / r.width * total));
+        x.nodeId = ''; x.start = +t.toFixed(1);
+        dot.style.left = (t / total * 100) + '%'; dot.title = `${x.name} @ ${t.toFixed(1)}秒`;
+      };
+      const up = () => { dot.removeEventListener('pointermove', move); dot.removeEventListener('pointerup', up); save(); renderTimeline(); };
+      dot.addEventListener('pointermove', move); dot.addEventListener('pointerup', up);
+    });
+    ruler.appendChild(dot);
+  }
+  const box = $('#tlSfxRows'); box.innerHTML = '';
+  [...list].sort((a, b) => sfxStartOf(a) - sfxStartOf(b)).forEach(x => {
+    const row = document.createElement('div'); row.className = 'sfxRow';
+    const anchorOpts = `<option value="" ${!x.nodeId ? 'selected' : ''}>绝对秒</option>` +
+      segs.map(n => `<option value="${n.id}" ${x.nodeId === n.id ? 'selected' : ''}>挂「${esc(n.title)}」</option>`).join('');
+    row.innerHTML = `
+      <select class="sLayer">${Object.entries(SFX_LAYERS).map(([k, v]) => `<option value="${k}" ${x.layer === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select>
+      <span class="sName" title="${esc(x.rel)}">${esc(x.name)}</span>
+      <select class="sAnchor">${anchorOpts}</select>
+      <span class="sLab">${x.nodeId ? '镜内+' : '起点'}</span><input type="number" class="sStart" min="0" step="0.1" value="${x.nodeId ? (+x.offset || 0) : (+x.start || 0)}"><span class="sLab">秒（=${sfxStartOf(x).toFixed(1)}s）</span>
+      <span class="sLab">时长</span><input type="number" class="sDur" min="0" step="0.1" value="${+x.dur || 0}" title="0=原长，循环时到片尾"><span class="sLab">秒</span>
+      <span class="sLab">音量</span><input type="range" class="sVol" min="0" max="100" value="${Math.round((x.vol != null ? x.vol : 0.5) * 100)}"><span class="sVolVal">${Math.round((x.vol != null ? x.vol : 0.5) * 100)}%</span>
+      <span class="sLab">淡入</span><input type="number" class="sFi" min="0" step="0.1" value="${+x.fadeIn || 0}">
+      <span class="sLab">淡出</span><input type="number" class="sFo" min="0" step="0.1" value="${+x.fadeOut || 0}">
+      <label><input type="checkbox" class="sLoop" ${x.loop ? 'checked' : ''}> 循环</label>
+      <button class="sPlay">▶ 试听</button><button class="sDel">删</button>`;
+    row.querySelector('.sLayer').addEventListener('change', (e) => {
+      const p = SFX_LAYERS[e.target.value]; x.layer = e.target.value;
+      x.vol = p.vol; x.fadeIn = p.fadeIn; x.fadeOut = p.fadeOut; x.loop = p.loop;
+      save(); renderTimeline(); toast(`「${x.name}」已套${p.label}预设：音量${Math.round(p.vol * 100)}%${p.loop ? '·循环' : ''}·淡入${p.fadeIn}s·淡出${p.fadeOut}s`);
+    });
+    row.querySelector('.sAnchor').addEventListener('change', (e) => { x.nodeId = e.target.value; if (!x.nodeId) x.start = +sfxStartOf(x).toFixed(1); save(); renderTimeline(); });
+    row.querySelector('.sStart').addEventListener('change', (e) => { const v = Math.max(0, +e.target.value || 0); if (x.nodeId) x.offset = v; else x.start = v; save(); renderTimeline(); });
+    row.querySelector('.sDur').addEventListener('change', (e) => { x.dur = Math.max(0, +e.target.value || 0); save(); });
+    row.querySelector('.sVol').addEventListener('input', (e) => { x.vol = e.target.value / 100; row.querySelector('.sVolVal').textContent = e.target.value + '%'; save(); });
+    row.querySelector('.sFi').addEventListener('change', (e) => { x.fadeIn = Math.max(0, +e.target.value || 0); save(); });
+    row.querySelector('.sFo').addEventListener('change', (e) => { x.fadeOut = Math.max(0, +e.target.value || 0); save(); });
+    row.querySelector('.sLoop').addEventListener('change', (e) => { x.loop = e.target.checked; save(); });
+    row.querySelector('.sPlay').onclick = async () => {
+      tlSfxStop();
+      sfxPreviewAudio = new Audio(await assetUrl(x.rel));
+      sfxPreviewAudio.loop = !!x.loop; sfxPreviewAudio.volume = Math.min(1, Math.max(0, x.vol != null ? +x.vol : 0.5));
+      sfxPreviewAudio.play().catch(() => {});
+      if (+x.dur > 0) setTimeout(() => { try { sfxPreviewAudio?.pause(); } catch {} }, +x.dur * 1000);
+    };
+    row.querySelector('.sDel').onclick = () => { cfg.sfx = list.filter(y => y.id !== x.id); save(); renderTimeline(); };
+    box.appendChild(row);
+  });
+}
+
+// ---- 声音包拖入自动处理：识别清单，音乐/环境/音效自动上轨、按秒定位、层级套好 ----
+const parseTimeVal = (v) => {
+  if (v == null || v === '') return null;
+  if (typeof v === 'number') return v;
+  const s = String(v).trim();
+  const m = s.match(/^(?:(\d+):)?(\d+(?:\.\d+)?)s?$/);
+  if (m) return (+(m[1] || 0)) * 60 + (+m[2]);
+  const n = parseFloat(s); return isFinite(n) ? n : null;
+};
+const parseVolVal = (v, dflt) => {
+  if (v == null || v === '') return dflt;
+  let n = parseFloat(String(v).replace('%', ''));
+  if (!isFinite(n)) return dflt;
+  if (n > 1) n /= 100;
+  return Math.min(1, Math.max(0, n));
+};
+function parseManifestText(text) {
+  if (!text) return null;
+  try { return JSON.parse(text); } catch {}
+  const block = text.match(/```(?:json)?\s*([\s\S]*?)```/);
+  if (block) { try { return JSON.parse(block[1]); } catch {} }
+  const a = text.indexOf('{'), b = text.lastIndexOf('}');
+  if (a >= 0 && b > a) { try { return JSON.parse(text.slice(a, b + 1)); } catch {} }
+  return null;
+}
+const segNodeByRef = (ref) => {
+  if (!ref) return null;
+  const nodes = timelineNodes();
+  const s = String(ref).trim();
+  return nodes.find(n => n.title === s) || nodes.find(n => n.title.includes(s) || s.includes(n.title)) ||
+    (/^G?\d+$/i.test(s) ? nodes.find(n => new RegExp('^' + s.replace(/^G/i, 'G0?') + '\\b', 'i').test(n.title) || n.title.toUpperCase().startsWith(s.toUpperCase())) : null) || null;
+};
+async function tlImportSoundPack(fileList) {
+  const files = [...(fileList || [])];
+  if (!files.length) return;
+  const srcPaths = files.map(f => window.api.getPathForFile(f)).filter(Boolean);
+  if (!srcPaths.length) { toast('拿不到拖入文件的本地路径，点「选声音包」选文件'); return; }
+  toast('声音包处理中：识别清单、自动上轨…');
+  let pack;
+  try { pack = await window.api.importSoundPack({ srcPaths, projectId: proj.id }); }
+  catch (err) { toast('声音包处理失败：' + (err.message || err), 9000); return; }
+  const imported = pack.files || [];
+  if (!imported.length && !pack.manifestText) { toast('声音包里没找到音频或清单（只认 mp3/wav/m4a 等音频 + json/md 清单）', 9000); return; }
+  const manifest = parseManifestText(pack.manifestText);
+  const cfg = timelineCfg();
+  const byName = new Map();
+  for (const f of imported) { byName.set(f.name.toLowerCase(), f); byName.set(f.packPath.toLowerCase(), f); }
+  // 清单引用但包里没文件时，退回匹配画布音频节点/已有音效
+  const findFile = (ref) => {
+    if (!ref) return null;
+    const s = String(ref).replace(/\\/g, '/').toLowerCase();
+    return byName.get(s) || byName.get(s.split('/').pop()) ||
+      imported.find(f => f.packPath.toLowerCase().endsWith('/' + s) || s.endsWith('/' + f.name.toLowerCase())) ||
+      (() => { const n = proj.nodes.find(n => n.kind === 'audio' && n.rel && (n.title === ref || String(n.rel).split('/').pop() === s.split('/').pop())); return n ? { rel: n.rel, name: n.title, packPath: n.title } : null; })();
+  };
+  const plan = { music: null, amb: null, sfx: [], cues: {}, unmatched: [], guessed: 0 };
+  const usedRels = new Set();
+  const layerOf = (it, fallback) => {
+    const t = String(it.layer || it.track || it.type || it.kind || it.层级 || it.轨道 || '').toLowerCase();
+    if (/music|bgm|配乐|音乐/.test(t)) return 'music';
+    if (/amb|environment|环境|底噪/.test(t) && !/sfx|音效/.test(t)) return 'ambTrack';
+    if (/emotion|情绪/.test(t)) return 'emotion';
+    if (/near|近场/.test(t)) return 'near';
+    if (/action|动作/.test(t)) return 'action';
+    if (/sfx|音效|effect/.test(t)) return 'action';
+    return fallback;
+  };
+  const addItem = (it, fallbackLayer) => {
+    if (!it || typeof it !== 'object') return;
+    const ref = it.file || it.name || it.fileName || it.rel || it.path || it.文件;
+    const f = findFile(ref);
+    if (!f) { if (ref) plan.unmatched.push(String(ref)); return; }
+    const layer = layerOf(it, fallbackLayer);
+    const vol = parseVolVal(it.vol != null ? it.vol : (it.volume != null ? it.volume : it.音量), null);
+    if (layer === 'music' && !plan.music) {
+      plan.music = { rel: f.rel, name: f.name, vol: vol != null ? vol : DEFAULT_MUSIC_VOL }; usedRels.add(f.rel); return;
+    }
+    if (layer === 'ambTrack' && !plan.amb) {
+      plan.amb = { rel: f.rel, name: f.name, vol: vol != null ? vol : 0.12 }; usedRels.add(f.rel); return;
+    }
+    const lay = SFX_LAYERS[layer] ? layer : (layer === 'ambTrack' ? 'amb' : 'action');
+    const segNode = segNodeByRef(it.segment || it.node || it.title2 || it.镜 || it.段 || it.shot);
+    const x = sfxNew(f.rel, f.name, lay, segNode ? segNode.id : '');
+    const start = parseTimeVal(it.start != null ? it.start : (it.at != null ? it.at : (it.time != null ? it.time : it.起点)));
+    const offset = parseTimeVal(it.offset != null ? it.offset : it.镜内);
+    if (segNode) x.offset = Math.max(0, offset != null ? offset : 0);
+    else x.start = Math.max(0, start != null ? start : 0);
+    const dur = parseTimeVal(it.dur != null ? it.dur : (it.duration != null ? it.duration : it.时长));
+    if (dur != null) x.dur = Math.max(0, dur);
+    if (vol != null) x.vol = vol;
+    const fi = parseTimeVal(it.fadeIn != null ? it.fadeIn : it.淡入); if (fi != null) x.fadeIn = Math.max(0, fi);
+    const fo = parseTimeVal(it.fadeOut != null ? it.fadeOut : it.淡出); if (fo != null) x.fadeOut = Math.max(0, fo);
+    if (it.loop != null) x.loop = !!it.loop;
+    if (it.循环 != null) x.loop = !!it.循环;
+    plan.sfx.push(x); usedRels.add(f.rel);
+  };
+  if (manifest && typeof manifest === 'object') {
+    const m = manifest;
+    if (m.music) addItem(typeof m.music === 'string' ? { file: m.music } : { ...m.music, track: 'music' }, 'music');
+    const ambRef = m.amb || m.ambient || m.environment || m.环境音;
+    if (ambRef) addItem(typeof ambRef === 'string' ? { file: ambRef } : { ...ambRef, track: 'amb' }, 'ambTrack');
+    for (const key of ['sfx', 'items', 'tracks', 'clips', 'sounds', '音效', '声音']) {
+      if (Array.isArray(m[key])) m[key].forEach(it => addItem(it, 'action'));
+    }
+    if (Array.isArray(m)) m.forEach(it => addItem(it, 'action'));
+    const cues = m.cues || m.musicCues || m.音乐点;
+    if (Array.isArray(cues)) for (const c of cues) {
+      const n = segNodeByRef(c.segment || c.node || c.title || c.镜 || c.段);
+      if (n && CUE_MODES[c.mode]) plan.cues[n.id] = { mode: c.mode, vol: parseVolVal(c.vol, DEFAULT_CUE_VOL) };
+    } else if (cues && typeof cues === 'object') for (const [k, c] of Object.entries(cues)) {
+      const n = segNodeByRef(k);
+      if (n && c && CUE_MODES[c.mode]) plan.cues[n.id] = { mode: c.mode, vol: parseVolVal(c.vol, DEFAULT_CUE_VOL) };
+    }
+    if (m.musicVol != null && plan.music) plan.music.vol = parseVolVal(m.musicVol, plan.music.vol);
+  }
+  // 清单没覆盖到的音频：按路径/文件名关键词自动归轨（音乐/环境/音效），秒数与镜号从文件名猜
+  for (const f of imported) {
+    if (usedRels.has(f.rel)) continue;
+    const p = f.packPath.toLowerCase();
+    plan.guessed++;
+    if (!plan.music && /(^|\/)(music|bgm|配乐|音乐)/.test(p)) { plan.music = { rel: f.rel, name: f.name, vol: DEFAULT_MUSIC_VOL }; continue; }
+    if (!plan.amb && /(^|\/)(amb|ambient|environment|环境|底噪)/.test(p)) { plan.amb = { rel: f.rel, name: f.name, vol: 0.12 }; continue; }
+    const lay = /emotion|情绪/.test(p) ? 'emotion' : /near|近场/.test(p) ? 'near' : /(amb|环境|底噪)/.test(p) ? 'amb' : 'action';
+    const segM = f.name.match(/\b(G\d{1,2})\b/i);
+    const segNode = segM ? segNodeByRef(segM[1]) : null;
+    const atM = f.name.match(/@(\d+(?:\.\d+)?)s?\b/) || f.name.match(/^(\d+(?:\.\d+)?)s[_-]/);
+    const x = sfxNew(f.rel, f.name, lay, segNode ? segNode.id : '');
+    if (segNode && atM) x.offset = +atM[1]; else if (!segNode && atM) x.start = +atM[1];
+    plan.sfx.push(x);
+  }
+  if (!plan.music && !plan.amb && !plan.sfx.length) {
+    toast('声音包没识别出可上轨的条目' + (plan.unmatched.length ? '，清单引用的文件包里没有：' + plan.unmatched.slice(0, 5).join('、') : ''), 9000);
+    return;
+  }
+  const existing = (cfg.sfx || []).length;
+  if (existing && !(await askConfirm(`声音包识别完成：音乐${plan.music ? '1' : '0'} · 环境${plan.amb ? '1' : '0'} · 音效${plan.sfx.length}条。\n将替换当前音效轨的 ${existing} 条${plan.music ? '和音乐轨' : ''}${plan.amb ? '和环境音轨' : ''}（素材文件不删），继续？`))) return;
+  if (plan.music) { cfg.musicRel = plan.music.rel; cfg.musicName = plan.music.name; cfg.musicVol = plan.music.vol; }
+  if (plan.amb) { cfg.ambRel = plan.amb.rel; cfg.ambName = plan.amb.name; cfg.ambVol = plan.amb.vol; cfg.ambOn = true; }
+  if (Object.keys(plan.cues).length) cfg.cues = { ...(cfg.cues || {}), ...plan.cues };
+  cfg.sfx = plan.sfx; cfg.sfxOn = true;
+  save();
+  $('#timelinePanel').classList.remove('hidden');
+  renderTimeline();
+  toast(`声音包已自动上轨：音乐${plan.music ? '「' + plan.music.name + '」' : '无'} · 环境${plan.amb ? '「' + plan.amb.name + '」' : '无'} · 音效${plan.sfx.length}条已按秒定位` +
+    (plan.guessed && !manifest ? '（没清单，按文件名归轨，秒数在音效轨里核）' : '') +
+    (plan.unmatched.length ? `；${plan.unmatched.length}条清单文件包里没有：${plan.unmatched.slice(0, 4).join('、')}` : '') +
+    '。从头拼播听混音。', 10000);
+}
+const isSoundPackDrop = (files) => {
+  const fs2 = [...(files || [])];
+  if (!fs2.length) return false;
+  if (fs2.some(f => /\.zip$/i.test(f.name))) return true;
+  if (fs2.some(f => /\.(json|md|txt)$/i.test(f.name)) && fs2.some(f => /\.(mp3|wav|m4a|aac|ogg|flac)$/i.test(f.name))) return true;
+  if (fs2.length === 1 && /\.json$/i.test(fs2[0].name)) return true;
+  return false;
+};
+
+function initSfx() {
+  const bar = $('#tlSfxBar'); if (!bar) return;
+  bar.addEventListener('dragover', (e) => { e.preventDefault(); bar.classList.add('dragover'); });
+  bar.addEventListener('dragleave', () => bar.classList.remove('dragover'));
+  bar.addEventListener('drop', (e) => { e.preventDefault(); e.stopPropagation(); bar.classList.remove('dragover'); if (isSoundPackDrop(e.dataTransfer.files)) tlImportSoundPack(e.dataTransfer.files); else tlAddSfxFiles(e.dataTransfer.files, ''); });
+  $('#tlSfxFile').addEventListener('change', (e) => { tlAddSfxFiles(e.target.files, ''); e.target.value = ''; });
+  $('#tlSfxNode').addEventListener('change', (e) => {
+    const n = nodeById(e.target.value); if (!n || !n.rel) return;
+    sfxList().push(sfxNew(n.rel, n.title, $('#tlSfxLayer').value, ''));
+    timelineCfg().sfxOn = true; save(); renderTimeline(); toast('音效已加（音频节点）：' + n.title + '，在下面改秒数/挂镜');
+  });
+  $('#tlSfxOn').addEventListener('change', (e) => { timelineCfg().sfxOn = e.target.checked; if (!e.target.checked) tlSfxStop(); save(); renderTimeline(); });
+  $('#tlSfxClear').onclick = async () => {
+    if (!sfxList().length) return;
+    if (!(await askConfirm(`清空全部 ${sfxList().length} 条音效？（只删音效轨条目，不删素材文件）`))) return;
+    timelineCfg().sfx = []; tlSfxStop(); save(); renderTimeline();
+  };
+  $('#tlSfxExport').onclick = async () => {
+    const segs = timelineNodes().filter(tlIncluded);
+    const data = sfxList().map(x => ({ name: x.name, rel: x.rel, layer: x.layer,
+      segment: x.nodeId ? (nodeById(x.nodeId)?.title || '') : '', offset: x.nodeId ? +x.offset || 0 : null,
+      start: +sfxStartOf(x).toFixed(2), dur: +x.dur || 0, vol: x.vol, fadeIn: +x.fadeIn || 0, fadeOut: +x.fadeOut || 0, loop: !!x.loop }));
+    const r = await window.api.exportText({ text: JSON.stringify({ project: proj.name, sfx: data }, null, 2), name: `${proj.name}-音效清单.json` });
+    if (!r.canceled) toast('音效清单已导出到 ' + r.path);
+  };
+  $('#tlSfxImport').addEventListener('change', (e) => { tlImportSoundPack(e.target.files); e.target.value = ''; });
+  $('#tlSoundPackFile').addEventListener('change', (e) => { tlImportSoundPack(e.target.files); e.target.value = ''; });
+}
+
 const TRANSITIONS = { cut: '硬切', fade: '叠化', fadewhite: '闪白', zoomin: '推镜' };
 const subStyleOf = () => Object.assign({ on: true, yellowOn: true, font: 'Microsoft YaHei', fontCustom: '', size: 40, margin: 42, yellowSize: 46 }, timelineCfg().subStyle || {});
 const transOf = () => Object.assign({ type: 'cut', dur: 0.6 }, timelineCfg().transition || {});
@@ -2298,6 +2654,7 @@ function renderTimeline() {
     $('#tlCoverTitle').value = cov.title != null ? cov.title : (cov.autoTitle === false ? '' : (pubC.coverText || pubC.title || ''));
   }
   if (cov.size) $('#tlCoverSize').value = cov.size;
+  renderSfx();
   const nodes = timelineNodes();
   const box = $('#tlRows');
   box.innerHTML = '';
@@ -2330,6 +2687,13 @@ function renderTimeline() {
     // 拖行排序时别让滑杆/下拉触发行拖拽
     row.querySelectorAll('select,input,button').forEach(el =>
       el.addEventListener('pointerdown', () => { row.draggable = false; setTimeout(() => row.draggable = true, 300); }));
+    row.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); row.classList.add('dragover'); } });
+    row.addEventListener('dragleave', () => row.classList.remove('dragover'));
+    row.addEventListener('drop', (e) => {
+      if (!(e.dataTransfer.files && e.dataTransfer.files.length)) return;
+      e.preventDefault(); e.stopPropagation(); row.classList.remove('dragover');
+      tlAddSfxFiles(e.dataTransfer.files, n.id);
+    });
     row.querySelector('.tInc').addEventListener('change', (e) => {
       cfg.excluded = (cfg.excluded || []).filter(x => x !== n.id);
       if (!e.target.checked) cfg.excluded.push(n.id);
@@ -2429,6 +2793,7 @@ async function tlPlayFrom(startId) {
   tl.idx = Math.max(0, tl.list.indexOf(startId));
   tl.playing = true;
   await tlMusicStart(tl.list[tl.idx]);
+  tlSfxStart(tlOffsetOf(tl.list[tl.idx]));
   clearInterval(tl.subTimer); tl.subTimer = setInterval(tlOverlayTick, 120);
   const cfgA = timelineCfg(), amb = $('#tlAmb');
   if (cfgA.ambOn && cfgA.ambRel && amb) {
@@ -2470,7 +2835,7 @@ async function tlPlayCurrent() {
 function tlStop() {
   tl.playing = false; tl.idx = -1;
   clearTimeout(tl.timer); clearInterval(tl.subTimer);
-  $('#tlSubtitle')?.classList.add('hidden'); $('#tlYellow')?.classList.add('hidden'); $('#tlAmb')?.pause();
+  $('#tlSubtitle')?.classList.add('hidden'); $('#tlYellow')?.classList.add('hidden'); $('#tlAmb')?.pause(); tlSfxStop();
   tlMusicStop();
   const video = $('#tlVideo');
   if (video) { video.pause(); }
@@ -2495,12 +2860,13 @@ function initTimeline() {
   $('#timelineBtn').onclick = () => { $('#timelinePanel').classList.remove('hidden'); renderTimeline(); };
   $('#tlClose').onclick = () => { tlStop(); $('#timelinePanel').classList.add('hidden'); };
   $('#timelinePanel').addEventListener('pointerdown', (e) => { if (e.target.id === 'timelinePanel') { tlStop(); $('#timelinePanel').classList.add('hidden'); } });
+  initSfx();
   $('#tlPlay').onclick = () => tlPlayFrom(null);
   $('#tlStop').onclick = tlStop;
   const video = $('#tlVideo');
   video.addEventListener('ended', () => { if (tl.playing) { tl.idx++; tlPlayCurrent(); } });
-  video.addEventListener('pause', () => { if (tl.playing && !video.ended) $('#tlMusic').pause(); });
-  video.addEventListener('play', () => { if (tl.playing && timelineCfg().musicRel) $('#tlMusic').play().catch(() => {}); });
+  video.addEventListener('pause', () => { if (tl.playing && !video.ended) { $('#tlMusic').pause(); tlSfxStop(); } });
+  video.addEventListener('play', () => { if (!tl.playing) return; if (timelineCfg().musicRel) $('#tlMusic').play().catch(() => {}); if (!tl.sfxScheduled) tlSfxStart(tlAbsNow()); });
   const bindEnd = (id, key, num) => $(id).addEventListener('input', (e) => {
     timelineCfg()[key] = num ? Math.min(30, Math.max(1, +e.target.value || 7)) : e.target.value;
     save(); renderTimelineTotalOnly();
@@ -2522,8 +2888,12 @@ function initTimeline() {
   });
   $('#timelinePanel').addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); });
   $('#timelinePanel').addEventListener('drop', (e) => {
-    if (e.target.closest('#tlMusicBar')) return;
-    if (e.dataTransfer.files && e.dataTransfer.files.length) { e.preventDefault(); tlSetMusicFile(e.dataTransfer.files[0]); }
+    if (e.target.closest('#tlMusicBar') || e.target.closest('#tlSfxBar') || e.target.closest('#tlAmbBar') || e.target.closest('.tlRow')) return;
+    if (e.dataTransfer.files && e.dataTransfer.files.length) {
+      e.preventDefault();
+      if (isSoundPackDrop(e.dataTransfer.files)) tlImportSoundPack(e.dataTransfer.files);
+      else tlSetMusicFile(e.dataTransfer.files[0]);
+    }
   });
   $('#tlMusicFile').addEventListener('change', (e) => { tlSetMusicFile(e.target.files[0]); e.target.value = ''; });
   $('#tlMusicNode').addEventListener('change', (e) => {
@@ -2582,7 +2952,7 @@ function initTimeline() {
     const nodes = timelineNodes().filter(tlIncluded);
     if (!nodes.length) { toast('没有可导出的段（先生成并勾选）'); return; }
     const stC = subStyleOf(), trC = transOf();
-    if (!(await askConfirm(`一键成片开关：字幕${stC.on ? '开' : '关'} · 黄字${stC.yellowOn ? '开' : '关'} · 转场${TRANSITIONS[trC.type]} · 音乐${cfg.musicRel ? '开' : '无'} · 环境音${cfg.ambOn && cfg.ambRel ? '开' : '关'}。不合适的先取消去关掉。\n导出前核对字幕（错别字回时间线逐句改）：\n` +
+    if (!(await askConfirm(`一键成片开关：字幕${stC.on ? '开' : '关'} · 黄字${stC.yellowOn ? '开' : '关'} · 转场${TRANSITIONS[trC.type]} · 音乐${cfg.musicRel ? '开' : '无'} · 环境音${cfg.ambOn && cfg.ambRel ? '开' : '关'} · 音效${cfg.sfxOn !== false && (cfg.sfx || []).length ? (cfg.sfx || []).length + '条' : '无'}。不合适的先取消去关掉。\n导出前核对字幕（错别字回时间线逐句改）：\n` +
       nodes.map(n => `${n.title}：${subsOf(n).join(' / ') || '（无字幕）'}${n.yellowCard ? '；黄字：' + n.yellowCard : ''}`).join('\n')))) return;
     btn.disabled = true; const old = btn.textContent; btn.textContent = '成片导出中…';
     try {
@@ -2600,6 +2970,10 @@ function initTimeline() {
         endSeconds: +cfg.endSeconds || 7, endLine1: cfg.endLine1 || '', endLine2: cfg.endLine2 || '',
         transition: tlTransition(), subStyle: subStyleOf(), segTransition: transOf(),
         ambRel: cfg.ambOn ? (cfg.ambRel || '') : '', ambVol: cfg.ambVol != null ? cfg.ambVol : 0.12,
+        sfx: cfg.sfxOn === false ? [] : sfxList().map(x => ({ rel: x.rel, name: x.name, layer: x.layer,
+          start: +sfxStartOf(x).toFixed(3), segIndex: x.nodeId ? nodes.findIndex(n => n.id === x.nodeId) : -1,
+          dur: +x.dur || 0, vol: x.vol != null ? +x.vol : 0.5,
+          fadeIn: +x.fadeIn || 0, fadeOut: +x.fadeOut || 0, loop: !!x.loop })),
       });
       if (!r.canceled) toast(label + '已导出到 ' + r.path);
     } catch (err) {
@@ -2863,6 +3237,7 @@ function initCanvas() {
     const subjId = (e.dataTransfer.getData('text/plain') || '').replace(/^subject:/, '');
     if (subjId && subjects().some(x => x.id === subjId)) { placeSubject(subjId, pos); return; }
     if (!e.dataTransfer.files.length) return;
+    if (isSoundPackDrop(e.dataTransfer.files)) { await tlImportSoundPack(e.dataTransfer.files); return; }
     await handleCanvasDrop([...e.dataTransfer.files], pos);
   });
   // 全局封死节点内原生拖拽源头（媒体/文本选中拖拽），移动只走 pointer

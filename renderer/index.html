@@ -222,6 +222,26 @@
       <button id="tlAmbTemplate" title="环境音全程垫底12%，淡入淡出，不盖人声">套垫底模板</button>
       <audio id="tlAmb" loop preload="auto"></audio>
     </div>
+    <div id="tlSfxBar">
+      <span class="tlMusicTitle">🔊 音效轨（混合配音）</span>
+      <label><input id="tlSfxOn" type="checkbox" checked> 启用音效（不勾不用）</label>
+      <span id="tlSfxCount" class="histTip">还没加音效：把音效文件拖到这里（可多选），或拖到下面某一镜行上就挂到那一镜</span>
+      <label>新音效层级 <select id="tlSfxLayer">
+        <option value="amb">环境底噪 · 12%循环垫底</option>
+        <option value="action" selected>动作音效 · 60%</option>
+        <option value="emotion">情绪音效 · 45%</option>
+        <option value="near">近场声 · 35%</option>
+      </select></label>
+      <select id="tlSfxNode"><option value="">从音频节点加…</option></select>
+      <label class="tlMusicFile">选本地音效（可多选）<input id="tlSfxFile" type="file" accept="audio/*" multiple hidden></label>
+      <label class="tlMusicFile" title="选声音包zip/文件夹内全部文件/清单+音频，自动上音乐/环境/音效轨并按秒定位">📦 拖入/选声音包自动上轨<input id="tlSoundPackFile" type="file" accept=".zip,.json,.md,.txt,audio/*" multiple hidden></label>
+      <label class="tlMusicFile" title="导入声音设计清单JSON：按文件名匹配已导入音效/音频节点，带入秒数/层级/音量/淡入淡出">导入配音清单<input id="tlSfxImport" type="file" accept=".json,application/json" hidden></label>
+      <button id="tlSfxExport">导出音效清单</button>
+      <button id="tlSfxClear">清空音效</button>
+      <span class="histTip">把整个声音包 zip 直接拖进时间线（或画布）就自动识别清单、音乐/环境/音效自动上轨按秒定位，不用手动摆。每条也可手动定位到秒、挂到某一镜、调音量/时长/淡入淡出/循环；标尺圆点可拖改秒数。拼播预览和导出混音都会带上。</span>
+      <div id="tlSfxRuler" title="音效定位标尺：色块=各镜，圆点=音效起点，拖圆点改秒数"></div>
+      <div id="tlSfxRows"></div>
+    </div>
     <div id="tlPubBar">
       <span class="tlMusicTitle">📣 发布文案</span>
       <span class="histTip">导入全套包自动带出，可改字；不用就不复制</span>
