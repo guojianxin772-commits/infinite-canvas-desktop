@@ -345,7 +345,7 @@ async function nodeEl(n) {
   // 音频用自定义播放条：原生 controls 占满整卡且拖动会触发浏览器原生拖放（拖出副本），
   // 自定义后只有播放钮/进度条是控件区，卡身其余位置都能拖节点。
   else if (n.rel && n.kind === 'audio') inner = `<div class="audioPlayer"><button class="aPlay" title="播放/暂停">▶</button><input class="aSeek" type="range" min="0" max="1000" value="0" title="进度"><span class="aTime">0:00 / 0:00</span><audio src="${await assetUrl(n.rel)}" preload="metadata" draggable="false"></audio></div>`;
-  else inner = `<div class="empty">把${KIND_LABEL[n.kind]}文件拖到这里<br>或拖进画布</div>`;
+  else inner = `<div class="empty">把${KIND_LABEL[n.kind]}文件拖到这里<br>或拖进画布${n.kind === 'video' && !n.generating ? `<br><button class="recoverBtn" title="生成成功但没回填时，粘真真任务号把成片找回，不重新生成、不扣费">${n.pendingTaskId ? '重新查询找回成片' : '找回已生成（粘任务号）'}</button>` : ''}</div>`;
   el.innerHTML = `
     <div class="ntitle"><span>${{ text: 'T', image: '▦', video: '▶', audio: '∿' }[n.kind]}</span>
       <span class="t" title="双击改名">${esc(n.title)}</span>
@@ -398,6 +398,8 @@ async function nodeEl(n) {
   if (subBtn) subBtn.addEventListener('click', () => openSubtitlePanel(n));
   const tailBtn = el.querySelector('.tailBtn');
   if (tailBtn) tailBtn.addEventListener('click', () => tailFrameToNext(n));
+  const recoverBtn = el.querySelector('.recoverBtn');
+  if (recoverBtn) recoverBtn.addEventListener('click', () => { select(n.id); doRequery(); });
   const dl = el.querySelector('.dl');
   if (dl) dl.addEventListener('click', async () => {
     const r = await window.api.saveAs({ rel: n.rel, title: n.title, projectId: proj.id, projectName: proj.name });

@@ -49,6 +49,8 @@ select,input,textarea{background:#1a1a1a;color:#f2f2f2;border:1px solid #333;bor
 .node .card video{-webkit-user-drag:none}
 .node textarea{width:100%;min-height:130px;border:none;background:#1f1f1f;resize:vertical;border-radius:10px}
 .node .empty{padding:34px 12px;text-align:center;color:#8a8a8a;font-size:13px}
+.node .empty .recoverBtn{margin-top:12px;padding:7px 14px;border-radius:8px;border:1px solid #555;background:#2a2a2a;color:#f2f2f2;font-size:13px;cursor:pointer}
+.node .empty .recoverBtn:hover{background:#3a3a3a;border-color:#888}
 .node .status{position:absolute;left:8px;bottom:8px;background:rgba(0,0,0,.7);padding:2px 8px;border-radius:6px;font-size:12px}
 .port{touch-action:none;position:absolute;top:50%;width:16px;height:16px;border-radius:50%;background:#262626;border:1px solid #555;color:#fff;font-size:11px;line-height:14px;text-align:center;cursor:crosshair;z-index:5;opacity:.35}
 .node:hover .port,.node.sel .port{opacity:1}
