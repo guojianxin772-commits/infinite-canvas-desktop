@@ -876,6 +876,39 @@ function autoSubtitleCues(subtitles, durIn) {
   cues.forEach((c, i) => { if (cues[i + 1]) c.end = Math.min(c.end, +(cues[i + 1].start - 0.02).toFixed(2)); });
   return cues;
 }
+
+// 黄字自动排版（预览与导出共用同一逻辑）：按字宽估算，超宽按标点断成最多两排，
+// 字号自适应缩小保证不出画。基准画布1280宽、左右边距各60，可用1160。
+function layoutYellowCard(text, baseSize) {
+  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  const base = Math.max(20, +baseSize || 46);
+  if (!t) return { lines: [], size: base };
+  const emW = (s) => [...s].reduce((w, ch) => {
+    const c = ch.codePointAt(0);
+    if (ch === ' ') return w + 0.3;
+    if (c >= 0x1100 && (c <= 0x115f || c >= 0x2e80)) return w + 1; // CJK/全角
+    if (/[0-9]/.test(ch)) return w + 0.56;
+    if (/[A-Za-z]/.test(ch)) return w + 0.55;
+    return w + 0.35;
+  }, 0);
+  const AVAIL = 1160;
+  const total = emW(t);
+  if (total * base <= AVAIL) return { lines: [t], size: base };
+  // 两排：找断点使两行宽度尽量均衡，断在标点后优先
+  let best = null;
+  for (let i = 2; i < t.length - 1; i++) {
+    const a = t.slice(0, i).trim(), b = t.slice(i).trim();
+    if (!a || !b) continue;
+    const wa = emW(a), wb = emW(b);
+    let score = Math.max(wa, wb);
+    if (/[，。、：；！？,.!?;:]/.test(t[i - 1])) score -= total * 0.06; // 标点断句奖励
+    if (/[，。、：；！？]/.test(b[0])) score += total; // 行首不许标点
+    if (!best || score < best.score) best = { a, b, wa, wb, score };
+  }
+  if (!best) return { lines: [t], size: Math.max(18, Math.floor(AVAIL / total)) };
+  const size = Math.max(18, Math.min(base, Math.floor(AVAIL / Math.max(best.wa, best.wb))));
+  return { lines: [best.a, best.b], size };
+}
 function buildAss(job, segs, totalSeg, endSec) {
   const st = Object.assign({ on: true, yellowOn: true, font: 'Microsoft YaHei', fontCustom: '', size: 40, margin: 42, yellowSize: 46 }, job.subStyle || {});
   const font = (st.fontCustom || st.font || 'Microsoft YaHei').replace(/,/g, ' ');
@@ -892,7 +925,8 @@ function buildAss(job, segs, totalSeg, endSec) {
   ];
   for (const sg of segs) {
     if (st.yellowOn && sg.yellowCard) {
-      lines.push(`Dialogue: 1,${assTime(sg.start + 0.3)},${assTime(sg.start + Math.min(4.5, sg.dur))},Yellow,,0,0,0,,${assEsc(sg.yellowCard)}`);
+      const yl = layoutYellowCard(sg.yellowCard, st.yellowSize);
+      lines.push(`Dialogue: 1,${assTime(sg.start + 0.3)},${assTime(sg.start + Math.min(4.5, sg.dur))},Yellow,,0,0,0,,{\\fs${yl.size}}${assEsc(yl.lines.join('\n'))}`);
     }
     if (st.on) {
       // 与预览共用 renderer 算好的逐句 cues（句前0.2秒入、说完出）；旧调用没传 cues 时才在主进程同法拆句排时。

@@ -2511,6 +2511,39 @@ function tlSubtitleListText() {
   lines.push(`黑屏结尾：${cfg.endLine1 || ''} / ${cfg.endLine2 || ''}`);
   return lines.join('\n');
 }
+
+// 黄字自动排版（预览与导出共用同一逻辑）：按字宽估算，超宽按标点断成最多两排，
+// 字号自适应缩小保证不出画。基准画布1280宽、左右边距各60，可用1160。
+function layoutYellowCard(text, baseSize) {
+  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  const base = Math.max(20, +baseSize || 46);
+  if (!t) return { lines: [], size: base };
+  const emW = (s) => [...s].reduce((w, ch) => {
+    const c = ch.codePointAt(0);
+    if (ch === ' ') return w + 0.3;
+    if (c >= 0x1100 && (c <= 0x115f || c >= 0x2e80)) return w + 1; // CJK/全角
+    if (/[0-9]/.test(ch)) return w + 0.56;
+    if (/[A-Za-z]/.test(ch)) return w + 0.55;
+    return w + 0.35;
+  }, 0);
+  const AVAIL = 1160;
+  const total = emW(t);
+  if (total * base <= AVAIL) return { lines: [t], size: base };
+  // 两排：找断点使两行宽度尽量均衡，断在标点后优先
+  let best = null;
+  for (let i = 2; i < t.length - 1; i++) {
+    const a = t.slice(0, i).trim(), b = t.slice(i).trim();
+    if (!a || !b) continue;
+    const wa = emW(a), wb = emW(b);
+    let score = Math.max(wa, wb);
+    if (/[，。、：；！？,.!?;:]/.test(t[i - 1])) score -= total * 0.06; // 标点断句奖励
+    if (/[，。、：；！？]/.test(b[0])) score += total; // 行首不许标点
+    if (!best || score < best.score) best = { a, b, wa, wb, score };
+  }
+  if (!best) return { lines: [t], size: Math.max(18, Math.floor(AVAIL / total)) };
+  const size = Math.max(18, Math.min(base, Math.floor(AVAIL / Math.max(best.wa, best.wb))));
+  return { lines: [best.a, best.b], size };
+}
 function tlOverlayTick() {
   const subEl = $('#tlSubtitle'), yEl = $('#tlYellow'), video = $('#tlVideo');
   if (!subEl || tl.idx < 0 || tl.idx >= tl.list.length) { subEl?.classList.add('hidden'); yEl?.classList.add('hidden'); return; }
@@ -2527,8 +2560,10 @@ function tlOverlayTick() {
   subEl.style.bottom = Math.max(3, st.margin / 10) + '%';
   subEl.classList.toggle('hidden', !cur);
   const y = st.yellowOn ? (n.yellowCard || '') : '';
-  yEl.textContent = y;
-  yEl.style.fontFamily = font; yEl.style.fontSize = Math.max(18, st.yellowSize * 0.7) + 'px';
+  const yl = layoutYellowCard(y, st.yellowSize);
+  yEl.textContent = yl.lines.join('\n');
+  const yScale = video.clientWidth ? video.clientWidth / 1280 : 0.7;
+  yEl.style.fontFamily = font; yEl.style.fontSize = Math.max(13, yl.size * yScale) + 'px';
   yEl.classList.toggle('hidden', !y || t > Math.min(4.5, dur));
 }
 function renderTimeline() {
