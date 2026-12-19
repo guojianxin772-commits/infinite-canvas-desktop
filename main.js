@@ -935,6 +935,60 @@ function sfxPlanFilterChains(sfxCues, startIdx, masterVol, total, segTransitionD
   return { filters, labels, nextIdx: idx, skipped };
 }
 // SFX-PLAN-FILTER-END
+// 五大痛点2/6：响度测量与语音活动检测（本机 ffmpeg）
+// loudnorm print_format=json 测 integrated LUFS/true peak；silencedetect 取语音段
+function runFfmpeg(args) {
+  const { spawn } = require('child_process');
+  return new Promise((resolve, reject) => {
+    const ff = spawn('ffmpeg', args, { windowsHide: true });
+    let err = '';
+    ff.stderr.on('data', d => { err += d; if (err.length > 60000) err = err.slice(-60000); });
+    ff.on('error', e => reject(e.code === 'ENOENT'
+      ? new Error('本机没检测到 ffmpeg。装法：Windows 打开 PowerShell 执行 winget install ffmpeg，装完重启画布。') : e));
+    ff.on('close', code => resolve({ code, err }));
+  });
+}
+async function measureLoudnorm(file) {
+  const { err } = await runFfmpeg(['-hide_banner', '-i', file, '-vn',
+    '-af', 'loudnorm=I=-15:TP=-1:LRA=11:print_format=json', '-f', 'null', '-']);
+  const m = err.match(/\{\s*"input_i"[\s\S]*?\}/);
+  if (!m) return null;
+  try {
+    const j = JSON.parse(m[0]);
+    return { i: parseFloat(j.input_i), tp: parseFloat(j.input_tp), lra: parseFloat(j.input_lra),
+      thresh: parseFloat(j.input_thresh), offset: parseFloat(j.target_offset) };
+  } catch { return null; }
+}
+ipcMain.handle('audio:loudness', async (_e, { items }) => {
+  const root = path.resolve(assetsDir());
+  const out = [];
+  for (const it of (items || []).slice(0, 80)) {
+    const p = path.resolve(root, String(it.rel || ''));
+    if (!p.startsWith(root + path.sep) || !fs.existsSync(p)) { out.push({ ...it, error: '文件不存在' }); continue; }
+    const m = await measureLoudnorm(p).catch(e => ({ error: e.message }));
+    out.push({ ...it, ...(m || { error: '测不出(无音轨?)' }) });
+  }
+  return out;
+});
+ipcMain.handle('audio:speechSpans', async (_e, { rel }) => {
+  const root = path.resolve(assetsDir());
+  const p = path.resolve(root, String(rel || ''));
+  if (!p.startsWith(root + path.sep) || !fs.existsSync(p)) throw new Error('素材文件不存在：' + rel);
+  const { err } = await runFfmpeg(['-hide_banner', '-i', p, '-vn',
+    '-af', 'silencedetect=noise=-38dB:d=0.18', '-f', 'null', '-']);
+  const spans = []; let silStart = null, dur = 0;
+  const dm = err.match(/Duration: (\d+):(\d+):([\d.]+)/);
+  if (dm) dur = (+dm[1]) * 3600 + (+dm[2]) * 60 + parseFloat(dm[3]);
+  const events = [];
+  for (const m of err.matchAll(/silence_(start|end): ([\d.]+)/g)) events.push({ k: m[1], t: parseFloat(m[2]) });
+  let cursor = 0;
+  for (const ev of events) {
+    if (ev.k === 'start') { if (ev.t > cursor + 0.05) spans.push({ start: cursor, end: ev.t }); silStart = ev.t; }
+    else cursor = ev.t;
+  }
+  if (dur > cursor + 0.05) spans.push({ start: cursor, end: dur });
+  return { dur, spans: spans.filter(s => s.end - s.start > 0.08) };
+});
 ipcMain.handle('timeline:exportMix', async (_e, job) => {
   const { spawn } = require('child_process');
   const segsIn = job.segments || [];
@@ -974,12 +1028,17 @@ ipcMain.handle('timeline:exportMix', async (_e, job) => {
   const sfxIdx = sfxIn.map(x => { const i = nextIdx++; if (x.loop) args.push('-stream_loop', '-1'); args.push('-i', x.path); return i; });
   const sfxPlanIn = (Array.isArray(job.sfxCues) ? job.sfxCues : []).slice(0, 120)
     .filter(c => c && c.rel && c.cat !== '静默');
+  const stemDlgPath = job.stemDialogueRel ? inside(job.stemDialogueRel) : '';
+  const stemDlgIdx = stemDlgPath ? nextIdx++ : -1;
+  if (stemDlgPath) args.push('-i', stemDlgPath);
   const sfxPlanStartIdx = nextIdx;
   sfxPlanIn.forEach(c => { args.push('-i', inside(c.rel)); nextIdx++; });
   const filters = [];
   segs.forEach((s, i) => {
     filters.push(`[${i}:v]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,fps=30,format=yuv420p,setsar=1,trim=duration=${s.dur.toFixed(3)},setpts=PTS-STARTPTS[v${i}]`);
-    filters.push(`[${i}:a]aresample=48000,atrim=duration=${s.dur.toFixed(3)},asetpts=PTS-STARTPTS[a${i}]`);
+    const sgGain = job.loudnessOn && isFinite(+s.gainDb) ? `,volume=${(+s.gainDb).toFixed(2)}dB` : '';
+    const sgFade = job.segFade ? `,afade=t=in:st=0:d=0.03,afade=t=out:st=${Math.max(0, s.dur - 0.03).toFixed(3)}:d=0.03` : '';
+    filters.push(`[${i}:a]aresample=48000,atrim=duration=${s.dur.toFixed(3)},asetpts=PTS-STARTPTS${sgGain}${sgFade}[a${i}]`);
   });
   const parts = segs.map((s, i) => ({ v: `v${i}`, a: `a${i}`, dur: s.dur }));
   if (endSec > 0) {
@@ -1009,15 +1068,31 @@ ipcMain.handle('timeline:exportMix', async (_e, job) => {
   fs.writeFileSync(assPath, buildAss(job, segs, totalSeg - (endSec > 0 ? td : 0), endSec), 'utf8');
   const assArg = assPath.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
   filters.push(`[${vLabel}]ass='${assArg}'[vout]`);
-  const audioIns = [`[${aLabel}]`];
+  // 对白轨：stem对白轨优先（整轨锚定0秒），否则段拼接轨
+  let dlgLabel = aLabel;
+  if (stemDlgPath) {
+    filters.push(`[${stemDlgIdx}:a]aresample=48000,atrim=duration=${total.toFixed(3)},asetpts=PTS-STARTPTS,apad=whole_dur=${total.toFixed(3)}[astemdlg]`);
+    dlgLabel = 'astemdlg';
+  }
+  const audioIns = [`[${dlgLabel}]`];
   if (musicPath) {
     const expr = mixVolExpr(segs, job.musicVol != null ? job.musicVol : 0.8, job.transition, endSec);
-    filters.push(`[${musicIdx}:a]aresample=48000,atrim=duration=${total.toFixed(3)},asetpts=PTS-STARTPTS,volume='${expr}':eval=frame[amus]`);
+    const mGain = job.loudnessOn && isFinite(+job.musicGainDb) ? `,volume=${(+job.musicGainDb).toFixed(2)}dB` : '';
+    // 侧链ducking+EQ挖槽：对白作key压音乐3-6dB，250Hz-2kHz挖-2.5dB让对白中频
+    if (job.sidechainDuck) {
+      filters.push(`[${dlgLabel}]asplit=2[adlgout][akey]`);
+      audioIns[0] = '[adlgout]';
+      filters.push(`[${musicIdx}:a]aresample=48000,atrim=duration=${total.toFixed(3)},asetpts=PTS-STARTPTS${mGain},equalizer=f=700:width_type=o:width=3:g=-2.5,volume='${expr}':eval=frame[amuspre]`);
+      filters.push(`[amuspre][akey]sidechaincompress=threshold=0.02:ratio=4:attack=35:release=500:makeup=1[amus]`);
+    } else {
+      filters.push(`[${musicIdx}:a]aresample=48000,atrim=duration=${total.toFixed(3)},asetpts=PTS-STARTPTS${mGain},volume='${expr}':eval=frame[amus]`);
+    }
     audioIns.push('[amus]');
   }
   if (ambPath) {
     const av = Math.min(1, Math.max(0, job.ambVol != null ? +job.ambVol : 0.12));
-    filters.push(`[${ambIdx}:a]aresample=48000,atrim=duration=${total.toFixed(3)},asetpts=PTS-STARTPTS,volume=${av.toFixed(3)},afade=t=in:st=0:d=1,afade=t=out:st=${Math.max(0, total - 2).toFixed(3)}:d=2[aamb]`);
+    const ambGain = job.loudnessOn && isFinite(+job.ambGainDb) ? `volume=${(+job.ambGainDb).toFixed(2)}dB,` : '';
+    filters.push(`[${ambIdx}:a]aresample=48000,atrim=duration=${total.toFixed(3)},asetpts=PTS-STARTPTS,${ambGain}volume=${av.toFixed(3)},afade=t=in:st=0:d=1,afade=t=out:st=${Math.max(0, total - 2).toFixed(3)}:d=2[aamb]`);
     audioIns.push('[aamb]');
   }
   sfxIn.forEach((x, k) => {
@@ -1028,7 +1103,8 @@ ipcMain.handle('timeline:exportMix', async (_e, job) => {
     const vol = Math.min(1, Math.max(0, x.vol != null ? +x.vol : 0.5));
     const fi = Math.min(dur / 2, Math.max(0, +x.fadeIn || 0));
     const fo = Math.min(dur / 2, Math.max(0, +x.fadeOut || 0));
-    let f = `[${sfxIdx[k]}:a]aresample=48000,atrim=duration=${dur.toFixed(3)},asetpts=PTS-STARTPTS,volume=${vol.toFixed(3)}`;
+    const xGain = job.loudnessOn && isFinite(+x.gainDb) ? `volume=${(+x.gainDb).toFixed(2)}dB,` : '';
+    let f = `[${sfxIdx[k]}:a]aresample=48000,atrim=duration=${dur.toFixed(3)},asetpts=PTS-STARTPTS,${xGain}volume=${vol.toFixed(3)}`;
     if (fi > 0.01) f += `,afade=t=in:st=0:d=${fi.toFixed(3)}`;
     if (fo > 0.01) f += `,afade=t=out:st=${Math.max(0, dur - fo).toFixed(3)}:d=${fo.toFixed(3)}`;
     f += `,adelay=${Math.round(st * 1000)}:all=1,apad,atrim=duration=${total.toFixed(3)}[asfx${k}]`;
@@ -1041,9 +1117,10 @@ ipcMain.handle('timeline:exportMix', async (_e, job) => {
   }
   if (audioIns.length > 1) filters.push(`${audioIns.join('')}amix=inputs=${audioIns.length}:duration=first:dropout_transition=0:normalize=0[aout]`);
   else filters.push(`[${aLabel}]anull[aout]`);
+  const renderPath = job.loudnorm ? r.filePath.replace(/\.mp4$/i, '') + '.tmp-loudnorm.mp4' : r.filePath;
   args.push('-filter_complex', filters.join(';'), '-map', '[vout]', '-map', '[aout]',
     '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-c:a', 'aac', '-b:a', '192k',
-    '-t', total.toFixed(3), r.filePath);
+    '-t', total.toFixed(3), renderPath);
   try {
     await new Promise((resolve, reject) => {
       const ff = spawn('ffmpeg', args, { windowsHide: true });
@@ -1059,7 +1136,22 @@ ipcMain.handle('timeline:exportMix', async (_e, job) => {
       });
     });
   } finally { try { fs.unlinkSync(assPath); } catch {} }
-  return { path: r.filePath };
+  if (!job.loudnorm) return { path: r.filePath };
+  // loudnorm两遍：第一遍已渲染，测响度后第二遍线性归一到-15LUFS/TP-1，出报告
+  try {
+    const before = await measureLoudnorm(renderPath);
+    if (!before || !isFinite(before.i)) throw new Error('响度测不出');
+    const ln = `loudnorm=I=-15:TP=-1:LRA=11:measured_I=${before.i}:measured_TP=${before.tp}:measured_LRA=${before.lra}:measured_thresh=${before.thresh}:offset=${before.offset}:linear=true`;
+    const second = await runFfmpeg(['-y', '-i', renderPath, '-map', '0:v', '-map', '0:a',
+      '-c:v', 'copy', '-af', ln + ',aresample=48000', '-c:a', 'aac', '-b:a', '192k', r.filePath]);
+    if (second.code !== 0) throw new Error('loudnorm第二遍失败：' + second.err.split('\n').filter(Boolean).slice(-2).join(' | '));
+    const after = await measureLoudnorm(r.filePath).catch(() => null);
+    return { path: r.filePath, loudness: { target: -15, before, after } };
+  } catch (e) {
+    // 归一失败不丢成片：把第一遍改名交付并明说
+    try { fs.renameSync(renderPath, r.filePath); } catch {}
+    return { path: r.filePath, loudnessError: e.message };
+  } finally { try { fs.unlinkSync(renderPath); } catch {} }
 });
 
 // 生成：上传参考素材 -> 提交文戏/通用版 -> 轮询 -> 下载回填

@@ -987,6 +987,22 @@ function preflight(n, refs) {
   const burnRisk = dlgLines.length && (speakers >= 2 || dlgChars >= 40);
   if (burnRisk) warns.push(`烧字幕风险：${speakers}个说话人·台词${dlgChars}字，双人长台词段模型易烧字幕（#177 G02实证）${hasAntiSub ? '，已有防字幕句仍可能烧，成片查抽帧' : '，且提示词缺防字幕句，点「加防字幕句」补一遍'}`);
   else if (dlgLines.length && !hasAntiSub) warns.push('提示词缺防字幕句，点「加防字幕句」补一遍（只一遍，重复反而易被烧成乱码）');
+  // 五大痛点1：引号审计+旁白大脸警告（独立开关，只警告不拦）
+  if (featOn('quoteAudit')) {
+    const dInners = [...prompt.matchAll(/<d>([\s\S]*?)<\/d>/gi)].map(m => m[1]);
+    const dQuote = dInners.filter(s => /["“”「」]/.test(s));
+    if (dQuote.length) warns.push(`引号审计：<d>台词内有引号 ${dQuote.length} 处（双引号=画面文字，易烧字幕），句中引用改写掉`);
+    const outside = prompt.replace(/<d>[\s\S]*?<\/d>/gi, ' ');
+    const quoted = [...outside.matchAll(/"([^"\n]{1,60})"|“([^”\n]{1,60})”/g)].map(m => m[1] || m[2])
+      .filter(s => !/^(no |subtitle|text)/i.test(s));
+    if (quoted.length) warns.push(`引号审计：提示词引号文字 ${quoted.length} 处「${quoted.slice(0,3).join('」「')}」——有意画面文字(招牌/价签)保留，无意引号(内心话/转述/强调)清零`);
+    item('引号审计', !dQuote.length && !quoted.length, dQuote.length ? `<d>内引号${dQuote.length}处` : quoted.length ? `引号文字${quoted.length}处待判` : '干净', true);
+    const isVO = /off-screen voiceover|voiceover|旁白/i.test(prompt);
+    const bigFace = /close-?up|face fills|fills the frame|frontal|facing the camera|looking (straight )?into the (camera|lens)|正面大脸|大特写/i.test(prompt)
+      && !/back to (the )?camera|side profile|侧脸|背影|hands? close|mouth (firmly )?closed/i.test(prompt);
+    if (isVO && bigFace) warns.push('旁白大脸警告：旁白段+正面大脸，画内人易开口抢旁白——首帧改手部特写/背影/侧脸/小脸，全员闭嘴派活');
+    item('旁白大脸', !(isVO && bigFace), isVO ? (bigFace ? '旁白+正面大脸' : '旁白段嘴不出画') : '非旁白段', true);
+  }
   item('烧字幕风险', !burnRisk, burnRisk ? `${speakers}说话人·台词${dlgChars}字${hasAntiSub ? '·有防字幕句' : '·缺防字幕句'}` : (dlgLines.length ? `台词${dlgChars}字` : '无台词'), true);
   if (n.model === 'autodl') { if (!settings.autodlTokenSet) err('还没填 AutoDL Token，点右上角设置'); }
   else if (!settings.zzaiKeySet) err('还没填真真 API Key，点右上角设置');
@@ -2816,7 +2832,7 @@ async function tlImportSoundPack(fileList) {
       imported.find(f => f.packPath.toLowerCase().endsWith('/' + s) || s.endsWith('/' + f.name.toLowerCase())) ||
       (() => { const n = proj.nodes.find(n => n.kind === 'audio' && n.rel && (n.title === ref || String(n.rel).split('/').pop() === s.split('/').pop())); return n ? { rel: n.rel, name: n.title, packPath: n.title } : null; })();
   };
-  const plan = { music: null, amb: null, sfx: [], cues: {}, unmatched: [], guessed: 0, anchored: 0, anchorMap: null };
+  const plan = { music: null, amb: null, sfx: [], cues: {}, unmatched: [], guessed: 0, anchored: 0, anchorMap: null, stemDialogue: null };
   // 段锚定：清单带设计段表且与当前拼播段数一致时，全部音效/音乐点按段映射到实际 tlDur
   const designSegs = designSegsOfManifest(manifest);
   if (designSegs) {
@@ -2851,11 +2867,18 @@ async function tlImportSoundPack(fileList) {
       plan.amb = { rel: f.rel, name: f.name, vol: vol != null ? vol : 0.12 }; usedRels.add(f.rel); return;
     }
     const lay = SFX_LAYERS[layer] ? layer : (layer === 'ambTrack' ? 'amb' : 'action');
-    const segRef = it.segment || it.node || it.title2 || it.镜 || it.段 || it.shot;
+    const anchor = (featOn('stemCue') && it.anchor && typeof it.anchor === 'object') ? it.anchor : {};
+    const segRef = it.segment || anchor.segment || it.node || it.title2 || it.镜 || it.段 || it.shot;
     const segNode = segNodeByRef(segRef);
     const x = sfxNew(f.rel, f.name, lay, segNode ? segNode.id : '');
     const start = parseTimeVal(it.start != null ? it.start : (it.at != null ? it.at : (it.time != null ? it.time : it.起点)));
-    const offset = parseTimeVal(it.offset != null ? it.offset : it.镜内);
+    let offset = parseTimeVal(it.offset != null ? it.offset : (anchor.offset != null ? anchor.offset : it.镜内));
+    // cue锚「第N句台词前后」：按该段字幕cue估位置，不锚绝对秒
+    const lineNo = +(it.line != null ? it.line : (anchor.line != null ? anchor.line : anchor.afterLine)) || 0;
+    if (offset == null && lineNo > 0 && segNode) {
+      const lc = subtitleCuesOf(segNode, tlDur(segNode))[lineNo - 1];
+      if (lc) offset = anchor.beforeLine ? lc.start : lc.end;
+    }
     const dur = parseTimeVal(it.dur != null ? it.dur : (it.duration != null ? it.duration : it.时长));
     const end = parseTimeVal(it.end != null ? it.end : it.终点);
     // 设计秒：优先 start/end；只有 segment+offset 时用设计段边界拼
@@ -2899,6 +2922,19 @@ async function tlImportSoundPack(fileList) {
   };
   if (manifest && typeof manifest === 'object') {
     const m = manifest;
+    // 五大痛点5：stem分轨（dialogue/music/amb/sfx）+cue段锚定
+    if (featOn('stemCue') && m.stems) {
+      const stems = Array.isArray(m.stems) ? m.stems
+        : Object.entries(m.stems).map(([k, v]) => typeof v === 'string' ? { track: k, file: v } : { track: k, ...v });
+      for (const st of stems) {
+        const tr = String(st.track || st.layer || '').toLowerCase();
+        if (/dialogue|voice|对白|人声/.test(tr)) {
+          const f = findFile(st.file || st.name || st.rel);
+          if (f) { plan.stemDialogue = { rel: f.rel, name: f.name }; usedRels.add(f.rel); }
+          else if (st.file) plan.unmatched.push(String(st.file));
+        } else addItem(st, /music|bgm|音乐/.test(tr) ? 'music' : /amb|环境|底噪/.test(tr) ? 'ambTrack' : 'action');
+      }
+    }
     if (m.music) addItem(typeof m.music === 'string' ? { file: m.music } : { ...m.music, track: 'music' }, 'music');
     const ambRef = m.amb || m.ambient || m.environment || m.环境音;
     if (ambRef) addItem(typeof ambRef === 'string' ? { file: ambRef } : { ...ambRef, track: 'amb' }, 'ambTrack');
@@ -2940,6 +2976,7 @@ async function tlImportSoundPack(fileList) {
     ? `段锚定：设计 ${plan.anchorMap.designTotal.toFixed(1)} 秒 → 实际拼播 ${plan.anchorMap.actualTotal.toFixed(1)} 秒，${plan.anchored} 条按段比例对齐（末点对齐 ${plan.anchorMap.actualTotal.toFixed(1)} 秒）`
     : (plan.anchorNote || '');
   if (existing && !(await askConfirm(`声音包识别完成：音乐${plan.music ? '1' : '0'} · 环境${plan.amb ? '1' : '0'} · 音效${plan.sfx.length}条。${anchorMsg ? '\n' + anchorMsg + '。' : ''}\n将替换当前音效轨的 ${existing} 条${plan.music ? '和音乐轨' : ''}${plan.amb ? '和环境音轨' : ''}（素材文件不删），继续？`))) return;
+  if (plan.stemDialogue) { cfg.stemDialogueRel = plan.stemDialogue.rel; cfg.stemDialogueName = plan.stemDialogue.name; }
   if (plan.music) { cfg.musicRel = plan.music.rel; cfg.musicName = plan.music.name; cfg.musicVol = plan.music.vol; }
   if (plan.amb) { cfg.ambRel = plan.amb.rel; cfg.ambName = plan.amb.name; cfg.ambVol = plan.amb.vol; cfg.ambOn = true; }
   if (Object.keys(plan.cues).length) cfg.cues = { ...(cfg.cues || {}), ...plan.cues };
@@ -3492,6 +3529,86 @@ function initTimeline() {
     const r = await window.api.exportText({ text: tlSubtitleListText(), name: `${proj.name}-字幕清单.md` });
     if (!r.canceled) toast('字幕清单已导出，逐句核对错别字后回时间线改字');
   };
+  // 五大痛点2：响度预检LUFS面板+归一增益（对白-16/音乐-27/底噪-30/音效峰值口径）
+  $('#tlLoudCheck').onclick = async () => {
+    if (!featOn('loudness')) { toast('「响度预检LUFS+归一」开关已关，先在设置打开'); return; }
+    const cfg = timelineCfg(), nodes = timelineNodes().filter(tlIncluded);
+    const items = nodes.map(n => ({ rel: n.rel, name: n.title, layer: '对白', target: -16 }));
+    if (cfg.musicRel) items.push({ rel: cfg.musicRel, name: cfg.musicName || '音乐', layer: '音乐', target: -27 });
+    if (cfg.ambRel) items.push({ rel: cfg.ambRel, name: cfg.ambName || '环境', layer: '底噪', target: -30 });
+    for (const x of (cfg.sfx || [])) if (x.rel && !items.some(i => i.rel === x.rel))
+      items.push({ rel: x.rel, name: x.name, layer: '音效', target: -20 });
+    if (!items.length) { toast('没有可测的段/轨道'); return; }
+    $('#tlLoudSummary').textContent = '测响度中（本机 ffmpeg 逐条测 LUFS）…';
+    try {
+      const res = await window.api.measureLoudness({ items });
+      cfg.normGains = cfg.normGains || {};
+      const rows = res.map(r => {
+        if (r.error || !isFinite(r.i)) return `${r.layer}「${r.name}」测不出：${r.error || ''}`;
+        const gain = Math.max(-12, Math.min(12, +(r.target - r.i).toFixed(1)));
+        cfg.normGains[r.rel] = gain;
+        const spread = r.layer === '对白' && Math.abs(r.i + 16) > 2 ? ' ⚠段间差>2LU' : '';
+        return `${r.layer}「${r.name}」${r.i.toFixed(1)} LUFS 峰值${r.tp.toFixed(1)}dBTP → 增益${gain >= 0 ? '+' : ''}${gain}dB${spread}`;
+      });
+      save();
+      $('#tlLoudSummary').textContent = `响度预检完成 ${res.filter(r => isFinite(r.i)).length}/${res.length} 条，归一增益已存，导出自动套用（对白-16/音乐低11LU/底噪-30）`;
+      $('#tlLoudRows').innerHTML = rows.map(esc).join('<br>');
+    } catch (err) { $('#tlLoudSummary').textContent = '响度预检失败：' + (err.message || err); }
+  };
+  // 五大痛点6：字幕强制对齐轻量版（实际语音活动段内按字数比例排cue）
+  $('#tlAlignSubs').onclick = async () => {
+    if (!featOn('forcedAlign')) { toast('「字幕强制对齐」开关已关，先在设置打开'); return; }
+    const nodes = timelineNodes().filter(tlIncluded);
+    let done = 0, low = [];
+    for (const n of nodes) {
+      const lines = rawSubsOf(n).flatMap(splitSubtitleText);
+      if (!lines.length) continue;
+      try {
+        const { dur, spans } = await window.api.alignSpeech({ rel: n.rel });
+        const D = tlDur(n) || dur;
+        const speech = spans.reduce((s, x) => s + x.end - x.start, 0);
+        const rate = D ? speech / D : 0;
+        n.alignRate = +rate.toFixed(2);
+        if (!spans.length || rate < 0.08) { low.push(n.title); continue; }
+        const weights = lines.map(s => Math.max(2, s.length));
+        const totalW = weights.reduce((a, b) => a + b, 0);
+        let pos = 0; const cues = [];
+        const atSpeech = (frac) => { // 语音时间轴比例→实际秒
+          let need = frac * speech;
+          for (const sp of spans) { const len = sp.end - sp.start;
+            if (need <= len) return sp.start + need; need -= len; }
+          return spans[spans.length - 1].end;
+        };
+        lines.forEach((text, i) => {
+          const s0 = atSpeech(pos / totalW); pos += weights[i];
+          const s1 = atSpeech(pos / totalW);
+          cues.push({ text, start: +Math.max(0, s0 - 0.2).toFixed(2),
+            end: +Math.min(D, Math.max(s0 + 0.3, s1 + 0.12)).toFixed(2) });
+        });
+        cues.forEach((c, i) => { if (cues[i + 1]) c.end = Math.min(c.end, +(cues[i + 1].start - 0.02).toFixed(2)); });
+        n.subtitleCues = cues; done++;
+        if (rate < 0.25) low.push(n.title + '(语音占比' + Math.round(rate * 100) + '%)');
+      } catch (err) { low.push(n.title + ':' + (err.message || err)); }
+    }
+    save(); renderTimeline(); tlOverlayTick();
+    toast(`字幕强制对齐完成 ${done} 段（按实际语音位置排cue）` +
+      (low.length ? `；⚠匹配率低/失败 ${low.join('、')}——可能是改词/漏说/串声，回落原排时请人工核` : ''), 12000);
+  };
+  $('#tlExportSrt').onclick = async () => {
+    const nodes = timelineNodes().filter(tlIncluded);
+    const fmt = (s) => { const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60),
+      ss = Math.floor(s % 60), ms = Math.round((s % 1) * 1000);
+      return `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(ss).padStart(2,'0')},${String(ms).padStart(3,'0')}`; };
+    let t = 0, idx = 1; const out = [];
+    for (const n of nodes) {
+      for (const c of subtitleCuesOf(n, tlDur(n)))
+        out.push(`${idx++}\n${fmt(t + c.start)} --> ${fmt(t + c.end)}\n${c.text}\n`);
+      t += tlDur(n);
+    }
+    if (!out.length) { toast('没有字幕cue可导'); return; }
+    const r = await window.api.exportText({ text: out.join('\n'), name: `${proj.name}-字幕.srt` });
+    if (!r.canceled) toast('SRT已导出到 ' + r.path + '（剪映可导入）');
+  };
   async function tlExportFinal(btn, label) {
     const cfg = timelineCfg();
     const nodes = timelineNodes().filter(tlIncluded);
@@ -3503,10 +3620,11 @@ function initTimeline() {
     btn.disabled = true; const old = btn.textContent; btn.textContent = '成片导出中…';
     try {
       let t = 0;
+      const gains = (featOn('loudness') && cfg.normGains) || {};
       const segs = nodes.map(n => {
         const cue = cueOf(n), d = tlDur(n);
         const s = { rel: n.rel, title: n.title, start: t, dur: d, mode: cue.mode,
-          vol: cue.vol != null ? cue.vol : DEFAULT_CUE_VOL,
+          vol: cue.vol != null ? cue.vol : DEFAULT_CUE_VOL, gainDb: gains[n.rel],
           subtitles: subsOf(n), subtitleCues: subtitleCuesOf(n, d), yellowCard: n.yellowCard || '' };
         t += d; return s;
       });
@@ -3516,10 +3634,14 @@ function initTimeline() {
         endSeconds: +cfg.endSeconds || 7, endLine1: cfg.endLine1 || '', endLine2: cfg.endLine2 || '',
         transition: tlTransition(), subStyle: subStyleOf(), segTransition: transOf(),
         ambRel: cfg.ambOn ? (cfg.ambRel || '') : '', ambVol: cfg.ambVol != null ? cfg.ambVol : 0.12,
+        loudnessOn: featOn('loudness'), sidechainDuck: featOn('sidechainDuck'),
+        loudnorm: featOn('loudnormExport'), segFade: featOn('loudnormExport'),
+        musicGainDb: gains[cfg.musicRel], ambGainDb: gains[cfg.ambRel],
+        stemDialogueRel: featOn('stemCue') ? (cfg.stemDialogueRel || '') : '',
         sfx: cfg.sfxOn === false ? [] : sfxList().map(x => ({ rel: x.rel, name: x.name, layer: x.layer,
           start: +sfxStartOf(x).toFixed(3), segIndex: x.nodeId ? nodes.findIndex(n => n.id === x.nodeId) : -1,
           dur: +x.dur || 0, vol: x.vol != null ? +x.vol : 0.5,
-          fadeIn: +x.fadeIn || 0, fadeOut: +x.fadeOut || 0, loop: !!x.loop })),
+          fadeIn: +x.fadeIn || 0, fadeOut: +x.fadeOut || 0, loop: !!x.loop, gainDb: gains[x.rel] })),
         // 自动规划音效：只传已挂文件的（待选文件/静默标记不进成片，确认框已明说条数）
         sfxVol: sfxMaster(),
         sfxCues: sfxOn() ? nodes.flatMap((n, segIndex) => ((cfg.sfxCues || {})[n.id] || [])
@@ -3527,7 +3649,9 @@ function initTimeline() {
           .map(c => ({ rel: c.rel, cat: c.cat, name: c.name, segIndex,
             at: segs[segIndex].start + (+c.at || 0), vol: +c.vol || 0 }))) : [],
       });
-      if (!r.canceled) toast(label + '已导出到 ' + r.path);
+      if (!r.canceled) toast(label + '已导出到 ' + r.path + (r.loudness
+        ? `｜响度 ${r.loudness.before.i.toFixed(1)}→${r.loudness.after ? r.loudness.after.i.toFixed(1) : '?'} LUFS（目标-15，峰值${r.loudness.after ? r.loudness.after.tp.toFixed(1) : '?'}dBTP）`
+        : r.loudnessError ? '｜loudnorm失败已交付未归一版：' + r.loudnessError : ''), 12000);
     } catch (err) {
       toast('导出失败：' + (err.message || err), 9000);
     } finally { btn.disabled = false; btn.textContent = old; }

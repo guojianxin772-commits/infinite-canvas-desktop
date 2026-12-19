@@ -204,6 +204,14 @@
       <label>黄字字号 <input id="tlYellowSize" type="range" min="28" max="72" value="46"></label><span id="tlYellowSizeVal">46</span>
       <button id="tlSubCheck">字幕清单核对</button>
     </div>
+    <div id="tlLoudBar">
+      <span class="tlMusicTitle">📊 响度/对齐</span>
+      <button id="tlLoudCheck" title="测每段对白/音乐/环境/音效的LUFS与峰值，自动算归一增益(对白-16/音乐低11LU/底噪-30)，导出时套用">响度预检+归一</button>
+      <button id="tlAlignSubs" title="按每段实际音频的语音活动把台词cue对齐到真实说话位置，匹配率低标黄">字幕强制对齐</button>
+      <button id="tlExportSrt">导出SRT</button>
+      <span id="tlLoudSummary" class="histTip">还没测响度：点「响度预检+归一」，导出自动套增益</span>
+      <div id="tlLoudRows" class="histTip"></div>
+    </div>
     <div id="tlTransBar">
       <span class="tlMusicTitle">🎬 转场</span>
       <label>段间 <select id="tlTransition"><option value="cut">硬切</option><option value="fade">叠化</option><option value="fadewhite">闪白</option><option value="zoomin">推镜</option></select></label>
@@ -408,6 +416,12 @@
       <label><input type="checkbox" class="featSwitch" data-feat="taskPanel" checked> 正在生成任务面板</label>
       <label><input type="checkbox" class="featSwitch" data-feat="localSubtitle" checked> 本地去字幕</label>
       <label><input type="checkbox" class="featSwitch" data-feat="soundDesign" checked> 声音设计/自动配音效</label>
+      <label><input type="checkbox" class="featSwitch" data-feat="quoteAudit" checked> 预检引号审计+旁白大脸警告</label>
+      <label><input type="checkbox" class="featSwitch" data-feat="loudness" checked> 响度预检LUFS+归一</label>
+      <label><input type="checkbox" class="featSwitch" data-feat="sidechainDuck" checked> 音乐侧链ducking+EQ挖槽(导出)</label>
+      <label><input type="checkbox" class="featSwitch" data-feat="loudnormExport" checked> 导出loudnorm两遍-15LUFS+报告</label>
+      <label><input type="checkbox" class="featSwitch" data-feat="stemCue" checked> 声音包stem+cue段锚定</label>
+      <label><input type="checkbox" class="featSwitch" data-feat="forcedAlign" checked> 字幕强制对齐(轻量)</label>
     </div>
     <label>下载自动编号（每个故事独立计数，文件名「故事名-节点名-编号」）</label>
     <div id="dlCounterList"></div>
