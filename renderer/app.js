@@ -350,10 +350,8 @@ async function nodeEl(n) {
     <div class="ntitle"><span>${{ text: 'T', image: '▦', video: '▶', audio: '∿' }[n.kind]}</span>
       <span class="t" title="双击改名">${esc(n.title)}</span>
       ${['video','image','audio'].includes(n.kind) && (n.history || []).length ? `<button class="hist" title="生成历史：抽卡对比">历史 ${n.history.length}版</button>` : ''}
-      ${n.kind === 'video' && n.rel && featOn('localSubtitle') ? '<button class="subBtn" title="本机 ffmpeg 去字幕：裁切/模糊涂抹/黑条，不连 AutoDL">本地去字幕</button>' : ''}
-      ${n.kind === 'video' && n.rel && featOn('tailFrame') ? '<button class="tailBtn" title="截本段尾帧，挂到下一段作图1首帧参考（串镜）">截尾帧→下一段</button>' : ''}
       ${n.rel ? '<button class="dl">下载</button>' : ''}
-      <button class="del">删除</button></div>
+      <button class="moreBtn" title="更多：本地去字幕 / 截尾帧→下一段 / 删除">更多 ⋯</button></div>
     <div class="card">${inner}${n.status ? `<div class="status">${esc(n.status)}</div>` : ''}</div>
     <div class="port in">+</div><div class="port out">+</div>`;
   // 拖动：整个节点都能拖（标题+卡片主体），只有输入框/按钮/端口/播放控件区不拖
@@ -391,13 +389,18 @@ async function nodeEl(n) {
     const name = await askText('节点名称', n.title);
     if (name) { n.title = name; save(); render(); }
   });
-  el.querySelector('.del').addEventListener('click', () => deleteNode(n.id));
   const histBtn = el.querySelector('.hist');
   if (histBtn) histBtn.addEventListener('click', () => openHistory(n.id));
-  const subBtn = el.querySelector('.subBtn');
-  if (subBtn) subBtn.addEventListener('click', () => openSubtitlePanel(n));
-  const tailBtn = el.querySelector('.tailBtn');
-  if (tailBtn) tailBtn.addEventListener('click', () => tailFrameToNext(n));
+  // 次要操作收进「更多」菜单，标题条只留历史/下载，按钮横排不折行
+  el.querySelector('.moreBtn').addEventListener('click', (e) => {
+    showMenu(e.clientX, e.clientY, [
+      ...(n.kind === 'video' && n.rel && featOn('localSubtitle')
+        ? [{ label: '本地去字幕（不连 AutoDL）', fn: () => openSubtitlePanel(n) }] : []),
+      ...(n.kind === 'video' && n.rel && featOn('tailFrame')
+        ? [{ label: '截尾帧→下一段（串镜）', fn: () => tailFrameToNext(n) }] : []),
+      { label: '删除节点', fn: () => deleteNode(n.id) },
+    ]);
+  });
   const recoverBtn = el.querySelector('.recoverBtn');
   if (recoverBtn) recoverBtn.addEventListener('click', () => { select(n.id); doRequery(); });
   const dl = el.querySelector('.dl');

@@ -318,3 +318,86 @@ select,input,textarea{background:#1a1a1a;color:#f2f2f2;border:1px solid #333;bor
 .subCtl{display:flex;flex-wrap:wrap;gap:16px;align-items:center}
 .subCtl.hidden{display:none}
 .subCtl input[type=range]{width:130px;vertical-align:middle}
+
+/* ===== v1.24.0 方案1 深色专业影视风：近黑底 + 琥珀强调（只换皮，功能不动） ===== */
+:root{--bg:#0b0c0e;--bg2:#111317;--panel:#16181d;--panel2:#1c1f26;--line:#262a33;--line2:#333945;--txt:#ece9e2;--mut:#9aa0ab;--dim:#6b7280;--amber:#e8a020;--amber2:#f5b83d;--amber-dim:rgba(232,160,32,.14)}
+body{background:var(--bg);color:var(--txt)}
+button{background:var(--panel2);color:var(--txt);border:1px solid var(--line2);border-radius:7px;padding:5px 11px;white-space:nowrap;flex:none;transition:background .15s,border-color .15s}
+button:hover{background:#242833;border-color:#454d5e}
+button.primary,#genBtn{background:linear-gradient(180deg,var(--amber2),var(--amber));color:#1a1206;border:none;font-weight:700}
+button.primary:hover,#genBtn:hover{filter:brightness(1.08)}
+select,input,textarea{background:var(--bg2);color:var(--txt);border:1px solid var(--line2);border-radius:7px}
+select:focus,input:focus,textarea:focus{outline:none;border-color:var(--amber)}
+/* 顶栏 */
+#topbar{height:50px;background:linear-gradient(180deg,#15171c,#101216);border-bottom:1px solid var(--line);gap:6px;padding:0 12px;overflow-x:auto;scrollbar-width:none}
+#topbar::-webkit-scrollbar{display:none}
+#topbar button{font-size:12.5px;padding:5px 10px}
+.logo{font-size:15px;letter-spacing:.5px;color:var(--txt);white-space:nowrap}
+.logo::before{content:"◆ ";color:var(--amber)}
+#balanceLabel,#versionLabel{color:var(--mut);font-size:12px;white-space:nowrap}
+#machineBox{background:var(--bg2);border-color:var(--line2)}
+/* 左侧节点工具条 */
+#toolbar{background:rgba(22,24,29,.94);border:1px solid var(--line);border-radius:14px;padding:8px 6px;box-shadow:0 10px 30px rgba(0,0,0,.55)}
+#toolbar button{color:var(--mut);border-radius:9px}
+#toolbar button span{color:var(--dim)}
+#toolbar button:hover{background:var(--amber-dim);color:var(--amber2)}
+#toolbar button:hover span{color:var(--amber2)}
+/* 画布 */
+#canvasWrap{inset:50px 0 0 0;background:radial-gradient(1200px 700px at 60% 30%,#12141a 0%,var(--bg) 70%);background-image:radial-gradient(#23262f 1px,transparent 1px);background-size:26px 26px}
+#hint{color:#4b515c}
+#zoomCtl{background:rgba(22,24,29,.94);border:1px solid var(--line);color:var(--mut)}
+/* 连线：琥珀流光 */
+#edges .edge-glow{stroke:rgba(232,160,32,.14)}
+#edges .edge-flow{stroke:#8a6a33}
+#edges g.sel .edge-glow{stroke:rgba(232,160,32,.4)}
+#edges g.sel .edge-flow{stroke:var(--amber);filter:drop-shadow(0 0 4px rgba(232,160,32,.8))}
+#edges g.gen .edge-glow{stroke:rgba(245,184,61,.5)}
+#edges g.gen .edge-flow{stroke:var(--amber2);filter:drop-shadow(0 0 6px rgba(245,184,61,.9))}
+#edges path.temp{stroke:var(--amber);filter:drop-shadow(0 0 4px rgba(232,160,32,.8))}
+#selBox{border-color:var(--amber);background:rgba(232,160,32,.1)}
+/* 节点：标题条横排不折行，次要操作进「更多」 */
+.node .ntitle{background:rgba(22,24,29,.92);border:1px solid var(--line);border-bottom:none;border-radius:10px 10px 0 0;padding:5px 8px;margin-bottom:0;color:var(--mut);flex-wrap:nowrap;overflow:hidden}
+.node .ntitle .t{color:var(--txt);font-size:12.5px;min-width:0}
+.node .ntitle button{flex:none;white-space:nowrap;padding:2px 9px;font-size:11.5px;border-radius:6px;background:var(--panel2)}
+.node .ntitle button.hist{color:var(--amber2);border-color:#5a4318}
+.node .card{background:var(--panel);border:1px solid var(--line);border-radius:0 0 10px 10px;box-shadow:0 8px 24px rgba(0,0,0,.45)}
+.node.sel .card{outline:none;border-color:var(--amber);box-shadow:0 0 0 1px var(--amber),0 0 22px rgba(232,160,32,.35)}
+.node.sel .ntitle{border-color:var(--amber)}
+.node textarea{background:var(--panel);border-radius:0 0 10px 10px}
+.node .empty{color:var(--dim)}
+.node .empty .recoverBtn{border-color:#5a4318;background:var(--amber-dim);color:var(--amber2);white-space:nowrap}
+.node .empty .recoverBtn:hover{background:rgba(232,160,32,.24);border-color:var(--amber)}
+.port{background:var(--panel2);border-color:#4a5160}
+.port:hover{border-color:var(--amber);color:var(--amber2)}
+.audioPlayer .aPlay{background:var(--amber);color:#1a1206;border:none;font-weight:700}
+.audioPlayer .aSeek{accent-color:var(--amber)}
+.audioPlayer .aTime{color:var(--mut)}
+/* 生成面板 / 各弹窗面板统一 */
+#generator,#menu,#taskPanel{background:rgba(22,24,29,.97);border:1px solid var(--line2);box-shadow:0 16px 48px rgba(0,0,0,.65)}
+#settings .panel,#askBox .panel,#historyPanel .panel,#batchPanel .panel,#subjectsPanel .panel,#ledgerPanel .panel,#timelinePanel .panel,#scriptPanel .panel,#gatePanel .panel,#reviewPanel .panel,#subtitlePanel .panel{background:var(--panel);border:1px solid var(--line2)}
+#menu button{white-space:nowrap}
+#menu button:hover{background:var(--amber-dim);color:var(--amber2)}
+.ref,.batchRow,.subjCard,.ledgerCard,.ledgerRow,.tlRow,.tlEditRow,.gateRow,.reviewRow,.skillCard,.stageChip,.skillBoundary,.histCard,#histCompare{background:var(--bg2);border-color:var(--line)}
+.ref .badge,.curBadge{background:var(--amber);color:#1a1206}
+#genCost,#batchTotal,.ledgerCard .big,.ledgerRow .amt,.skillBoundary b{color:var(--amber2)}
+#toast{background:var(--panel2);border-color:#5a4318;color:var(--txt)}
+/* 时间线 */
+.tlRow.playing{border-color:var(--amber);box-shadow:0 0 0 1px var(--amber)}
+#tlMusicBar,#tlSubBar,#tlTransBar,#tlAmbBar,#tlPubBar,#tlCoverBar{background:var(--bg2);border-color:#4a3d1e}
+.tlMusicTitle,.tlRow .tCueLab{color:var(--amber2)}
+.tlEditRow .tLab{color:var(--amber2)}
+.coverCand.sel canvas{border-color:var(--amber)}
+.coverCand.sel{color:var(--amber2)}
+.histCard.cur{border-color:var(--amber);box-shadow:0 0 0 1px var(--amber)}
+.batchRow.running{border-color:var(--amber)}
+.gateRow:hover{border-color:var(--amber)}
+/* 任务面板 */
+.taskRow{border-color:var(--line)}
+.taskRow.running{border-color:#8a5f10}
+.taskBar{background:var(--line)}
+.taskBar i{background:linear-gradient(90deg,var(--amber),var(--amber2))}
+/* 滚动条 */
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:#2c303a;border-radius:5px;border:2px solid var(--bg)}
+::-webkit-scrollbar-thumb:hover{background:#3d434f}
+::-webkit-scrollbar-track{background:transparent}
