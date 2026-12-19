@@ -1,31 +1,31 @@
 {
-  "version": "1.25.2",
-  "commit": "978a9b6cf84d61f9b2648934020c08e66e81e215",
-  "notes": "修刷新转圈：节点内容没变时复用原DOM，video不重置src、不重载，已生成片子刷新/生成进度更新时不再转黑圈，播放进度和首帧保留；状态/位置原地更新。只改渲染层，不动主进程。升级后完全退出画布再打开确认1.25.2，只验一件事：生成一段时看上面已生成的片子还转不转圈。",
+  "version": "1.26.0",
+  "commit": "c8529ad9b71a8632930b255702be477dc35b096a",
+  "notes": "混合配音：时间线新增音效轨（多条音效定位到秒/挂到某一镜/层级预设：底噪12%循环、动作60%、情绪45%、近场35%，可调音量时长淡入淡出循环，标尺圆点拖改秒数）；声音包zip直接拖进时间线或画布自动识别清单，音乐/环境/音效自动上轨按秒定位不用手动摆；拼播预览与导出混音都带音效。本版动主进程，升级后完全退出画布（托盘也退出）再打开确认1.26.0，只验一件事：把声音包zip拖进时间线，看音乐/环境/音效是否自动上轨。",
   "files": [
     {
       "path": "main.js",
-      "sha256": "56a509599c5dc42f9d6652c5252445304acf0f3242430831f1ea2fc9246a6284"
+      "sha256": "33c9ce1e7f29da7d4b36caff16d6f6a7a209cfc6c4c70f4fe8008ddf8f357697"
     },
     {
       "path": "preload.js",
-      "sha256": "c28fe1bb698b9aeb82a51c9218edc910bc254279ae11a2ef9daf15f6a0a6ac81"
+      "sha256": "0ec307c3289405888dba1e6162161b6ef1ca6b085cad14895e281c50af2bc608"
     },
     {
       "path": "package.json",
-      "sha256": "8ec4b6871601462019eb6edaacdd274fe17bdf9d2484253a80bdf09ccaa327fe"
+      "sha256": "0440d518e83fe350af9f042d38dc0938b07664d08d5da5452e3927a55d73f019"
     },
     {
       "path": "renderer/index.html",
-      "sha256": "fe5afc66d288ef61b396ff2163765f26f738c956d14dcb25236a6faab1165a1a"
+      "sha256": "1e1ba129be69b218b11a4b58a83d0c570b0480d23f9f7f31d3b3593fe9fe7c8f"
     },
     {
       "path": "renderer/style.css",
-      "sha256": "63dfbf4f463a8abde90ab82ef254a382e391c00d869fba61e9497ea3cbf28bae"
+      "sha256": "fd0a6e9a7929fe38116b22336c07d66a76603598090b1b165917489aadd49184"
     },
     {
       "path": "renderer/app.js",
-      "sha256": "ac14f7527636c5f08da912c70fc78feb6c52043498e99073e927d47d82ab4ff3"
+      "sha256": "a1c934296897b5b66a5bdbc07ba6f08ad0f0afb31327fb61d99f0752ac12a868"
     }
   ]
 }
