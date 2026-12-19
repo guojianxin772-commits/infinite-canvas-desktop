@@ -1,7 +1,7 @@
 {
-  "version": "1.26.2",
-  "commit": "5c55abaaa863e9f55002cdb4ab27c6a794e50af1",
-  "notes": "字幕cue解析修复：字幕解析新增认 (Sx) says:\"台词\" 格式（#179台词此前只认<d>标签，导致cue全空、时间线预览无字幕），暂停时也显示当前句，空cue行明说原因并带「一键从提示词生成」按钮。升级后完全退出画布（托盘也退出）再打开确认1.26.2，只验一件事：打开时间线预览G20看字幕出没出。",
+  "version": "1.26.3",
+  "commit": "f3097049aa36f660bc35e7d68fd1847f54d0cb52",
+  "notes": "节点排版改分列：导入全套包/剧本流水线分镜每列最多12段，超过横向换列（30镜=3列），素材跟随对应段、列间留连线空间；工具菜单新增「重新排版」对已有画布生效，只动坐标不丢节点连线，Ctrl+Z可撤销。未动主进程。升级后完全退出画布（托盘也退出）再打开确认1.26.3，只验一件事：点工具→重新排版，看30镜是否分3列。",
   "files": [
     {
       "path": "main.js",
@@ -13,11 +13,11 @@
     },
     {
       "path": "package.json",
-      "sha256": "18d03e0da252b55f6fce0a548a38a3ddf984fe986ad8f53488b8a7defeaa415b"
+      "sha256": "2b07ba5fae311006833752ffa6bf432b60067a796dcb8ce118838c3b7e70d740"
     },
     {
       "path": "renderer/index.html",
-      "sha256": "749324ffaf39db1d2af9e84257e32d1e30a35c66e2ddeab33de2edf9e173d1dc"
+      "sha256": "f212b49bc3f2534f6118757868f28e3f5b3408063a1e988352fa5fc4aca53a8a"
     },
     {
       "path": "renderer/style.css",
@@ -25,7 +25,7 @@
     },
     {
       "path": "renderer/app.js",
-      "sha256": "9f898b5d9e0f413815fcc80ce88e119832da1fe95d4d1dad3d4eabfb29bcb174"
+      "sha256": "bc84c70bd347b2389264e40ae50a5364c31ca31c7e425bedd839ccb2888cb14d"
     }
   ]
 }
