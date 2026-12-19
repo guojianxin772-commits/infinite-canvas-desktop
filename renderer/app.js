@@ -282,25 +282,55 @@ function relRefCount(rel) {
 }
 
 let renderSeq = 0;
+// 节点内容签名：这些字段不变就复用已有 DOM（含 video/audio/img 元素本身），
+// 只原地更新位置/选中/状态。旧版每次 render 全量销毁重建，生成进度刷新时
+// 已生成的片子节点 video 被重建、重新加载元数据，跟着转黑圈（2026-12-19 SEV 报）。
+// status/x/y/选中不进签名——它们原地更新，不值得重建媒体元素。
+function nodeSig(n) {
+  return JSON.stringify([n.kind, n.rel || '', n.title || '', (n.history || []).length,
+    n.pipe || '', n.kind === 'text' ? (n.body || '') : '', !!n.generating, n.pendingTaskId || '',
+    n.pipeData?.handoffDone || null]);
+}
+function updateNodeInPlace(el, n) {
+  el.className = 'node' + (selIds.has(n.id) ? ' sel' : '') + (n.pipe ? ' pipe pipe-' + n.pipe : '');
+  el.style.left = n.x + 'px'; el.style.top = n.y + 'px';
+  const card = el.querySelector('.card');
+  let st = card?.querySelector(':scope > .status');
+  if (n.status) {
+    if (!st && card) { st = document.createElement('div'); st.className = 'status'; card.appendChild(st); }
+    if (st && st.textContent !== n.status) st.textContent = n.status;
+  } else if (st) st.remove();
+}
 async function render() {
-  // 原子渲染：先离线建好全部节点 DOM 再一次性替换。旧版边 await 边 append，
-  // 两次 render 并发（拖动/状态刷新/素材加载）会交错 append 出同 id 重复节点，
-  // 看起来像拖动复制了一个。序号守卫：过期渲染直接丢弃。
+  // 键控复用渲染：内容签名未变的节点复用原 DOM（video 不重置 src、不重载、
+  // 播放进度/已加载首帧都保留），只有新节点/内容变的节点才新建；
+  // 顺序没变时不移动任何元素（移动 video 也可能触发重载）。序号守卫防并发交错。
   const seq = ++renderSeq;
   const sel = $('#projectSel');
   sel.innerHTML = data.projects.map(p => `<option value="${p.id}" ${p.id === proj.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
   view = proj.view || view;
   applyView();
-  const frag = document.createDocumentFragment();
+  const wrap = $('#nodes');
+  const existing = new Map([...wrap.children].map(el => [el.dataset.id, el]));
+  const desired = [];
   for (const n of proj.nodes) {
-    const el = await nodeEl(n);
-    if (seq !== renderSeq) return; // 已有更新的渲染，丢弃本次
-    frag.appendChild(el);
+    const old = existing.get(n.id);
+    let el;
+    if (old && old._nodeRef === n && old._sig === nodeSig(n)) {
+      el = old; updateNodeInPlace(el, n);
+    } else {
+      el = await nodeEl(n);
+      if (seq !== renderSeq) return; // 已有更新的渲染，丢弃本次
+      el._nodeRef = n; el._sig = nodeSig(n);
+    }
+    desired.push(el);
   }
   if (seq !== renderSeq) return;
-  const wrap = $('#nodes');
-  wrap.innerHTML = '';
-  wrap.appendChild(frag);
+  const keep = new Set(desired);
+  for (const el of [...wrap.children]) if (!keep.has(el)) el.remove();
+  desired.forEach((el, i) => {
+    if (wrap.children[i] !== el) wrap.insertBefore(el, wrap.children[i] || null);
+  });
   renderEdges();
   renderGenerator();
 }
@@ -343,7 +373,7 @@ async function nodeEl(n) {
     (n.pipe === 'character' ? '<div class="pipeOps"><button class="pipeBind">绑主体库/建定版板占位</button></div>' : '') +
     (n.pipe === 'scene' ? '<div class="pipeOps"><button class="pipeMaster">建母版占位</button></div>' : '');
   else if (n.rel && n.kind === 'image') inner = `<img src="${await assetUrl(n.rel)}" draggable="false">`;
-  else if (n.rel && n.kind === 'video') inner = `<video src="${await assetUrl(n.rel)}" controls preload="metadata" draggable="false"></video>`;
+  else if (n.rel && n.kind === 'video') inner = `<video src="${await assetUrl(n.rel)}#t=0.1" controls preload="metadata" playsinline draggable="false"></video>`;
   // 音频用自定义播放条：原生 controls 占满整卡且拖动会触发浏览器原生拖放（拖出副本），
   // 自定义后只有播放钮/进度条是控件区，卡身其余位置都能拖节点。
   else if (n.rel && n.kind === 'audio') inner = `<div class="audioPlayer"><button class="aPlay" title="播放/暂停">▶</button><input class="aSeek" type="range" min="0" max="1000" value="0" title="进度"><span class="aTime">0:00 / 0:00</span><audio src="${await assetUrl(n.rel)}" preload="metadata" draggable="false"></audio></div>`;
