@@ -101,8 +101,8 @@ async function zzaiFetch(p, opts = {}, timeoutMs = 90000, retries = 0, onRetry =
 }
 async function downloadClip(url, onRetry = null) {
   let lastErr = null;
-  for (let attempt = 0; attempt <= 2; attempt++) {
-    if (attempt > 0) { if (onRetry) onRetry(attempt); await sleep(attempt === 1 ? 2000 : 5000); }
+  for (let attempt = 0; attempt <= 5; attempt++) {
+    if (attempt > 0) { if (onRetry) onRetry(attempt); await sleep(Math.min(30000, 2000 * attempt * attempt)); }
     try {
       const r = await doFetch(url);
       if (!r.ok) throw new Error('成片下载失败 HTTP ' + r.status);
@@ -112,6 +112,20 @@ async function downloadClip(url, onRetry = null) {
   throw lastErr;
 }
 
+// 真真成功响应直链字段不止一种：文戏实测在 content.video_url（2026-12-19 G02
+// 任务成功却因只读 result_url/metadata.url/url 报「没返回直链」、节点空占位）。
+// 全部候选字段统一提取，生成/重查/云端去字幕共用，防字段再变漏读。
+function extractVideoUrl(d, q) {
+  const cands = [d, q, d?.data, q?.data];
+  for (const o of cands) {
+    if (!o || typeof o !== 'object') continue;
+    const u = o.result_url || o.content?.video_url || o.metadata?.url || o.url ||
+      o.result?.video_url || o.result?.url || o.output?.video_url || o.output?.url ||
+      o.video_url || o.data?.content?.video_url;
+    if (u && typeof u === 'string') return u;
+  }
+  return null;
+}
 async function uploadFile(absPath, label) {
   let buf = fs.readFileSync(absPath);
   let name = path.basename(absPath);
@@ -649,7 +663,7 @@ ipcMain.handle('subtitle:cloud', async (e, { rel, projectId, title, nodeId, clou
     const d = q.data || q;
     const status = String(d.status || '').toUpperCase();
     if (['SUCCESS', 'COMPLETED', 'SUCCEEDED'].includes(status)) {
-      const url = d.result_url || d.metadata?.url || d.url || d.content?.video_url || d.data?.content?.video_url;
+      const url = extractVideoUrl(d, q);
       if (!url) throw new Error('云端去字幕完成但没返回成片直链：' + JSON.stringify(d).slice(0, 300));
       send('下载去字幕成片…');
       const buf = await downloadClip(url, () => send('下载抖动，正在重试…'));
@@ -950,17 +964,30 @@ ipcMain.handle('zzai:generate', async (e, job) => {
   if (!taskId) throw new Error('提交后没拿到任务号：' + JSON.stringify(sub).slice(0, 300));
   send(`已提交，任务号 ${taskId}，生成中…`);
   const startedAt = Date.now();
-  const deadline = startedAt + 15 * 60 * 1000;
+  const deadline = startedAt + 45 * 60 * 1000;
+  let pollFails = 0;
   while (Date.now() < deadline) {
     await new Promise(r => setTimeout(r, 5000));
-    const q = await zzaiFetch('/v1/video/generations/' + encodeURIComponent(taskId), {}, 60000, 2);
+    let q;
+    try {
+      q = await zzaiFetch('/v1/video/generations/' + encodeURIComponent(taskId), {}, 60000, 2);
+      pollFails = 0;
+    } catch (e) {
+      // 轮询断线不等于任务失败：任务号已存节点，继续重查到终态/45分钟，
+      // 绝不因一次网络抖动把已提交任务报失败让用户重复提交扣费。
+      pollFails++;
+      send(`生成中… 查询断线，正在自动重查（第${pollFails}次，任务号 ${taskId}）`);
+      continue;
+    }
     const d = q.data || q;
     const status = String(d.status || '').toUpperCase();
     if (status === 'SUCCESS' || status === 'COMPLETED' || status === 'SUCCEEDED') {
-      const url = d.result_url || d.metadata?.url || d.url;
-      if (!url) throw new Error('任务完成但没返回成片直链：' + JSON.stringify(d).slice(0, 300));
+      const url = extractVideoUrl(d, q);
+      if (!url) throw new Error('任务完成但没返回成片直链（任务号 ' + taskId + '，可点「重新查询」再查）：' + JSON.stringify(d).slice(0, 300));
       send('下载成片…');
-      const buf = await downloadClip(url, () => send('下载抖动，正在重试…'));
+      let buf;
+      try { buf = await downloadClip(url, () => send('下载抖动，正在重试…')); }
+      catch (e) { throw new Error(e.message + '（任务号 ' + taskId + '）'); }
       const dir = path.join(assetsDir(), job.projectId);
       fs.mkdirSync(dir, { recursive: true });
       const name = job.nodeId + '-output-' + Date.now() + '.mp4';
@@ -970,36 +997,57 @@ ipcMain.handle('zzai:generate', async (e, job) => {
     }
     if (status === 'FAILED' || status === 'FAILURE' || status === 'ERROR') {
       const msg = d.error?.message || d.fail_reason || d.message || JSON.stringify(d).slice(0, 500);
-      throw new Error('ZZAI 生成失败：' + msg);
+      throw new Error('ZZAI 生成失败（任务号 ' + taskId + '）：' + msg);
     }
     const el = Math.floor((Date.now() - startedAt) / 1000);
-    // 真真若返回真实进度字段才显示百分比，没有就不编
     const rawPct = d.progress ?? d.percent ?? d.percentage ?? d.metadata?.progress;
     const pct = typeof rawPct === 'number' && rawPct >= 0 ? Math.min(100, Math.round(rawPct <= 1 ? rawPct * 100 : rawPct)) : null;
     send(`生成中… 已用 ${Math.floor(el / 60)}分${String(el % 60).padStart(2, '0')}秒${pct != null ? ' · 进度 ' + pct + '%' : ''}${status && status !== 'IN_PROGRESS' ? ' · 状态 ' + status : ''}`);
   }
-  const err = new Error('生成超过 15 分钟未完成（任务号 ' + taskId + '），可点「重新查询」再查一次。'); err.taskId = taskId; throw err;
+  const err = new Error('生成超过 45 分钟未完成（任务号 ' + taskId + '），可点「重新查询」再查一次。'); err.taskId = taskId; throw err;
 });
 
-// 重新查询超时任务：查一次状态，成功则下载回填
-ipcMain.handle('zzai:requery', async (_e, job) => {
-  const q = await zzaiFetch('/v1/video/generations/' + encodeURIComponent(job.taskId), {}, 60000, 2);
-  const d = q.data || q;
-  const status = String(d.status || '').toUpperCase();
-  if (status === 'SUCCESS' || status === 'COMPLETED' || status === 'SUCCEEDED') {
-    const url = d.result_url || d.metadata?.url || d.url;
-    if (!url) throw new Error('任务完成但没返回成片直链');
-    const buf = await downloadClip(url);
-    const dir = path.join(assetsDir(), job.projectId);
-    fs.mkdirSync(dir, { recursive: true });
-    const name = job.nodeId + '-output-' + Date.now() + '.mp4';
-    fs.writeFileSync(path.join(dir, name), buf);
-    return { done: true, taskId: job.taskId, rel: path.join(job.projectId, name), usage: d.usage || q.usage || null };
+// 重新查询任务：持续轮询到终态（45分钟），成功自动下载回填；
+// 断线自动重查，只有真真明确 FAILED 才报失败。
+ipcMain.handle('zzai:requery', async (e, job) => {
+  const send = (msg) => { try { e.sender.send('gen:progress', { nodeId: job.nodeId, msg }); } catch {} };
+  const startedAt = Date.now();
+  const deadline = startedAt + 45 * 60 * 1000;
+  let pollFails = 0;
+  while (Date.now() < deadline) {
+    let q;
+    try {
+      q = await zzaiFetch('/v1/video/generations/' + encodeURIComponent(job.taskId), {}, 60000, 2);
+      pollFails = 0;
+    } catch (err) {
+      pollFails++;
+      send(`重新查询断线，正在自动重查（第${pollFails}次，任务号 ${job.taskId}）`);
+      await new Promise(r => setTimeout(r, 5000));
+      continue;
+    }
+    const d = q.data || q;
+    const status = String(d.status || '').toUpperCase();
+    if (status === 'SUCCESS' || status === 'COMPLETED' || status === 'SUCCEEDED') {
+      const url = extractVideoUrl(d, q);
+      if (!url) throw new Error('任务完成但没返回成片直链（任务号 ' + job.taskId + '，可点「重新查询」再查）');
+      send('下载成片…');
+      let buf;
+      try { buf = await downloadClip(url, () => send('下载抖动，正在重试…')); }
+      catch (err) { throw new Error(err.message + '（任务号 ' + job.taskId + '）'); }
+      const dir = path.join(assetsDir(), job.projectId);
+      fs.mkdirSync(dir, { recursive: true });
+      const name = job.nodeId + '-output-' + Date.now() + '.mp4';
+      fs.writeFileSync(path.join(dir, name), buf);
+      return { done: true, taskId: job.taskId, rel: path.join(job.projectId, name), usage: d.usage || q.usage || null };
+    }
+    if (status === 'FAILED' || status === 'FAILURE' || status === 'ERROR') {
+      throw new Error('ZZAI 生成失败（任务号 ' + job.taskId + '）：' + (d.error?.message || d.fail_reason || d.message || status));
+    }
+    const el = Math.floor((Date.now() - startedAt) / 1000);
+    send(`任务还在生成中… 已查 ${Math.floor(el / 60)}分${String(el % 60).padStart(2, '0')}秒（任务号 ${job.taskId}）`);
+    await new Promise(r => setTimeout(r, 5000));
   }
-  if (status === 'FAILED' || status === 'FAILURE' || status === 'ERROR') {
-    throw new Error('ZZAI 生成失败：' + (d.error?.message || d.fail_reason || d.message || status));
-  }
-  return { done: false, status: d.status || 'IN_PROGRESS' };
+  throw new Error('重新查询超过 45 分钟未完成（任务号 ' + job.taskId + '），可点「重新查询」再查一次。');
 });
 
 // ================= AutoDL 纯算力机器 H3 通道 =================

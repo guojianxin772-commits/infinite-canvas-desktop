@@ -1167,7 +1167,10 @@ async function generateNode(n, opts = {}) {
     n.status = '';
     taskFinish(n, false, '失败：' + (e.message || e));
     const mTask = /任务号\s*([A-Za-z0-9_-]+)/.exec(e.message || '');
-    if (mTask && /分钟未完成|超时/.test(e.message)) { n.pendingTaskId = mTask[1]; n.pendingModel = n.model; }
+    // 任务号只要出现就存节点：直链漏读/下载断/轮询断都靠它重新查询回填，
+    // 不许只在超时才存（2026-12-19 G02成功未回填且无重查入口）。真失败才清。
+    if (mTask && !/生成失败/.test(e.message || '')) { n.pendingTaskId = mTask[1]; n.pendingModel = n.model; }
+    if (mTask && /生成失败/.test(e.message || '')) { n.pendingTaskId = ''; }
     recordLedger(n, 'failed', null, mTask ? mTask[1] : '', e.message);
     throw e;
   } finally {
@@ -1221,6 +1224,8 @@ window.api.onProgress(({ nodeId, msg }) => {
     renderTasks();
   }
   const n = nodeById(nodeId);
+  const mTaskP = /任务号\s*([A-Za-z0-9_-]+)/.exec(msg || '');
+  if (n && mTaskP && n.pendingTaskId !== mTaskP[1]) { n.pendingTaskId = mTaskP[1]; n.pendingModel = n.model; save(); }
   if (n && n.generating) { n.status = msg; if (nodeById(selId) === n) { $('#genStatus').textContent = msg; const s = $('#genImgStatus'); if (s) s.textContent = msg; const s2 = $('#genAudioStatus'); if (s2) s2.textContent = msg; } if (histNodeId === nodeId) $('#histTitle').textContent = `生成历史 · ${n.title}（共 ${n.history.length} 版）· ${msg}`; render(); }
 });
 
