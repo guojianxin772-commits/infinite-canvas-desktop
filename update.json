@@ -1,7 +1,7 @@
 {
-  "version": "1.27.2",
-  "commit": "e89ad4b9b3aab86325c1e68718a9cbd7459aaf98",
-  "notes": "黄字自动排版：长黄字按标点自动断成最多两排、字号自适应缩小保证不出画，预览与导出同一排版。升级后完全退出画布（托盘也退出）再打开确认1.27.2，验时间线长黄字分两排。Windows真机未验。",
+  "version": "1.27.3",
+  "commit": "9cf1e9d81097f46e260dfce313e293353bf9bc40",
+  "notes": "修背景黑点盖图：点阵层压回画布背景、节点层在上，白底定版板不再满是小黑点。未动主进程。升级后完全退出画布（托盘也退出）再打开确认1.27.3，验定版板上没点。Windows真机未验。",
   "files": [
     {
       "path": "main.js",
@@ -13,7 +13,7 @@
     },
     {
       "path": "package.json",
-      "sha256": "3174a34a2c9165541fa206e69484d6fa1fa000acb16ed27483bc56e21ee357aa"
+      "sha256": "2fb989c2326f6fab2afe9dd957f2a6aada60bcf6635c1cd8499dffa3e7888f65"
     },
     {
       "path": "renderer/index.html",
@@ -21,7 +21,7 @@
     },
     {
       "path": "renderer/style.css",
-      "sha256": "1cd017c528f36eae922261761d2c475e98c801af56199798c520b3aa89f08001"
+      "sha256": "9f0f800c6759bd7bdd31fc29fccac5c712a51b853eadc9ed2233aeb3c2d0ece7"
     },
     {
       "path": "renderer/app.js",
