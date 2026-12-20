@@ -454,7 +454,8 @@ body{font-size:14px}
 .sideHint{margin-top:auto;padding:12px 6px 2px;color:#4b515c;font-size:11.5px;line-height:1.8}
 /* 画布区让出左右底 */
 #canvasWrap{inset:var(--topH) var(--inspW) var(--botH) var(--sideW);background:radial-gradient(1000px 640px at 55% 28%,#13151c 0%,var(--bg) 72%)}
-#canvasWrap::after{content:"";position:absolute;inset:0;background-image:radial-gradient(#24272f 1.1px,transparent 1.1px);background-size:26px 26px;pointer-events:none}
+#canvasWrap::after{content:"";position:absolute;inset:0;z-index:0;background-image:radial-gradient(#24272f 1.1px,transparent 1.1px);background-size:26px 26px;pointer-events:none}
+#world{z-index:1}
 #hint{display:none}
 #zoomCtl{right:16px;top:14px;bottom:auto;background:rgba(22,24,29,.95);border:1px solid var(--line2);border-radius:10px;padding:5px 8px;font-size:13px;z-index:22}
 #zoomCtl button{font-size:14px;padding:2px 9px}
