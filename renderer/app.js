@@ -2620,16 +2620,64 @@ function estimateSpeechSeconds(text) {
     + ((t.match(/[。！？!?；;]/g) || []).length * 0.22);
   return Math.min(6.5, Math.max(0.9, chars / 3.8 + pauses));
 }
-// 自动排时：按每句字数/停顿估说话时长，在段内留头尾气口；句前 0.2 秒入、说完即出。
-// 用户在时间线改过文字或起止时间后，n.subtitleCues 固化保存，预览与导出共用同一份。
+// 字幕出点贴语音（2026-12-22 SEV实证：话没说完字幕先消失）。
+// 病根：旧排时按3.8字/秒估算+出点只加0.12秒，实际语速慢/开口晚就提前消失，
+// 强制对齐又要手动点。现统一延长出点：有语音窗(silencedetect)贴该句语音
+// 真正结束+0.2秒；句间间隔≤1.5秒留到下一句入点前0.05秒不闪烁；无语音窗
+// 兜底最短显示0.22秒/字+0.4秒(下限1.2秒)、末句留到段结束前0.1秒。
+// 手动改过入/出点的cue标manual，自动延长与对齐都不覆盖。
+const cueCharCount = (text) => (String(text || '').match(/[\u3400-\u9fffA-Za-z0-9]/g) || []).length;
+const cueMinDur = (text) => Math.max(1.2, cueCharCount(text) * 0.22 + 0.4);
+function extendCueEnds(cues, dur, spans) {
+  const list = cues.map(c => ({ ...c })).sort((a, b) => a.start - b.start);
+  // 语音窗内按字数比例推每句语音结束点（与强制对齐同一映射）
+  let speechEnds = null;
+  if (Array.isArray(spans) && spans.length) {
+    const speech = spans.reduce((s, x) => s + Math.max(0, x.end - x.start), 0);
+    if (speech > 0.1) {
+      const weights = list.map(c => Math.max(2, cueCharCount(c.text)));
+      const totalW = weights.reduce((a, b) => a + b, 0);
+      let pos = 0;
+      speechEnds = list.map((c, i) => {
+        pos += weights[i];
+        let need = (pos / totalW) * speech;
+        for (const sp of spans) {
+          const len = sp.end - sp.start;
+          if (need <= len) return sp.start + need;
+          need -= len;
+        }
+        return spans[spans.length - 1].end;
+      });
+    }
+  }
+  list.forEach((c, i) => {
+    if (c.manual) return;
+    let end = Math.max(c.end, c.start + cueMinDur(c.text));
+    if (speechEnds) end = Math.max(end, speechEnds[i] + 0.2);
+    const next = list[i + 1];
+    if (next) {
+      if (next.start - end <= 1.5) end = Math.max(end, next.start - 0.05);
+      end = Math.min(end, next.start - 0.05);
+    } else if (!speechEnds || dur - end <= 1.5) {
+      end = Math.max(end, dur - 0.1);
+    }
+    c.end = +Math.min(dur, Math.max(c.start + 0.2, end)).toFixed(2);
+  });
+  return list;
+}
+// 自动排时：按每句字数/停顿估说话时长，在段内留头尾气口；句前 0.2 秒入。
+// 用户在时间线改过文字或起止时间后，n.subtitleCues 固化保存，预览与导出/SRT共用同一份。
 function subtitleCuesOf(n, durIn) {
   const dur = Math.max(0.5, +durIn || tlDur(n) || n.seconds || 12);
+  const spans = (n.speechSpansRel === n.rel && Array.isArray(n.speechSpans)) ? n.speechSpans : null;
   if (Array.isArray(n.subtitleCues) && n.subtitleCues.length) {
-    return n.subtitleCues.filter(c => c && String(c.text || '').trim()).map(c => {
+    const stored = n.subtitleCues.filter(c => c && String(c.text || '').trim()).map(c => {
       const start = Math.min(dur - 0.1, Math.max(0, +c.start || 0));
       const end = Math.min(dur, Math.max(start + 0.2, +c.end || start + 1));
-      return { text: String(c.text).trim(), start: +start.toFixed(2), end: +end.toFixed(2) };
-    }).sort((a, b) => a.start - b.start);
+      return { text: String(c.text).trim(), start: +start.toFixed(2), end: +end.toFixed(2), ...(c.manual ? { manual: true } : {}) };
+    });
+    // 已有项目打开即自动重算未手动改的cue出点，不用逐句改
+    return extendCueEnds(stored, dur, spans);
   }
   const groups = rawSubsOf(n).map(splitSubtitleText).filter(g => g.length);
   const flat = [];
@@ -2653,13 +2701,64 @@ function subtitleCuesOf(n, durIn) {
     return {
       text: c.text,
       start: +Math.max(0, speechStart - 0.2).toFixed(2),
-      end: +Math.min(dur, speechEnd + 0.12).toFixed(2),
+      end: +Math.min(dur, speechEnd + 0.2).toFixed(2),
     };
   });
-  cues.forEach((c, i) => { if (cues[i + 1]) c.end = Math.min(c.end, +(cues[i + 1].start - 0.02).toFixed(2)); });
-  return cues;
+  return extendCueEnds(cues, dur, spans);
 }
 const subsOf = (n) => subtitleCuesOf(n).map(c => c.text);
+// 强制对齐单段：silencedetect语音窗内按字数比例排cue，出点贴语音结束+0.2秒；
+// 手动cue按序号保留不覆盖。语音窗存节点，之后出点延长一直贴实际语音。
+async function alignNodeSubs(n) {
+  const lines = rawSubsOf(n).flatMap(splitSubtitleText);
+  if (!lines.length || !n.rel) return { ok: false, skip: true };
+  const { dur, spans } = await window.api.alignSpeech({ rel: n.rel });
+  const D = tlDur(n) || dur;
+  const speech = spans.reduce((s, x) => s + Math.max(0, x.end - x.start), 0);
+  const rate = D ? speech / D : 0;
+  n.alignRate = +rate.toFixed(2);
+  if (!spans.length || rate < 0.08) return { ok: false, rate };
+  const weights = lines.map(s => Math.max(2, cueCharCount(s)));
+  const totalW = weights.reduce((a, b) => a + b, 0);
+  let pos = 0; const cues = [];
+  const atSpeech = (frac) => {
+    let need = frac * speech;
+    for (const sp of spans) { const len = sp.end - sp.start;
+      if (need <= len) return sp.start + need; need -= len; }
+    return spans[spans.length - 1].end;
+  };
+  lines.forEach((text, i) => {
+    const s0 = atSpeech(pos / totalW); pos += weights[i];
+    const s1 = atSpeech(pos / totalW);
+    cues.push({ text, start: +Math.max(0, s0 - 0.2).toFixed(2),
+      end: +Math.min(D, Math.max(s0 + 0.3, s1 + 0.2)).toFixed(2) });
+  });
+  const manual = Array.isArray(n.subtitleCues) ? n.subtitleCues : [];
+  manual.forEach((c, i) => { if (c && c.manual && cues[i]) cues[i] = { ...c }; });
+  n.speechSpans = spans; n.speechSpansRel = n.rel;
+  n.subtitleCues = cues;
+  return { ok: true, rate };
+}
+// 打开时间线自动对齐缺语音窗/成片已换的段（不用SEV手动点强制对齐）；
+// 每段每版成片只跑一次，失败记rel不反复重试。开关关则只走兜底延长。
+const tlAlignInFlight = new Set();
+function tlAutoAlignSubs(nodes) {
+  if (!featOn('forcedAlign') || !window.api || !window.api.alignSpeech) return;
+  const todo = (nodes || []).filter(n => n.rel && n.speechSpansRel !== n.rel
+    && n.alignErrRel !== n.rel && !tlAlignInFlight.has(n.id)
+    && rawSubsOf(n).flatMap(splitSubtitleText).length);
+  if (!todo.length) return;
+  todo.forEach(n => tlAlignInFlight.add(n.id));
+  (async () => {
+    let changed = false;
+    for (const n of todo) {
+      try { const r = await alignNodeSubs(n); if (r.ok) changed = true; else n.alignErrRel = n.rel; }
+      catch { n.alignErrRel = n.rel; }
+      tlAlignInFlight.delete(n.id);
+    }
+    if (changed) { save(); renderTimeline(); tlOverlayTick(); }
+  })();
+}
 function tlSubtitleListText() {
   const nodes = timelineNodes().filter(tlIncluded);
   const lines = [`# ${proj.name} 字幕清单核对（导出前逐句看错别字）`, ''];
@@ -2858,16 +2957,16 @@ function renderTimeline() {
         <button class="tSubAdd" title="在这一句后加一句">+句</button><button class="tSubDel" title="删除这一句">删</button>`;
       const materialize = () => { if (!Array.isArray(n.subtitleCues) || !n.subtitleCues.length) n.subtitleCues = subtitleCuesOf(n); return n.subtitleCues; };
       sr.querySelector('.tSub').addEventListener('input', (e) => { materialize()[si].text = e.target.value; save(); tlOverlayTick(); });
-      sr.querySelector('.tSubStart').addEventListener('change', (e) => { materialize()[si].start = Math.max(0, +e.target.value || 0); save(); renderTimeline(); tlOverlayTick(); });
-      sr.querySelector('.tSubEnd').addEventListener('change', (e) => { materialize()[si].end = Math.max(0.2, +e.target.value || 0); save(); renderTimeline(); tlOverlayTick(); });
-      sr.querySelector('.tSubAdd').onclick = () => { const cs = materialize(); cs.splice(si + 1, 0, { text: '新字幕', start: cue.end, end: Math.min(tlDur(n) || cue.end + 1, cue.end + 1.5) }); save(); renderTimeline(); };
+      sr.querySelector('.tSubStart').addEventListener('change', (e) => { const c = materialize()[si]; c.start = Math.max(0, +e.target.value || 0); c.manual = true; save(); renderTimeline(); tlOverlayTick(); });
+      sr.querySelector('.tSubEnd').addEventListener('change', (e) => { const c = materialize()[si]; c.end = Math.max(0.2, +e.target.value || 0); c.manual = true; save(); renderTimeline(); tlOverlayTick(); });
+      sr.querySelector('.tSubAdd').onclick = () => { const cs = materialize(); cs.splice(si + 1, 0, { text: '新字幕', start: cue.end, end: Math.min(tlDur(n) || cue.end + 1, cue.end + 1.5), manual: true }); save(); renderTimeline(); };
       sr.querySelector('.tSubDel').onclick = () => { materialize().splice(si, 1); save(); renderTimeline(); tlOverlayTick(); };
       box.appendChild(sr);
     });
     if (cues.length) {
       const ar = document.createElement('div');
       ar.className = 'tlEditRow';
-      ar.innerHTML = `<span class="tLab">${esc(n.title)} 字幕时序</span><span class="tHint">已按句拆分自动排时（句前0.2秒入、说完出），起止秒可微调</span><button class="tSubAuto">重新自动排时</button>`;
+      ar.innerHTML = `<span class="tLab">${esc(n.title)} 字幕时序</span><span class="tHint">已按句自动排时（句前0.2秒入、贴语音说完才出），起止秒可微调，手动改过的不会被自动覆盖</span><button class="tSubAuto">重新自动排时</button>`;
       ar.querySelector('.tSubAuto').onclick = () => { delete n.subtitleCues; save(); renderTimeline(); tlOverlayTick(); toast(n.title + ' 字幕已重新按句自动排时'); };
       box.appendChild(ar);
     } else {
@@ -2878,6 +2977,7 @@ function renderTimeline() {
       box.appendChild(ar);
     }
   });
+  tlAutoAlignSubs(nodes.filter(tlIncluded));
   const total = nodes.filter(tlIncluded).reduce((s, n) => s + tlDur(n), 0) + (+cfg.endSeconds || 7);
   $('#tlTotal').textContent = `拼播总时长约 ${total.toFixed(1)} 秒（段 ${nodes.filter(tlIncluded).length} 个 + 黑屏 ${+cfg.endSeconds || 7} 秒）`;
 }
@@ -3113,43 +3213,22 @@ function initTimeline() {
       $('#tlLoudRows').innerHTML = rows.map(esc).join('<br>');
     } catch (err) { $('#tlLoudSummary').textContent = '响度预检失败：' + (err.message || err); }
   };
-  // 五大痛点6：字幕强制对齐轻量版（实际语音活动段内按字数比例排cue）
+  // 五大痛点6：字幕强制对齐轻量版（实际语音活动段内按字数比例排cue，出点贴语音结束）
   $('#tlAlignSubs').onclick = async () => {
     if (!featOn('forcedAlign')) { toast('「字幕强制对齐」开关已关，先在设置打开'); return; }
     const nodes = timelineNodes().filter(tlIncluded);
     let done = 0, low = [];
     for (const n of nodes) {
-      const lines = rawSubsOf(n).flatMap(splitSubtitleText);
-      if (!lines.length) continue;
+      if (!rawSubsOf(n).flatMap(splitSubtitleText).length) continue;
       try {
-        const { dur, spans } = await window.api.alignSpeech({ rel: n.rel });
-        const D = tlDur(n) || dur;
-        const speech = spans.reduce((s, x) => s + x.end - x.start, 0);
-        const rate = D ? speech / D : 0;
-        n.alignRate = +rate.toFixed(2);
-        if (!spans.length || rate < 0.08) { low.push(n.title); continue; }
-        const weights = lines.map(s => Math.max(2, s.length));
-        const totalW = weights.reduce((a, b) => a + b, 0);
-        let pos = 0; const cues = [];
-        const atSpeech = (frac) => { // 语音时间轴比例→实际秒
-          let need = frac * speech;
-          for (const sp of spans) { const len = sp.end - sp.start;
-            if (need <= len) return sp.start + need; need -= len; }
-          return spans[spans.length - 1].end;
-        };
-        lines.forEach((text, i) => {
-          const s0 = atSpeech(pos / totalW); pos += weights[i];
-          const s1 = atSpeech(pos / totalW);
-          cues.push({ text, start: +Math.max(0, s0 - 0.2).toFixed(2),
-            end: +Math.min(D, Math.max(s0 + 0.3, s1 + 0.12)).toFixed(2) });
-        });
-        cues.forEach((c, i) => { if (cues[i + 1]) c.end = Math.min(c.end, +(cues[i + 1].start - 0.02).toFixed(2)); });
-        n.subtitleCues = cues; done++;
-        if (rate < 0.25) low.push(n.title + '(语音占比' + Math.round(rate * 100) + '%)');
+        delete n.alignErrRel;
+        const r = await alignNodeSubs(n);
+        if (r.ok) { done++; if (r.rate < 0.25) low.push(n.title + '(语音占比' + Math.round(r.rate * 100) + '%)'); }
+        else low.push(n.title);
       } catch (err) { low.push(n.title + ':' + (err.message || err)); }
     }
     save(); renderTimeline(); tlOverlayTick();
-    toast(`字幕强制对齐完成 ${done} 段（按实际语音位置排cue）` +
+    toast(`字幕强制对齐完成 ${done} 段（按实际语音位置排cue，说完才消失）` +
       (low.length ? `；⚠匹配率低/失败 ${low.join('、')}——可能是改词/漏说/串声，回落原排时请人工核` : ''), 12000);
   };
   $('#tlExportSrt').onclick = async () => {

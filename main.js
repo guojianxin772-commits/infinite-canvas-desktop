@@ -1233,9 +1233,17 @@ function autoSubtitleCues(subtitles, durIn) {
     const speechStart = cursor;
     const speechEnd = Math.min(dur - 0.15, speechStart + c.speech * scale);
     cursor = speechEnd + gapOf(i) * scale + (i < flat.length - 1 && flat[i + 1].gi !== c.gi ? extraInter : 0);
-    return { text: c.text, start: +Math.max(0, speechStart - 0.2).toFixed(2), end: +Math.min(dur, speechEnd + 0.12).toFixed(2) };
+    return { text: c.text, start: +Math.max(0, speechStart - 0.2).toFixed(2), end: +Math.min(dur, speechEnd + 0.2).toFixed(2) };
   });
-  cues.forEach((c, i) => { if (cues[i + 1]) c.end = Math.min(c.end, +(cues[i + 1].start - 0.02).toFixed(2)); });
+  // 与renderer extendCueEnds兜底一致：最短显示0.22秒/字+0.4(下限1.2)，句间≤1.5秒留到下一句前0.05，末句留到段尾前0.1，防话没说完字幕先消失
+  cues.forEach((c, i) => {
+    const chars = (c.text.match(/[\u3400-\u9fffA-Za-z0-9]/g) || []).length;
+    let end = Math.max(c.end, c.start + Math.max(1.2, chars * 0.22 + 0.4));
+    const next = cues[i + 1];
+    if (next) { if (next.start - end <= 1.5) end = Math.max(end, next.start - 0.05); end = Math.min(end, next.start - 0.05); }
+    else end = Math.max(end, dur - 0.1);
+    c.end = +Math.min(dur, Math.max(c.start + 0.2, end)).toFixed(2);
+  });
   return cues;
 }
 
