@@ -2279,32 +2279,82 @@ const tlSrcVol = () => { const v = +timelineCfg().srcVol; return isFinite(v) ? M
 const tlSrcVolLabel = (v) => Math.round(v * 100) + '%' +
   (v > 0 && Math.abs(v - 1) > 0.001 ? `（${(20 * Math.log10(v)) >= 0 ? '+' : ''}${(20 * Math.log10(v)).toFixed(1)}dB）` : v === 0 ? '（静音）' : '');
 // 预览拼播增益：video.volume 上限1，>100% 必须走 WebAudio GainNode 才真变大。
-// tlVideo 只建一次 MediaElementSource（重复建会报错），链路 source→gain→限幅压缩→输出；
-// 限幅只压接近满幅的峰（阈值-1.5dB），100%时基本不染色，200%不削波太狠。
-let tlSrcAudio = null; // {ctx, gain}
+// tlVideo 只建一次 MediaElementSource（重复建会报错），链路 source→gain→软削波→输出。
+// v1.30.1 修真机「150%跟100%一样大」：原链路挂了阈值-1.5dB/20:1 的限幅压缩，
+// 原片峰值本就接近满幅时 +3.5dB 几乎全被压掉（沙箱实测响信号2倍只剩+1.4dB）。
+// 改软削波：|x|<0.95 直通不染色，只把超满幅的峰弯下来，增益实打实落到听感上。
+// 接通状态+实时电平写在滑杆旁（#tlSrcVolState），失败明报原因，不再静默封顶。
+let tlSrcAudio = null; // {ctx, gain, analyser}
+let tlSrcAudioErr = '';
+let tlSrcStateTimer = null;
+function tlSrcVolStateText() {
+  const el = $('#tlSrcVolState'); if (!el) return;
+  const v = tlSrcVol();
+  if (!tlSrcAudio) {
+    el.textContent = tlSrcAudioErr ? `⚠ 增益链未接通（${tlSrcAudioErr}），预览只能压小不能放大` : '增益链待接通（点拼播或拖滑杆接通）';
+    el.style.color = tlSrcAudioErr ? '#ff9d5c' : '';
+    return;
+  }
+  let lvl = '';
+  const video = $('#tlVideo');
+  if (video && !video.paused && tlSrcAudio.analyser) {
+    const b = new Float32Array(tlSrcAudio.analyser.fftSize);
+    tlSrcAudio.analyser.getFloatTimeDomainData(b);
+    let s = 0; for (const x of b) s += x * x;
+    const rms = Math.sqrt(s / b.length);
+    // 峰值保持+缓慢衰减：台词停顿瞬间不跳到-56dB吓人
+    tlSrcAudio.peak = Math.max(rms, (tlSrcAudio.peak || 0) * 0.85);
+    lvl = tlSrcAudio.peak > 0.0001 ? ` · 电平${(20 * Math.log10(tlSrcAudio.peak)).toFixed(0)}dB` : ' · 电平—';
+  }
+  el.textContent = `✓ 增益已接通 ${Math.round(v * 100)}%${lvl}`;
+  el.style.color = '#7ee787';
+}
 function tlEnsureSrcGain() {
   const video = $('#tlVideo');
   if (!video) return null;
-  if (tlSrcAudio) { if (tlSrcAudio.ctx.state === 'suspended') tlSrcAudio.ctx.resume().catch(() => {}); return tlSrcAudio; }
+  if (tlSrcAudio) {
+    if (tlSrcAudio.ctx.state === 'suspended') tlSrcAudio.ctx.resume().catch(() => {});
+    return tlSrcAudio;
+  }
   try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
     const src = ctx.createMediaElementSource(video);
     const gain = ctx.createGain();
-    const comp = ctx.createDynamicsCompressor();
-    comp.threshold.value = -1.5; comp.knee.value = 0; comp.ratio.value = 20;
-    comp.attack.value = 0.003; comp.release.value = 0.25;
-    src.connect(gain); gain.connect(comp); comp.connect(ctx.destination);
-    tlSrcAudio = { ctx, gain };
+    const clip = ctx.createWaveShaper();
+    const curve = new Float32Array(1024);
+    for (let i = 0; i < 1024; i++) {
+      const x = i / 511.5 - 1;
+      curve[i] = Math.abs(x) < 0.95 ? x : Math.sign(x) * (0.95 + 0.05 * Math.tanh((Math.abs(x) - 0.95) / 0.05));
+    }
+    clip.curve = curve;
+    const analyser = ctx.createAnalyser(); analyser.fftSize = 2048;
+    src.connect(gain); gain.connect(clip); clip.connect(analyser); analyser.connect(ctx.destination);
+    tlSrcAudio = { ctx, gain, analyser };
+    tlSrcAudioErr = '';
+    window.__tlSrcAudio = tlSrcAudio; // 诊断/E2E 量电平用
     if (ctx.state === 'suspended') ctx.resume().catch(() => {});
-  } catch (e) { tlSrcAudio = null; }
+    clearInterval(tlSrcStateTimer);
+    tlSrcStateTimer = setInterval(tlSrcVolStateText, 500);
+  } catch (e) {
+    tlSrcAudio = null;
+    tlSrcAudioErr = String(e && e.message || e).slice(0, 80);
+  }
+  tlSrcVolStateText();
   return tlSrcAudio;
 }
 function tlApplySrcVol() {
   const v = tlSrcVol();
   const a = tlEnsureSrcGain();
-  if (a) { a.gain.gain.setTargetAtTime(v, a.ctx.currentTime, 0.015); return v; }
-  // WebAudio 建不起来时退回元素音量（只能压到≤100%，>100%如实封顶不假装）
-  const video = $('#tlVideo'); if (video) video.volume = Math.min(1, v);
+  const video = $('#tlVideo');
+  if (a) {
+    if (video) video.volume = 1; // 增益全走 GainNode，元素音量别再叠一层封顶/衰减
+    a.gain.gain.setTargetAtTime(v, a.ctx.currentTime, 0.015);
+    tlSrcVolStateText();
+    return v;
+  }
+  // WebAudio 建不起来：元素音量只能≤100%，状态小字已明报未接通，不假装放大
+  if (video) video.volume = Math.min(1, v);
+  tlSrcVolStateText();
   return v;
 }
 const smooth01 = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
@@ -2946,7 +2996,7 @@ function initTimeline() {
   const video = $('#tlVideo');
   video.addEventListener('ended', () => { if (tl.playing) { tl.idx++; tlPlayCurrent(); } });
   video.addEventListener('pause', () => { if (tl.playing && !video.ended) { $('#tlMusic').pause(); } });
-  video.addEventListener('play', () => { if (!tl.playing) return; if (timelineCfg().musicRel) $('#tlMusic').play().catch(() => {}); });
+  video.addEventListener('play', () => { tlApplySrcVol(); if (!tl.playing) return; if (timelineCfg().musicRel) $('#tlMusic').play().catch(() => {}); });
   const bindEnd = (id, key, num) => $(id).addEventListener('input', (e) => {
     timelineCfg()[key] = num ? Math.min(30, Math.max(1, +e.target.value || 7)) : e.target.value;
     save(); renderTimelineTotalOnly();
