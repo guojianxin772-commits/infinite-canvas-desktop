@@ -210,6 +210,8 @@ async function doUndo() {
   histRestoring = false;
   save(); renderUndoButtons();
   await render(); renderGenerator();
+  if (!$('#timelinePanel').classList.contains('hidden')) { renderTimeline(); tlApplySrcVol(); }
+  clearTimeout(histTimer); histLast = histSnapshot(); // 渲染期字段补齐不算新变更，别清掉重做栈
   toast(`已撤销（还可撤 ${undoStack.length} 步，Ctrl+Shift+Z 重做）`, 2200);
 }
 async function doRedo() {
@@ -223,6 +225,8 @@ async function doRedo() {
   histRestoring = false;
   save(); renderUndoButtons();
   await render(); renderGenerator();
+  if (!$('#timelinePanel').classList.contains('hidden')) { renderTimeline(); tlApplySrcVol(); }
+  clearTimeout(histTimer); histLast = histSnapshot();
   toast(`已重做（还可重做 ${redoStack.length} 步）`, 2200);
 }
 function newProject(name) {
@@ -2268,6 +2272,41 @@ function tlOffsetOf(id) {
 // 抽空 T 秒渐弱到基准 8% 留底（不归零）；抽空后恢复 1.25T（默认1.5秒）渐强；
 // 砸满 0.5T（默认0.6秒）推起；压低/抬高/淡入 T 秒。T=过渡时长滑杆，默认1.2。
 const tlTransition = () => Math.min(3, Math.max(0.3, +timelineCfg().musicTransition || DEFAULT_MUSIC_TRANSITION));
+// 原片音量（SEV 2026-12-22）：单独给整个原片声音整体加大的滑杆 0–200%，默认100%。
+// 只作用各段原片声音（对白+原环境），不动音乐轨/环境音轨，拉开相对比例。
+// 存 proj.timeline.srcVol（0–2），旧项目无此字段=1 行为不变；走 save() 快照，Ctrl+Z 可撤。
+const tlSrcVol = () => { const v = +timelineCfg().srcVol; return isFinite(v) ? Math.min(2, Math.max(0, v)) : 1; };
+const tlSrcVolLabel = (v) => Math.round(v * 100) + '%' +
+  (v > 0 && Math.abs(v - 1) > 0.001 ? `（${(20 * Math.log10(v)) >= 0 ? '+' : ''}${(20 * Math.log10(v)).toFixed(1)}dB）` : v === 0 ? '（静音）' : '');
+// 预览拼播增益：video.volume 上限1，>100% 必须走 WebAudio GainNode 才真变大。
+// tlVideo 只建一次 MediaElementSource（重复建会报错），链路 source→gain→限幅压缩→输出；
+// 限幅只压接近满幅的峰（阈值-1.5dB），100%时基本不染色，200%不削波太狠。
+let tlSrcAudio = null; // {ctx, gain}
+function tlEnsureSrcGain() {
+  const video = $('#tlVideo');
+  if (!video) return null;
+  if (tlSrcAudio) { if (tlSrcAudio.ctx.state === 'suspended') tlSrcAudio.ctx.resume().catch(() => {}); return tlSrcAudio; }
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const src = ctx.createMediaElementSource(video);
+    const gain = ctx.createGain();
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -1.5; comp.knee.value = 0; comp.ratio.value = 20;
+    comp.attack.value = 0.003; comp.release.value = 0.25;
+    src.connect(gain); gain.connect(comp); comp.connect(ctx.destination);
+    tlSrcAudio = { ctx, gain };
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+  } catch (e) { tlSrcAudio = null; }
+  return tlSrcAudio;
+}
+function tlApplySrcVol() {
+  const v = tlSrcVol();
+  const a = tlEnsureSrcGain();
+  if (a) { a.gain.gain.setTargetAtTime(v, a.ctx.currentTime, 0.015); return v; }
+  // WebAudio 建不起来时退回元素音量（只能压到≤100%，>100%如实封顶不假装）
+  const video = $('#tlVideo'); if (video) video.volume = Math.min(1, v);
+  return v;
+}
 const smooth01 = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
 function tlCueLevel(cue, master) {
   const base = Math.min(1, master * (cue.vol != null ? cue.vol : DEFAULT_CUE_VOL) / 0.6);
@@ -2650,6 +2689,9 @@ function renderTimeline() {
   $('#tlMusicName').textContent = cfg.musicRel
     ? '已选：' + (cfg.musicName || cfg.musicRel)
     : '还没选音乐：把音乐文件拖进这个面板，或从画布音频节点选';
+  const srcV = tlSrcVol();
+  if (document.activeElement !== $('#tlSrcVol')) $('#tlSrcVol').value = Math.round(srcV * 100);
+  $('#tlSrcVolVal').textContent = tlSrcVolLabel(srcV);
   const volPct = Math.round((cfg.musicVol != null ? cfg.musicVol : DEFAULT_MUSIC_VOL) * 100);
   $('#tlMusicVol').value = volPct;
   $('#tlMusicVolVal').textContent = volPct + '%';
@@ -2829,6 +2871,7 @@ async function tlPlayFrom(startId) {
   tl.list = list.map(n => n.id);
   tl.idx = Math.max(0, tl.list.indexOf(startId));
   tl.playing = true;
+  tlApplySrcVol(); // 原片增益在拼播开始就落上（用户手势内建 AudioContext，不被自动播放策略拦）
   await tlMusicStart(tl.list[tl.idx]);
   clearInterval(tl.subTimer); tl.subTimer = setInterval(tlOverlayTick, 120);
   const cfgA = timelineCfg(), amb = $('#tlAmb');
@@ -2946,6 +2989,18 @@ function initTimeline() {
     cfg.musicRel = ''; cfg.musicName = '';
     tlMusicStop(); save(); renderTimeline();
   };
+  // 原片音量滑杆：拖动即时生效（播放中拖也立刻变），双击/按钮回100%，按项目保存
+  const setSrcVol = (pct) => {
+    const v = Math.min(200, Math.max(0, Math.round(+pct || 0))) / 100;
+    timelineCfg().srcVol = v;
+    $('#tlSrcVol').value = Math.round(v * 100);
+    $('#tlSrcVolVal').textContent = tlSrcVolLabel(v);
+    tlApplySrcVol();
+    save();
+  };
+  $('#tlSrcVol').addEventListener('input', (e) => setSrcVol(e.target.value));
+  $('#tlSrcVol').addEventListener('dblclick', () => setSrcVol(100));
+  $('#tlSrcVolReset').onclick = () => setSrcVol(100);
   $('#tlMusicVol').addEventListener('input', (e) => {
     timelineCfg().musicVol = e.target.value / 100;
     $('#tlMusicVolVal').textContent = e.target.value + '%';
@@ -3067,7 +3122,7 @@ function initTimeline() {
     const nodes = timelineNodes().filter(tlIncluded);
     if (!nodes.length) { toast('没有可导出的段（先生成并勾选）'); return; }
     const stC = subStyleOf(), trC = transOf();
-    if (!(await askConfirm(`一键成片开关：字幕${stC.on ? '开' : '关'} · 黄字${stC.yellowOn ? '开' : '关'} · 转场${TRANSITIONS[trC.type]} · 音乐${cfg.musicRel ? '开' : '无'} · 环境音${cfg.ambOn && cfg.ambRel ? '开' : '关'}。不合适的先取消去关掉。\n导出前核对字幕（错别字回时间线逐句改）：\n` +
+    if (!(await askConfirm(`一键成片开关：字幕${stC.on ? '开' : '关'} · 黄字${stC.yellowOn ? '开' : '关'} · 转场${TRANSITIONS[trC.type]} · 音乐${cfg.musicRel ? '开' : '无'} · 环境音${cfg.ambOn && cfg.ambRel ? '开' : '关'} · 原片音量${Math.round(tlSrcVol() * 100)}%。不合适的先取消去关掉。\n导出前核对字幕（错别字回时间线逐句改）：\n` +
       nodes.map(n => `${n.title}：${subsOf(n).join(' / ') || '（无字幕）'}${n.yellowCard ? '；黄字：' + n.yellowCard : ''}`).join('\n')))) return;
     btn.disabled = true; const old = btn.textContent; btn.textContent = '成片导出中…';
     try {
@@ -3083,6 +3138,7 @@ function initTimeline() {
       const r = await window.api.exportMix({
         projectName: proj.name, segments: segs, musicRel: cfg.musicRel || '',
         musicVol: cfg.musicVol != null ? cfg.musicVol : DEFAULT_MUSIC_VOL,
+        srcVol: tlSrcVol(), // 原片整体增益：导出时只乘原片轨，音乐/环境不变
         endSeconds: +cfg.endSeconds || 7, endLine1: cfg.endLine1 || '', endLine2: cfg.endLine2 || '',
         transition: tlTransition(), subStyle: subStyleOf(), segTransition: transOf(),
         ambRel: cfg.ambOn ? (cfg.ambRel || '') : '', ambVol: cfg.ambVol != null ? cfg.ambVol : 0.12,

@@ -1441,6 +1441,15 @@ ipcMain.handle('timeline:exportMix', async (_e, job) => {
     filters.push(`[${stemDlgIdx}:a]aresample=48000,atrim=duration=${total.toFixed(3)},asetpts=PTS-STARTPTS,apad=whole_dur=${total.toFixed(3)}[astemdlg]`);
     dlgLabel = 'astemdlg';
   }
+  // 原片音量整体增益（SEV 2026-12-22）：只乘原片轨（段拼接轨或对白stem轨），
+  // 在与音乐/环境混音之前套用，拉开原片相对音乐的比例；音乐/环境轨增益不变。
+  // 顺序：段归一增益→原片整体增益→侧链ducking(key用放大后的对白)→混音→限幅→loudnorm。
+  // loudnorm在最后只做整体响度归一，不抹掉原片相对音乐的比例。100%时不加滤镜，旧行为不变。
+  const srcVol = isFinite(+job.srcVol) ? Math.min(2, Math.max(0, +job.srcVol)) : 1;
+  if (Math.abs(srcVol - 1) > 0.001) {
+    filters.push(`[${dlgLabel}]volume=${srcVol.toFixed(3)}[asrcvol]`);
+    dlgLabel = 'asrcvol';
+  }
   const audioIns = [`[${dlgLabel}]`];
   if (musicPath) {
     const expr = mixVolExpr(segs, job.musicVol != null ? job.musicVol : 0.8, job.transition, endSec);
@@ -1462,8 +1471,11 @@ ipcMain.handle('timeline:exportMix', async (_e, job) => {
     filters.push(`[${ambIdx}:a]aresample=48000,atrim=duration=${total.toFixed(3)},asetpts=PTS-STARTPTS,${ambGain}volume=${av.toFixed(3)},afade=t=in:st=0:d=1,afade=t=out:st=${Math.max(0, total - 2).toFixed(3)}:d=2[aamb]`);
     audioIns.push('[aamb]');
   }
-  if (audioIns.length > 1) filters.push(`${audioIns.join('')}amix=inputs=${audioIns.length}:duration=first:dropout_transition=0:normalize=0[aout]`);
-  else filters.push(`[${aLabel}]anull[aout]`);
+  // 防爆音：原片放大>100%时混音后加限幅（-1dB天花板），只压峰不改相对比例；
+  // ≤100%不加，旧导出行为不变。loudnorm随后做最终整体归一。
+  const limiter = srcVol > 1.001 ? ',alimiter=limit=0.891:level=false' : '';
+  if (audioIns.length > 1) filters.push(`${audioIns.join('')}amix=inputs=${audioIns.length}:duration=first:dropout_transition=0:normalize=0${limiter}[aout]`);
+  else filters.push(`[${dlgLabel}]anull${limiter}[aout]`);
   const renderPath = job.loudnorm ? r.filePath.replace(/\.mp4$/i, '') + '.tmp-loudnorm.mp4' : r.filePath;
   args.push('-filter_complex', filters.join(';'), '-map', '[vout]', '-map', '[aout]',
     '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-c:a', 'aac', '-b:a', '192k',

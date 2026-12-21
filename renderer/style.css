@@ -191,6 +191,9 @@ select,input,textarea{background:#1a1a1a;color:#f2f2f2;border:1px solid #333;bor
 .tlMusicFile{cursor:pointer;border:1px solid #444;border-radius:7px;padding:3px 10px;background:#2a2a2a;color:#eee}
 .tlMusicFile:hover{border-color:#2ea8ff}
 #tlMusicVol{width:90px;vertical-align:middle}
+#tlSrcBar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:#1a1a1a;border:1px solid #5a4318;border-radius:10px;padding:9px 12px;font-size:13px;color:#bfbfbf}
+#tlSrcVol{width:220px;vertical-align:middle;accent-color:#f5b921}
+#tlSrcVolVal{font-weight:700;color:#f5b921;min-width:86px}
 .tlRow .tCue{background:#232323;color:#eee;border:1px solid #444;border-radius:7px;padding:2px 4px;font-size:12px}
 .tlRow .tCueVol{width:76px;vertical-align:middle}
 .tlRow .tCueVal{color:#9a9a9a;font-size:12px;min-width:34px}
@@ -383,7 +386,7 @@ select:focus,input:focus,textarea:focus{outline:none;border-color:var(--amber)}
 #toast{background:var(--panel2);border-color:#5a4318;color:var(--txt)}
 /* 时间线 */
 .tlRow.playing{border-color:var(--amber);box-shadow:0 0 0 1px var(--amber)}
-#tlMusicBar,#tlSubBar,#tlTransBar,#tlAmbBar,#tlPubBar,#tlCoverBar{background:var(--bg2);border-color:#4a3d1e}
+#tlSrcBar,#tlMusicBar,#tlSubBar,#tlTransBar,#tlAmbBar,#tlPubBar,#tlCoverBar{background:var(--bg2);border-color:#4a3d1e}
 .tlMusicTitle,.tlRow .tCueLab{color:var(--amber2)}
 .tlEditRow .tLab{color:var(--amber2)}
 .coverCand.sel canvas{border-color:var(--amber)}

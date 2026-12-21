@@ -178,6 +178,13 @@
       <button id="tlStop">停止</button>
       <span id="tlTotal"></span>
     </div>
+    <div id="tlSrcBar">
+      <span class="tlMusicTitle">🔊 原片音量</span>
+      <label title="只整体放大/减小各段原片声音（对白+原环境），音乐轨和环境音轨不动">原片整体 <input id="tlSrcVol" type="range" min="0" max="200" step="1" value="100"></label>
+      <span id="tlSrcVolVal">100%</span>
+      <button id="tlSrcVolReset" title="回到100%（双击滑杆也可以）">回100%</button>
+      <span class="histTip">只动各段原片声音，音乐/环境音不变；预览拖动即时生效，导出同步套用，超100%自动限幅防爆音</span>
+    </div>
     <div id="tlMusicBar">
       <span class="tlMusicTitle">🎵 音乐轨</span>
       <span id="tlMusicName">还没选音乐：把音乐文件拖进这个面板，或从画布音频节点选</span>
