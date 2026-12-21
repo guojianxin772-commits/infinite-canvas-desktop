@@ -20,6 +20,9 @@ const MODELS = {
   autodl: { label: '机器 H3（AutoDL）', minSec: 5, res: ['768p'], rates: { '768p': 0 } },
 };
 const modelOf = (n) => MODELS[n.model] || MODELS.wenxi;
+// v1.27.4 默认分辨率 1088p（SEV 定：打开就是 1088P）。机器 H3 原生只有 768p，不套此默认。
+const DEFAULT_RES = '1088p';
+const defaultResFor = (model) => { const m = MODELS[model] || MODELS.wenxi; return m.res.includes(DEFAULT_RES) ? DEFAULT_RES : m.res[0]; };
 // v1.19.0 五项新功能独立开关（prefs，默认全开；封面/环境音旧默认不动）：
 // preflightGate 预检总闸 / review 成片审片 / tailFrame 尾帧串镜 /
 // budgetGate 预算闸 / skillWork 技能包真干活。设置里逐项可关。
@@ -229,7 +232,7 @@ function newProject(name) {
   return p;
 }
 function addNode(p, kind, x, y, title) {
-  const n = { id: uid(), kind, x, y, title: title || KIND_LABEL[kind], body: '', prompt: '', rel: '', fileName: '', duration: 0, refOrder: [], seconds: 14, ratio: '16:9', resolution: '768p', model: 'wenxi', upscale: 'off', status: '', taskId: '', history: [], currentId: '' };
+  const n = { id: uid(), kind, x, y, title: title || KIND_LABEL[kind], body: '', prompt: '', rel: '', fileName: '', duration: 0, refOrder: [], seconds: 14, ratio: '16:9', resolution: DEFAULT_RES, model: 'wenxi', upscale: 'off', status: '', taskId: '', history: [], currentId: '' };
   p.nodes.push(n); return n;
 }
 async function assetUrl(rel) {
@@ -1046,7 +1049,7 @@ async function renderGenerator() {
   const ta = $('#genPrompt');
   if (document.activeElement !== ta) ta.value = n.prompt || '';
   const mdl = modelOf(n);
-  if (!mdl.res.includes(n.resolution)) n.resolution = '768p';
+  if (!mdl.res.includes(n.resolution)) n.resolution = defaultResFor(n.model);
   if ((n.seconds || 14) < mdl.minSec) n.seconds = mdl.minSec;
   $('#genModel').value = MODELS[n.model] ? n.model : 'wenxi';
   $('#genRatio').value = n.ratio || '16:9';
@@ -1640,7 +1643,7 @@ async function importPack(file, mediaFiles, pos) {
     const v = addNode(proj, 'video', Math.max(rx, pos.x + 720), rowY, s.code);
     v.prompt = s.prompt;
     v.seconds = Math.min(15, Math.max(5, s.seconds));
-    v.ratio = ratio; v.model = 'wenxi'; v.resolution = '768p';
+    v.ratio = ratio; v.model = 'wenxi'; v.resolution = DEFAULT_RES;
     if (s.notes.length) v.importNote = s.notes.join('；');
     v.subtitles = s.subtitles || [];
     v.bindings = s.bindings || [];
@@ -1765,7 +1768,9 @@ function openBatch() {
   if (first && MODELS[first.model]) $('#batchModel').value = first.model;
   const bl = $('#batchBudget'); if (bl) bl.value = +prefs().budgetLimit || 0;
   const bw = $('#batchBudgetWrap'); if (bw) bw.classList.toggle('hidden', !featOn('budgetGate'));
+  $('#batchRes').value = ''; // 打开批量面板即默认 1088p（syncBatchRes 回退到默认档）
   syncBatchRes();
+  $('#batchRes').dataset.prevModel = $('#batchModel').value;
   renderBatch();
 }
 const batchForceOn = () => { const el = $('#batchForce'); return !!(el && el.checked); };
@@ -1780,7 +1785,7 @@ function syncBatchRes() {
   const sel = $('#batchRes');
   const cur = sel.value;
   sel.innerHTML = mdl.res.map(r => `<option>${r}</option>`).join('');
-  sel.value = mdl.res.includes(cur) ? cur : '768p';
+  sel.value = mdl.res.includes(cur) ? cur : defaultResFor($('#batchModel').value);
 }
 function renderBatch() {
   const box = $('#batchRows');
@@ -1882,7 +1887,10 @@ function initBatch() {
   $('#batchClose').onclick = () => $('#batchPanel').classList.add('hidden');
   $('#batchPanel').addEventListener('pointerdown', (e) => { if (e.target.id === 'batchPanel') $('#batchPanel').classList.add('hidden'); });
   $('#batchModel').addEventListener('change', () => {
+    // 从机器通道（原生768p）切回真真：别把机器的768p带过去，回到默认1088p
+    if ($('#batchModel').value !== 'autodl' && $('#batchRes').dataset.prevModel === 'autodl') $('#batchRes').value = '';
     syncBatchRes();
+    $('#batchRes').dataset.prevModel = $('#batchModel').value;
     const model = $('#batchModel').value;
     batchNodes().forEach(n => { n.model = model; if (model !== 'autodl') n.resolution = $('#batchRes').value; else { n.upscale = $('#batchUpscale').value; n.machineWorkflow = $('#batchMachineWf').value; } });
     save(); renderBatch();
@@ -3606,7 +3614,7 @@ $('#antiSubBtn')?.addEventListener('click', () => {
   save(); renderGenerator(); toast('防字幕句已加一遍');
 });
   $('#genRatio').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.ratio = e.target.value; save(); } });
-  $('#genModel').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.model = e.target.value; save(); renderGenerator(); } });
+  $('#genModel').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.model = e.target.value; if (n.model !== 'autodl' && n.resolution === '768p') n.resolution = DEFAULT_RES; save(); renderGenerator(); } });
   $('#genUpscale').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.upscale = e.target.value; save(); renderGenerator(); } });
   $('#genMachineWf').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.machineWorkflow = e.target.value; save(); renderGenerator(); } });
   $('#genRes').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.resolution = e.target.value; save(); renderGenerator(); } });
@@ -4498,6 +4506,17 @@ if (!r.canceled) toast('审片报告已导出到 ' + r.path);
     await window.api.saveData(data);
   }
   proj = data.projects.find(p => p.id === data.activeId) || data.projects[0];
+  // v1.27.4 一次性迁移：旧默认存的 768p（真真通道）改 1088p；机器通道原生 768p 不动，
+  // 已手动选的其它档不动。迁移后手动改回 768p 会保留（标记已迁移，不再覆盖）。
+  if (!prefs().defaultRes1088) {
+    let migrated = 0;
+    data.projects.forEach(pr => pr.nodes.forEach(n => {
+      if (n.kind === 'video' && n.model !== 'autodl' && (!n.resolution || n.resolution === '768p')) { n.resolution = DEFAULT_RES; migrated++; }
+    }));
+    prefs().defaultRes1088 = true;
+    await window.api.saveData(data);
+    if (migrated) setTimeout(() => toast(`默认分辨率已改 1088p：${migrated} 个旧段从 768p 迁到 1088p（机器通道不变，手动仍可改）`, 9000), 600);
+  }
   data.projects.forEach(pr => pr.nodes.forEach(n => { n.generating = false; n.status = ''; ensureHistory(n); }));
   settings = await window.api.getSettings();
   histLast = histSnapshot(); renderUndoButtons();
