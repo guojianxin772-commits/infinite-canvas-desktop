@@ -1,23 +1,23 @@
 {
-  "version": "1.28.0",
-  "commit": "f7a57c1075ef16ea675669d5200597eb2e29b6f6",
-  "notes": "人声/背景分离：视频段（有成片）或音频节点「更多⋯」/右键→🎙 人声分离，真真 Seed Audio 分轨拆人声对白/背景声两轨；先预估弹确认框显示预估价，取消不提交不扣费，确认才提交（按源时长×2轨计费，失败退款）；结果在源节点旁新建「-人声」「-背景」音频节点，分离轨可一键用这轨替换成片音轨本机mux出新视频。设置里有独立开关。动了主进程：升级后完全退出画布（托盘也退出）再打开确认1.28.0，拿一段成片分离听两轨干不干净。Windows真机未验。",
+  "version": "1.29.0",
+  "commit": "bb712827649617e4d4f1a66cf542c0282d2e698b",
+  "notes": "人声/背景分离改本地免费版（去掉真真付费分离）：视频段（有成片）或音频节点「更多⋯」/右键→🎙 人声分离，本机 CPU 用 MDX-Net 模型拆人声/背景两轨，不上传不扣费；首次使用下载模型+运行时约82MB（sha256校验、多镜像、带进度），之后离线可用；结果在源节点旁新建「-人声」「-背景」音频节点，分离轨可一键替换成片音轨本机mux新视频；分离中可取消。设置里有独立开关。动了主进程：升级后完全退出画布（托盘也退出）再打开确认1.29.0，拿一段成片分离听两轨干不干净。Windows真机未验（原生运行时首次下载加载待真机确认，失败会自动下wasm兜底）。",
   "files": [
     {
       "path": "main.js",
-      "sha256": "1c7420e9da0e4dd770cf1d8e92a2e8044328cd97dcd58590f3c4c13e56d10766"
+      "sha256": "dc72e44d10539e55f8a0c60c3ab6457431e0343e9867c2098bcd759a3cddf96b"
     },
     {
       "path": "preload.js",
-      "sha256": "ca19d5034451660107878bad5dec639e2c464edf0715b5ec061fee6743541dc2"
+      "sha256": "17f22d4ca1ee38084b52589ae93d86faafba890c6a7e690d1a2fe725174375b2"
     },
     {
       "path": "package.json",
-      "sha256": "d2b5aa8b5328ca3005c9d8a43acbc920469836fb4cca89722f39aba769ff64bf"
+      "sha256": "384dad65e4bd9fee0226c23cea634a3dcefca5c2a557eeb51e5ea5f3dcd47b33"
     },
     {
       "path": "renderer/index.html",
-      "sha256": "aa9b7daea7c0cd7960b38091fcd834437a371a04dcfc8b4e1b0ea9317c717da0"
+      "sha256": "714f7c4ff3fe052fa701beec83e270dfce9b5beece17f47d71075ed87b0239bb"
     },
     {
       "path": "renderer/style.css",
@@ -25,7 +25,11 @@
     },
     {
       "path": "renderer/app.js",
-      "sha256": "294e0aabb0c873ccf5887ea38741ea5cb87c622f73ebeca449e6f402e4395487"
+      "sha256": "8e81cc8af1aec86e934072a2805cca34d24f6333c20a450a9985df1da98ba472"
+    },
+    {
+      "path": "renderer/sep-core.js",
+      "sha256": "b7605d1fd3a82c5e496c09753e8b465d82fd046b00c89496b05dcdfd9b4c3cb6"
     }
   ]
 }
