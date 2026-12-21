@@ -4751,6 +4751,39 @@ async function runSubtitleRemove() {
 // 连线，原节点不动；分离轨可「用这轨替换成片音轨」本机 mux 新视频。
 // 分离是推测、残留不可避免，听感以真机为准（确认框/完成提示明说）。
 const sepBusy = new Set();
+const SEP_ROLE_LABEL = { voice: '纯人声', bg: '纯环境音' };
+// 选择框（v1.29.2 SEV：到底保留人声还是保留环境音，要有选择）：
+// 三项 保留人声/保留环境音/两轨都要，记住上次选择（prefs.sepChoice），
+// 取消返回 null 不跑。选哪项只生成哪条音频节点。
+function askSepChoice(n) {
+  return new Promise((resolve) => {
+    const box = $('#sepChoiceBox');
+    if (!box) { resolve('both'); return; }
+    $('#sepChoiceTitle').textContent = `🎙 人声分离「${n.title}」：保留哪一轨？`;
+    const last = prefs().sepChoice;
+    const btns = [...box.querySelectorAll('[data-sep-want]')];
+    btns.forEach(b => b.classList.toggle('last', b.dataset.sepWant === last));
+    box.classList.remove('hidden');
+    const done = (v) => { box.classList.add('hidden'); cleanup(); resolve(v); };
+    const picks = btns.map(b => () => {
+      prefs().sepChoice = b.dataset.sepWant; save();
+      done(b.dataset.sepWant);
+    });
+    const cancel = () => done(null);
+    const key = (e) => { if (e.key === 'Escape') cancel(); };
+    const backdrop = (e) => { if (e.target === box) cancel(); };
+    function cleanup() {
+      btns.forEach((b, i) => b.removeEventListener('click', picks[i]));
+      $('#sepChoiceCancel').removeEventListener('click', cancel);
+      document.removeEventListener('keydown', key);
+      box.removeEventListener('pointerdown', backdrop);
+    }
+    btns.forEach((b, i) => b.addEventListener('click', picks[i]));
+    $('#sepChoiceCancel').addEventListener('click', cancel);
+    document.addEventListener('keydown', key);
+    box.addEventListener('pointerdown', backdrop);
+  });
+}
 // 面板可见按钮（v1.29.1 SEV：藏「更多⋯」菜单里看不到，要接到面板上）：
 // 视频/音频生成面板「加防字幕句」同一行；无成片仍可见、变灰点击提示；
 // 分离中变「分离中…点击取消」；分离轨音频多一个「替换成片音轨」按钮。
@@ -4764,13 +4797,13 @@ function updateSepButtons(n) {
     b.textContent = busy ? '⏹ 分离中…点击取消' : '🎙 人声分离';
     b.classList.toggle('sepOff', !n.rel && !busy);
     b.title = busy ? '点击取消本次分离'
-      : n.rel ? '本地免费把成片/音频拆成人声、背景两轨（不上传、不扣费）'
+      : n.rel ? '本地免费分离：点开选保留人声 / 保留环境音 / 两轨都要（不上传、不扣费）'
       : (n.kind === 'video' ? '先生成成片再分离' : '先有音频文件再分离');
   }
   const showR = !!(n && n.kind === 'audio' && n.sepRole && (n.sepSourceId || n.sepSourceRel) && featOn('voiceSeparate'));
   r.classList.toggle('hidden', !showR);
   if (showR) {
-    r.textContent = `用${n.sepRole === 'voice' ? '纯人声' : '背景声'}替换成片音轨`;
+    r.textContent = `用${SEP_ROLE_LABEL[n.sepRole] || '这轨'}替换成片音轨`;
     r.disabled = sepBusy.has(n.id);
   }
 }
@@ -4780,38 +4813,41 @@ function sepMenuItems(n) {
   if (sepBusy.has(n.id))
     items.push({ label: '⏹ 取消人声分离', fn: () => window.api.separateCancel({ nodeId: n.id }) });
   else if (n.kind === 'video' || n.kind === 'audio')
-    items.push({ label: '🎙 人声分离（本地免费·人声/背景两轨）', fn: () => runVoiceSeparate(n) });
+    items.push({ label: '🎙 人声分离（本地免费·选保留人声/环境音）', fn: () => runVoiceSeparate(n) });
   if (n.kind === 'audio' && n.sepRole && (n.sepSourceId || n.sepSourceRel) && !sepBusy.has(n.id))
-    items.push({ label: `用${n.sepRole === 'voice' ? '纯人声' : '背景声'}替换成片音轨（新建视频）`, fn: () => runReplaceTrack(n) });
+    items.push({ label: `用${SEP_ROLE_LABEL[n.sepRole] || '这轨'}替换成片音轨（新建视频）`, fn: () => runReplaceTrack(n) });
   return items;
 }
 async function runVoiceSeparate(n) {
   if (sepBusy.has(n.id)) return;
   if (!n.rel) { toast(n.kind === 'video' ? '先生成成片再分离：这段还没有成片' : '先有音频文件再分离：这个节点还没有音频'); return; }
+  const want = await askSepChoice(n);
+  if (!want) { toast('已取消分离'); return; }
+  const wantLabel = want === 'voice' ? '保留人声（去掉环境音）'
+    : want === 'bg' ? '保留环境音（去掉人声）' : '两轨都要';
   let status = null;
   try { status = await window.api.separateStatus(); } catch {}
   if (status && !status.ready) {
-    const ok = await askConfirm(`🎙 人声分离「${n.title}」：本地免费分离，不上传、不扣费。\n首次使用要下载分离模型+运行时约 ${status.downloadMB}MB 到这台电脑（之后离线可用，不再下载）。\n分离是推测，人声/背景可能有残留，听感以实际为准。\n现在下载并分离？`);
+    const ok = await askConfirm(`🎙 人声分离「${n.title}」·${wantLabel}：本地免费分离，不上传、不扣费。\n首次使用要下载分离模型+运行时约 ${status.downloadMB}MB 到这台电脑（之后离线可用，不再下载）。\n分离是推测，人声/环境音可能有残留，听感以实际为准。\n现在下载并分离？`);
     if (!ok) { toast('已取消，未下载'); return; }
   }
   sepBusy.add(n.id); renderGenerator();
   taskStart(n, '人声分离（本地）');
   try {
-    const r = await window.api.separateLocal({ rel: n.rel, kind: n.kind, projectId: proj.id, title: n.title, nodeId: n.id });
-    const roleLabel = { voice: '人声', bg: '背景' };
+    const r = await window.api.separateLocal({ rel: n.rel, kind: n.kind, projectId: proj.id, title: n.title, nodeId: n.id, want });
     const made = [];
     r.tracks.forEach((t, i) => {
-      const a = addNode(proj, 'audio', n.x + 460, n.y + i * 200, `${n.title}-${roleLabel[t.role]}`);
+      const a = addNode(proj, 'audio', n.x + 460, n.y + i * 200, `${n.title}-${SEP_ROLE_LABEL[t.role]}`);
       a.rel = t.rel; a.fileName = t.fileName;
       a.sepRole = t.role; a.sepSourceId = n.id; a.sepSourceRel = n.kind === 'video' ? n.rel : '';
-      a.history = [{ id: uid(), ver: 1, rel: t.rel, at: Date.now(), seconds: 0, taskId: '', label: '人声分离·' + roleLabel[t.role] }];
+      a.history = [{ id: uid(), ver: 1, rel: t.rel, at: Date.now(), seconds: 0, taskId: '', label: '人声分离·' + SEP_ROLE_LABEL[t.role] }];
       a.currentId = a.history[0].id;
       proj.edges.push({ id: uid(), from: n.id, to: a.id });
       made.push(a);
     });
     save(); await render();
     taskFinish(n, true, '人声分离完成');
-    toast(`人声分离完成（本地免费，用时约 ${r.elapsedSec} 秒）：已建 ${made.map(a => '「' + a.title + '」').join('、')} 两个音频节点。分离可能有残留，听一下两轨` +
+    toast(`人声分离完成（${wantLabel}，本地免费，用时约 ${r.elapsedSec} 秒）：已建 ${made.map(a => '「' + a.title + '」').join('、')} 音频节点。分离可能有残留，听一下` +
       (n.kind === 'video' ? '；选中分离轨，面板上点「替换成片音轨」可换掉成片音轨' : ''), 12000);
   } catch (e) {
     const cancelled = /已取消/.test(e.message || '');
@@ -4830,10 +4866,10 @@ async function runReplaceTrack(a) {
     const r = await window.api.replaceAudioTrack({ videoRel, audioRel: a.rel, projectId: proj.id,
       title: src ? src.title : a.title, label: a.sepRole });
     const v = addNode(proj, 'video', a.x + 460, a.y,
-      `${src ? src.title : a.title}-${a.sepRole === 'voice' ? '纯人声' : '背景声'}版`);
+      `${src ? src.title : a.title}-${SEP_ROLE_LABEL[a.sepRole] || '分离轨'}版`);
     v.rel = r.rel; v.fileName = r.fileName;
     if (src) { v.seconds = src.seconds; v.ratio = src.ratio; }
-    v.history = [{ id: uid(), ver: 1, rel: r.rel, at: Date.now(), seconds: v.seconds || 0, taskId: '', label: '换音轨·' + (a.sepRole === 'voice' ? '纯人声' : '背景声') }];
+    v.history = [{ id: uid(), ver: 1, rel: r.rel, at: Date.now(), seconds: v.seconds || 0, taskId: '', label: '换音轨·' + (SEP_ROLE_LABEL[a.sepRole] || '分离轨') }];
     v.currentId = v.history[0].id;
     proj.edges.push({ id: uid(), from: a.id, to: v.id });
     save(); await render();

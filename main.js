@@ -3,6 +3,7 @@ const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
 const path = require('path');
+const { pathToFileURL } = require('url');
 
 const ZZAI = process.env.CANVAS_ZZAI_BASE || 'https://api.seedance.nz';
 let win = null;
@@ -822,6 +823,26 @@ const SEP_WASM_FILES = [
     ] },
 ];
 const sepJobs = new Map(); // nodeId -> {cancelled, worker}
+// 分离诊断日志（v1.29.2）：原生失败原因以前被 wasm 报错盖住、
+// SEV 真机只看到 protocol 'c'。现在每次尝试都落日志到缓存目录，
+// 最终报错同时报原生+wasm 两边原因。
+function sepLog(msg) {
+  try {
+    fs.mkdirSync(SEP_CACHE(), { recursive: true });
+    fs.appendFileSync(path.join(SEP_CACHE(), 'sep.log'),
+      `[${new Date().toISOString()}] ${msg}\n`);
+  } catch {}
+}
+function sepDiag() {
+  const parts = [`platform=${process.platform} arch=${process.arch}`,
+    `electron=${process.versions.electron || '-'} node=${process.versions.node}`,
+    `cache=${SEP_CACHE()}`];
+  for (const f of [...SEP_NATIVE_FILES, ...SEP_WASM_FILES, SEP_MODEL_FILE]) {
+    try { parts.push(`${f.name}=${fs.statSync(path.join(SEP_CACHE(), f.name)).size}B`); }
+    catch { parts.push(`${f.name}=缺失`); }
+  }
+  return parts.join(' ');
+}
 function sepFileOk(f) {
   try {
     const p = path.join(SEP_CACHE(), f.name);
@@ -907,7 +928,11 @@ const Sep = require(workerData.corePath);
     if (workerData.mode === 'native') {
       const binding = require(path.join(workerData.cacheDir, 'onnxruntime_binding.node'));
       const sess = new binding.InferenceSession();
-      sess.loadModel(path.join(workerData.cacheDir, 'Kim_Vocal_2.onnx'), {
+      // 模型按 ArrayBuffer 喂，不传路径：Windows 下 ORT 按 ANSI 编码
+      // 读路径，用户目录带中文时 loadModel(路径) 会挂（v1.29.2）
+      const mbuf = fs.readFileSync(path.join(workerData.cacheDir, 'Kim_Vocal_2.onnx'));
+      const mab = mbuf.buffer.slice(mbuf.byteOffset, mbuf.byteOffset + mbuf.byteLength);
+      sess.loadModel(mab, 0, mab.byteLength, {
         executionProviders: ['cpu'], graphOptimizationLevel: 'all',
         intraOpNumThreads: workerData.threads, interOpNumThreads: 1, executionMode: 'sequential',
       });
@@ -921,8 +946,16 @@ const Sep = require(workerData.corePath);
       };
     } else {
       const ort = require(path.join(workerData.cacheDir, 'ort.wasm.min.js'));
-      ort.env.wasm.wasmPaths = workerData.cacheDir + path.sep;
-      ort.env.wasm.numThreads = Math.min(4, workerData.threads);
+      // wasm 兜底三件套（v1.29.2 沙箱实证，缺一在 Windows/Node 挂）：
+      // ① mjs 给 file:// URL——ort 内部 ESM import() 拼路径，传裸
+      //    C:\... 被当 protocol 'c'（SEV 真机 v1.29.1 实证）；
+      // ② wasm 字节直接喂 wasmBinary——否则 ort 用 fetch(file://)
+      //    读 .wasm，Node fetch 不支持 file: 直接 fetch failed；
+      // ③ 单线程——多线程 pthread worker 在 Node 里走 blob:/fetch
+      //    加载脚本，同样挂。单线程慢但真能跑，只作原生失败兜底。
+      ort.env.wasm.wasmPaths = { mjs: workerData.wasmMjsUrl };
+      ort.env.wasm.wasmBinary = fs.readFileSync(path.join(workerData.cacheDir, 'ort-wasm-simd-threaded.wasm'));
+      ort.env.wasm.numThreads = 1;
       const sess = await ort.InferenceSession.create(
         fs.readFileSync(path.join(workerData.cacheDir, 'Kim_Vocal_2.onnx')),
         { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
@@ -952,6 +985,7 @@ function sepRunWorker(mode, wavPath, outVocal, outBg, send, job) {
       workerData: {
         corePath: path.join(__dirname, 'renderer', 'sep-core.js'),
         cacheDir: SEP_CACHE(), wavPath, outVocal, outBg, mode,
+        wasmMjsUrl: pathToFileURL(path.join(SEP_CACHE(), 'ort-wasm-simd-threaded.mjs')).href,
         threads: Math.max(1, Math.min(8, os.cpus().length || 4)),
       },
     });
@@ -989,7 +1023,9 @@ ipcMain.handle('audio:separateCancel', async (_e, { nodeId }) => {
   if (job) { job.cancelled = true; if (job.worker) job.worker.terminate().catch(() => {}); }
   return true;
 });
-ipcMain.handle('audio:separateLocal', async (e, { rel, kind, projectId, title, nodeId }) => {
+ipcMain.handle('audio:separateLocal', async (e, { rel, kind, projectId, title, nodeId, want }) => {
+  // want: 'voice' 只留人声 / 'bg' 只留环境音 / 'both' 两轨都要（默认）
+  const wantRole = want === 'voice' || want === 'bg' ? want : 'both';
   const abs = assetInside(rel);
   const send = (msg) => { try { e.sender.send('gen:progress', { nodeId, msg }); } catch {} };
   if (sepJobs.has(nodeId)) throw new Error('这个节点正在分离中，等它跑完或先取消。');
@@ -1020,28 +1056,47 @@ ipcMain.handle('audio:separateLocal', async (e, { rel, kind, projectId, title, n
     const base = safeName(title || 'seg').replace(/\s+/g, '_') || 'seg';
     const nameV = `sep-${base}-voice-${stamp}.wav`;
     const nameB = `sep-${base}-bg-${stamp}.wav`;
-    const outVocal = path.join(dir, nameV), outBg = path.join(dir, nameB);
+    // worker 先写临时目录，只把用户选的那轨拷进素材库（选单轨不留另一轨文件）
+    const tmpVocal = path.join(tmpDir, 'vocal.wav'), tmpBg = path.join(tmpDir, 'bg.wav');
     send('本地分离中（CPU 推理，免费不上传）…');
-    let result;
+    sepLog(`开始分离 want=${wantRole} kind=${kind} ${sepDiag()}`);
+    let result, nativeErr = null;
     if (sepNativeSupported()) {
       try {
-        result = await sepRunWorker('native', wavPath, outVocal, outBg, send, job);
+        result = await sepRunWorker('native', wavPath, tmpVocal, tmpBg, send, job);
+        sepLog('原生运行时分离成功');
       } catch (err) {
         if (job.cancelled) throw err;
-        send('原生运行时没跑起来（' + err.message + '），下载 wasm 兜底运行时再试…');
+        nativeErr = err;
+        sepLog('原生运行时失败：' + (err.stack || err.message || err));
+        send('原生运行时没跑起来（' + err.message + '），改用 wasm 兜底（单线程、较慢）再试…');
         await sepEnsureAssets(send, job, true);
-        result = await sepRunWorker('wasm', wavPath, outVocal, outBg, send, job);
+        try {
+          result = await sepRunWorker('wasm', wavPath, tmpVocal, tmpBg, send, job);
+          sepLog('wasm 兜底分离成功');
+        } catch (werr) {
+          if (job.cancelled) throw werr;
+          sepLog('wasm 兜底也失败：' + (werr.stack || werr.message || werr));
+          throw new Error(`原生运行时失败：${nativeErr.message}；wasm 兜底也失败：${werr.message}（诊断日志在 ${path.join(SEP_CACHE(), 'sep.log')}）`);
+        }
       }
     } else {
-      result = await sepRunWorker('wasm', wavPath, outVocal, outBg, send, job);
+      result = await sepRunWorker('wasm', wavPath, tmpVocal, tmpBg, send, job);
     }
-    if (!fs.existsSync(outVocal) || !fs.existsSync(outBg)) throw new Error('分离完成但输出文件没生成');
+    if (!fs.existsSync(tmpVocal) || !fs.existsSync(tmpBg)) throw new Error('分离完成但输出文件没生成');
+    const tracks = [];
+    if (wantRole !== 'bg') {
+      fs.copyFileSync(tmpVocal, path.join(dir, nameV));
+      tracks.push({ role: 'voice', rel: path.join(projectId || '_misc', nameV), fileName: nameV });
+    }
+    if (wantRole !== 'voice') {
+      fs.copyFileSync(tmpBg, path.join(dir, nameB));
+      tracks.push({ role: 'bg', rel: path.join(projectId || '_misc', nameB), fileName: nameB });
+    }
     return {
-      tracks: [
-        { role: 'voice', rel: path.join(projectId || '_misc', nameV), fileName: nameV },
-        { role: 'bg', rel: path.join(projectId || '_misc', nameB), fileName: nameB },
-      ],
+      tracks, want: wantRole,
       engine: result.engine, chunks: result.chunks,
+      nativeError: nativeErr ? String(nativeErr.message || nativeErr) : '',
       elapsedSec: Math.round((Date.now() - startedAt) / 1000), duration,
     };
   } finally {

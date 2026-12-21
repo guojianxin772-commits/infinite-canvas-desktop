@@ -539,3 +539,16 @@ body{font-size:14px}
 #sepBtn:hover{background:#3a2f16}
 #sepBtn.sepOff{opacity:.45}
 #sepReplaceBtn{border-color:#2e5a44;color:#8fd6ae}
+/* v1.29.2 人声分离选择框：保留人声/保留环境音/两轨都要（SEV 2026-12-21：为什么没有选择） */
+#sepChoiceBox{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:91;display:flex;align-items:center;justify-content:center}
+#sepChoiceBox.hidden{display:none}
+#sepChoiceBox .panel{background:var(--panel,#232323);border:1px solid var(--line2,#333);border-radius:16px;padding:20px;width:min(420px,92vw);display:flex;flex-direction:column;gap:12px}
+#sepChoiceBox h3{font-size:15px;font-weight:600}
+#sepChoiceBox .row{display:flex;gap:8px;align-items:center}
+#sepChoiceBox .row.right{justify-content:flex-end}
+.sepChoiceOpts{display:flex;flex-direction:column;gap:8px}
+.sepChoiceOpts button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:12px 14px;font-size:15px;font-weight:600;text-align:left;border:1px solid #8a6420;color:#f5c86b;background:transparent;border-radius:10px;cursor:pointer}
+.sepChoiceOpts button small{font-size:12px;font-weight:400;color:#9a9a9a}
+.sepChoiceOpts button:hover{background:#3a2f16}
+.sepChoiceOpts button.last{border-color:#f5c86b;background:#2a2110}
+.sepChoiceOpts button.last::after{content:'上次选的';font-size:11px;font-weight:400;color:#c9a45c}

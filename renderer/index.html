@@ -408,6 +408,16 @@
   <input id="askInput">
   <div class="row right"><button id="askCancel">取消</button><button id="askOk" class="primary">确定</button></div>
 </div></div>
+<div id="sepChoiceBox" class="hidden"><div class="panel">
+  <h3 id="sepChoiceTitle">🎙 人声分离：保留哪一轨？</h3>
+  <p class="note">本地免费分离，不上传、不扣费。选哪项就只生成哪条音频节点。</p>
+  <div class="sepChoiceOpts">
+    <button data-sep-want="voice">保留人声<small>去掉环境音/音乐，只留说话声</small></button>
+    <button data-sep-want="bg">保留环境音<small>去掉人声，只留环境音/音乐</small></button>
+    <button data-sep-want="both">两轨都要<small>纯人声、纯环境音各一条</small></button>
+  </div>
+  <div class="row right"><button id="sepChoiceCancel">取消</button></div>
+</div></div>
 <div id="toast" class="hidden"></div>
 <script src="app.js"></script>
 </body></html>
