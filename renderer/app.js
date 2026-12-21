@@ -3688,7 +3688,12 @@ $('#sepBtn')?.addEventListener('click', () => {
 });
 $('#sepReplaceBtn')?.addEventListener('click', () => {
   const n = nodeById(selId); if (!n) return;
-  runReplaceTrack(n);
+  runReplaceTrack(n, 'new');
+});
+$('#sepOverwriteBtn')?.addEventListener('click', () => {
+  const n = nodeById(selId); if (!n) return;
+  if (n.kind === 'audio') runReplaceTrack(n, 'overwrite');
+  else if (n.kind === 'video') runOverwriteFromMux(n);
 });
   $('#genRatio').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.ratio = e.target.value; save(); } });
   $('#genModel').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.model = e.target.value; if (n.model !== 'autodl' && n.resolution === '768p') n.resolution = DEFAULT_RES; save(); renderGenerator(); } });
@@ -4786,10 +4791,51 @@ function askSepChoice(n) {
 }
 // 面板可见按钮（v1.29.1 SEV：藏「更多⋯」菜单里看不到，要接到面板上）：
 // 视频/音频生成面板「加防字幕句」同一行；无成片仍可见、变灰点击提示；
-// 分离中变「分离中…点击取消」；分离轨音频多一个「替换成片音轨」按钮。
+// 分离中变「分离中…点击取消」。
+// v1.29.3 SEV：分离出来怎么替换原片——分离轨面板两按钮并排：
+// 「替换原片音轨（覆盖G16）」写回源段节点（id/位置/提示词/挂图挂声/
+// 字幕/连线全不动，旧成片进历史，时间线按节点引用自动用新片，
+// Ctrl+Z 可撤销）；「生成新视频（保留原片）」旁边新建节点。
+// 已生成的「-纯环境音版」mux 节点面板加「覆盖回原片」。
+function sepTrackSource(a) {
+  const src = (a.sepSourceId && nodeById(a.sepSourceId)) || null;
+  return (src && src.kind === 'video') ? src : null;
+}
+function sepSourceTitle(a) {
+  const src = sepTrackSource(a);
+  return src ? src.title
+    : (a.sepSourceTitle || String(a.title || '').replace(/-(纯人声|纯环境音)$/, '') || '原片');
+}
+// mux 节点（换音轨生成的「-纯环境音版」）找源段：新节点有 sepMuxSourceId
+// 标记；旧节点（v1.29.3 前生成、无标记）按连线反查分离轨的来源，
+// 再不行按标题「G16-纯环境音版」→「G16」对节点名。
+function muxSource(v) {
+  if (!v || v.kind !== 'video') return null;
+  if (v.sepMuxSourceId) {
+    const s = nodeById(v.sepMuxSourceId);
+    if (s && s.kind === 'video' && s.id !== v.id) return s;
+    return null; // 标记过但源段已删，不瞎猜
+  }
+  for (const e of proj.edges) {
+    if (e.to !== v.id) continue;
+    const from = nodeById(e.from);
+    if (from && from.kind === 'audio' && from.sepRole) {
+      const s = sepTrackSource(from);
+      if (s && s.id !== v.id) return s;
+    }
+  }
+  const m = String(v.title || '').match(/^(.*)-(纯人声|纯环境音)版$/);
+  if (m) {
+    const s = proj.nodes.find(x => x.kind === 'video' && x.id !== v.id && x.title === m[1]);
+    if (s) return s;
+  }
+  return null;
+}
+const isMuxNode = (v) => !!(v && v.kind === 'video' && v.rel &&
+  (v.sepMuxSourceId || /-(纯人声|纯环境音)版$/.test(v.title || '')));
 function updateSepButtons(n) {
-  const b = $('#sepBtn'), r = $('#sepReplaceBtn');
-  if (!b || !r) return;
+  const b = $('#sepBtn'), r = $('#sepReplaceBtn'), o = $('#sepOverwriteBtn');
+  if (!b || !r || !o) return;
   const show = !!(n && (n.kind === 'video' || n.kind === 'audio') && featOn('voiceSeparate'));
   b.classList.toggle('hidden', !show);
   if (show) {
@@ -4800,11 +4846,25 @@ function updateSepButtons(n) {
       : n.rel ? '本地免费分离：点开选保留人声 / 保留环境音 / 两轨都要（不上传、不扣费）'
       : (n.kind === 'video' ? '先生成成片再分离' : '先有音频文件再分离');
   }
-  const showR = !!(n && n.kind === 'audio' && n.sepRole && (n.sepSourceId || n.sepSourceRel) && featOn('voiceSeparate'));
-  r.classList.toggle('hidden', !showR);
-  if (showR) {
-    r.textContent = `用${SEP_ROLE_LABEL[n.sepRole] || '这轨'}替换成片音轨`;
+  const isTrack = !!(n && n.kind === 'audio' && n.sepRole && (n.sepSourceId || n.sepSourceRel) && featOn('voiceSeparate'));
+  const mux = !isTrack && featOn('voiceSeparate') && isMuxNode(n);
+  r.classList.toggle('hidden', !isTrack);
+  o.classList.toggle('hidden', !(isTrack || mux));
+  if (isTrack) {
+    const role = SEP_ROLE_LABEL[n.sepRole] || '这轨';
+    o.textContent = `替换原片音轨（覆盖${sepSourceTitle(n)}）`;
+    o.title = `用${role}覆盖「${sepSourceTitle(n)}」原片音轨：原段节点/提示词/连线/时间线引用不动，旧成片进历史可回退，Ctrl+Z可撤销`;
+    o.disabled = sepBusy.has(n.id);
+    r.textContent = '生成新视频（保留原片）';
+    r.title = `用${role}在旁边生成新视频节点，原片保留不动`;
     r.disabled = sepBusy.has(n.id);
+  } else if (mux) {
+    const src = muxSource(n);
+    o.textContent = src ? `覆盖回原片（${src.title}）` : '覆盖回原片';
+    o.title = src
+      ? `把这版写回「${src.title}」原段节点：提示词/连线/时间线引用不动，旧成片进历史可回退，Ctrl+Z可撤销；本节点保留，可手动删`
+      : '找不到源段节点了（可能已删），没法覆盖回原片';
+    o.disabled = sepBusy.has(n.id);
   }
 }
 function sepMenuItems(n) {
@@ -4814,8 +4874,14 @@ function sepMenuItems(n) {
     items.push({ label: '⏹ 取消人声分离', fn: () => window.api.separateCancel({ nodeId: n.id }) });
   else if (n.kind === 'video' || n.kind === 'audio')
     items.push({ label: '🎙 人声分离（本地免费·选保留人声/环境音）', fn: () => runVoiceSeparate(n) });
-  if (n.kind === 'audio' && n.sepRole && (n.sepSourceId || n.sepSourceRel) && !sepBusy.has(n.id))
-    items.push({ label: `用${SEP_ROLE_LABEL[n.sepRole] || '这轨'}替换成片音轨（新建视频）`, fn: () => runReplaceTrack(n) });
+  if (n.kind === 'audio' && n.sepRole && (n.sepSourceId || n.sepSourceRel) && !sepBusy.has(n.id)) {
+    items.push({ label: `替换原片音轨（覆盖${sepSourceTitle(n)}）`, fn: () => runReplaceTrack(n, 'overwrite') });
+    items.push({ label: '生成新视频（保留原片）', fn: () => runReplaceTrack(n, 'new') });
+  }
+  if (isMuxNode(n) && !sepBusy.has(n.id)) {
+    const src = muxSource(n);
+    items.push({ label: src ? `覆盖回原片（${src.title}）` : '覆盖回原片', fn: () => runOverwriteFromMux(n) });
+  }
   return items;
 }
 async function runVoiceSeparate(n) {
@@ -4840,6 +4906,7 @@ async function runVoiceSeparate(n) {
       const a = addNode(proj, 'audio', n.x + 460, n.y + i * 200, `${n.title}-${SEP_ROLE_LABEL[t.role]}`);
       a.rel = t.rel; a.fileName = t.fileName;
       a.sepRole = t.role; a.sepSourceId = n.id; a.sepSourceRel = n.kind === 'video' ? n.rel : '';
+      a.sepSourceTitle = n.title;
       a.history = [{ id: uid(), ver: 1, rel: t.rel, at: Date.now(), seconds: 0, taskId: '', label: '人声分离·' + SEP_ROLE_LABEL[t.role] }];
       a.currentId = a.history[0].id;
       proj.edges.push({ id: uid(), from: n.id, to: a.id });
@@ -4848,37 +4915,74 @@ async function runVoiceSeparate(n) {
     save(); await render();
     taskFinish(n, true, '人声分离完成');
     toast(`人声分离完成（${wantLabel}，本地免费，用时约 ${r.elapsedSec} 秒）：已建 ${made.map(a => '「' + a.title + '」').join('、')} 音频节点。分离可能有残留，听一下` +
-      (n.kind === 'video' ? '；选中分离轨，面板上点「替换成片音轨」可换掉成片音轨' : ''), 12000);
+      (n.kind === 'video' ? `；选中分离轨，面板上点「替换原片音轨（覆盖${n.title}）」直接换掉原片（旧版进历史），或「生成新视频」保留原片` : ''), 12000);
   } catch (e) {
     const cancelled = /已取消/.test(e.message || '');
     taskFinish(n, false, cancelled ? '人声分离已取消' : '人声分离失败');
     toast(cancelled ? '已取消分离' : '人声分离失败：' + (e.message || e), 12000);
   } finally { sepBusy.delete(n.id); renderGenerator(); }
 }
-async function runReplaceTrack(a) {
-  const src = (a.sepSourceId && nodeById(a.sepSourceId)) || null;
-  const videoRel = (src && src.kind === 'video' && src.rel) || a.sepSourceRel || '';
+// mode='overwrite'：mux 后写回源段节点，只换成片文件（addHistory 新版），
+// 节点 id/位置/提示词/挂图挂声/字幕/连线全不动，旧成片留在历史里，
+// 时间线按节点 id 引用自动用新片，save 快照使 Ctrl+Z 可撤销。
+// mode='new'：旁边新建「-纯环境音版」节点，原片保留（旧行为）。
+async function runReplaceTrack(a, mode = 'new') {
+  const src = sepTrackSource(a);
+  if (mode === 'overwrite' && !src) {
+    toast(`源段「${sepSourceTitle(a)}」不在画布上了，没法覆盖原片；可点「生成新视频（保留原片）」另存`, 9000);
+    return;
+  }
+  const videoRel = (src && src.rel) || a.sepSourceRel || '';
   if (!videoRel) { toast('找不到源成片节点了，没法换音轨'); return; }
   if (sepBusy.has(a.id)) return;
   sepBusy.add(a.id); renderGenerator();
-  taskStart(a, '换音轨（本机）');
+  taskStart(a, mode === 'overwrite' ? '覆盖原片音轨（本机）' : '换音轨（本机）');
   try {
     const r = await window.api.replaceAudioTrack({ videoRel, audioRel: a.rel, projectId: proj.id,
       title: src ? src.title : a.title, label: a.sepRole });
+    const role = SEP_ROLE_LABEL[a.sepRole] || '分离轨';
+    if (mode === 'overwrite') {
+      commitHistory(); // 先把上一步变更入栈，覆盖单独成一步可撤
+      const entry = addHistory(src, r.rel, { seconds: src.seconds || 0, label: `换音轨·${role}（覆盖原片）` });
+      src.fileName = r.fileName;
+      delete assetCache[r.rel];
+      save(); await render(); renderGenerator();
+      taskFinish(a, true, '已覆盖原片');
+      toast(`已覆盖「${src.title}」原片音轨（${role}，历史${src.history.length}版）：旧成片在「历史」里可切回，时间线已用新片，Ctrl+Z可撤销`, 12000);
+      return;
+    }
     const v = addNode(proj, 'video', a.x + 460, a.y,
-      `${src ? src.title : a.title}-${SEP_ROLE_LABEL[a.sepRole] || '分离轨'}版`);
+      `${src ? src.title : a.title}-${role}版`);
     v.rel = r.rel; v.fileName = r.fileName;
+    v.sepMuxSourceId = src ? src.id : '';
+    v.sepRole = a.sepRole;
     if (src) { v.seconds = src.seconds; v.ratio = src.ratio; }
-    v.history = [{ id: uid(), ver: 1, rel: r.rel, at: Date.now(), seconds: v.seconds || 0, taskId: '', label: '换音轨·' + (SEP_ROLE_LABEL[a.sepRole] || '分离轨') }];
+    v.history = [{ id: uid(), ver: 1, rel: r.rel, at: Date.now(), seconds: v.seconds || 0, taskId: '', label: '换音轨·' + role }];
     v.currentId = v.history[0].id;
     proj.edges.push({ id: uid(), from: a.id, to: v.id });
     save(); await render();
     taskFinish(a, true, '换音轨完成');
-    toast(`已生成「${v.title}」新视频节点（原片保留），点开听一下`, 9000);
+    toast(`已生成「${v.title}」新视频节点（原片保留），点开听一下；选中它点「覆盖回原片」可写回原段`, 9000);
   } catch (e) {
     taskFinish(a, false, '换音轨失败');
     toast('换音轨失败：' + (e.message || e), 12000);
   } finally { sepBusy.delete(a.id); renderGenerator(); }
+}
+// 已生成的 mux 节点（「G16-纯环境音版」）覆盖回源段：文件已 mux 好，
+// 直接 addHistory 写回源节点，本节点保留不自动删。
+async function runOverwriteFromMux(v) {
+  const src = muxSource(v);
+  if (!src) { toast('找不到源段节点了（可能已删），没法覆盖回原片；这版先留着', 9000); return; }
+  if (src.rel === v.rel) { toast(`「${src.title}」原片已经是这一版了，不用再覆盖`); return; }
+  if (sepBusy.has(v.id)) return;
+  commitHistory();
+  const role = SEP_ROLE_LABEL[v.sepRole] ||
+    ((String(v.title).match(/-(纯人声|纯环境音)版$/) || [])[1]) || '分离轨';
+  addHistory(src, v.rel, { seconds: src.seconds || v.seconds || 0, label: `换音轨·${role}（覆盖原片）` });
+  src.fileName = v.fileName || src.fileName;
+  delete assetCache[v.rel];
+  save(); await render(); renderGenerator();
+  toast(`已覆盖回「${src.title}」原片（${role}，历史${src.history.length}版）：旧成片在「历史」里可切回，时间线已用新片，Ctrl+Z可撤销；「${v.title}」节点保留，可手动删`, 12000);
 }
 
 // ---- v1.25 方案1布局：底部分段条 / 左侧统计 / 右侧标题 / 顶栏下拉与搜索 ----
