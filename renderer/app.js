@@ -149,6 +149,7 @@ function save() {
 // 快照排除：视图缩放平移、生成中状态、账本、偏好（撤销不该动这些）。
 const HIST_MAX = 50;
 let undoStack = [], redoStack = [], histLast = null, histTimer = null, histRestoring = false;
+let histSuspend = 0; // >0 时 save() 不单独记历史步（整包导入合并为一步撤销）
 function histSnapshot() {
   if (!data) return null;
   const clone = JSON.parse(JSON.stringify({ projects: data.projects, activeId: data.activeId, subjects: data.subjects || [] }));
@@ -159,7 +160,7 @@ function histSnapshot() {
   return JSON.stringify(clone);
 }
 function scheduleHistoryCommit() {
-  if (histRestoring || !data || histLast === null) return;
+  if (histRestoring || histSuspend > 0 || !data || histLast === null) return;
   clearTimeout(histTimer);
   histTimer = setTimeout(commitHistory, 400);
 }
@@ -1582,6 +1583,10 @@ async function importPack(file, mediaFiles, pos) {
   const text = await file.text();
   const { segs, endCard, ratio, yellowCards, publish } = parsePack(text);
   if (!segs.length) { toast(`「${file.name}」里没解析到生成段（要 ### G01（12秒）图1=… 标题 + 提示词代码块）`, 9000); return { used: new Set() }; }
+  // 整次导入一步撤销：先把导入前的待合并变更入栈定界，导入期间挂起历史，
+  // 结束时统一记一步（中途 importToNode 的 save() 不会把导入拆成多步）。
+  commitHistory(); histSuspend++;
+  try {
   const used = new Set();
   const baseX = pos ? pos.x : 80;
   let baseY = pos ? pos.y : 80;
@@ -1621,37 +1626,91 @@ async function importPack(file, mediaFiles, pos) {
   }
   let matched = 0, placeholders = [];
   const colW = segColWidth(Math.max(2, ...segs.map(sg => sg.images.length + sg.audios.length)));
+  // 覆盖更新（SEV 2026-12-21：提示词全改后拖修订版全套包直接覆盖）：
+  // 按 G 码匹配画布已有 video 段（标题 G01 / G01 生成段都认），有则原地更新
+  // prompt/秒数/字幕/绑定/黄字/备注/比例/挂图挂声，保留节点 id、位置、成片
+  // 历史、model/resolution 等用户设置；包里有画布没有的新建，画布有包里没有
+  // 的不动。画布已有重复 G 码（两套）时只更新按 y/x 排序的第一套，其余未动。
+  const codeNum = (t) => { const m = /^G(\d+)\b/i.exec(String(t || '').trim()); return m ? +m[1] : null; };
+  const existingByCode = new Map();
+  for (const n of proj.nodes) {
+    if (n.kind !== 'video') continue;
+    const num = codeNum(n.title);
+    if (num === null) continue;
+    if (!existingByCode.has(num)) existingByCode.set(num, []);
+    existingByCode.get(num).push(n);
+  }
+  for (const arr of existingByCode.values()) arr.sort((a, b) => (a.y - b.y) || (a.x - b.x));
+  const packNums = new Set(segs.map(sg => codeNum(sg.code)).filter(x => x !== null));
+  let updated = 0, created = 0, untouched = 0, layoutIdx = 0;
+  for (const [num, arr] of existingByCode) {
+    if (!packNums.has(num)) untouched += arr.length; // 包里没有：整套不动
+    else untouched += arr.length - 1; // 重复套：只更新第一套，其余未动
+  }
+  const claimed = new Set();
   for (let i = 0; i < segs.length; i++) {
     const s = segs[i];
-    const pos = segPos(i, baseX, baseY, colW); // 每列12段，超过横向换列
+    const num = codeNum(s.code);
+    const cand = num !== null ? (existingByCode.get(num) || [])[0] : null;
+    const target = (cand && !claimed.has(cand.id)) ? cand : null;
+    if (target) claimed.add(target.id);
+    const totalRefs = s.images.length + s.audios.length;
+    // 更新段的新素材占位摆在该段左侧同行；新建段走现行分列排版
+    const pos = target ? { x: target.x - Math.max(totalRefs, 2) * 360, y: target.y } : segPos(layoutIdx, baseX, baseY, colW);
     const rowY = pos.y;
     const refs = [];
     let rx = pos.x;
+    // 更新段新建的占位若与旧素材（已断连线但节点还在）重叠，下移避开不叠图
+    const nudgeNew = (n, before) => {
+      if (!target || proj.nodes.length === before) return;
+      let guard = 0;
+      while (guard++ < 20 && proj.nodes.some(o => o !== n && Math.abs(o.x - n.x) < 60 && Math.abs(o.y - n.y) < 60)) n.y += 220;
+    };
     for (const im of s.images) {
       const title = im.token;
+      const before = proj.nodes.length;
       const n = await refNode('image', im.token, title || im.token, im.token, rx, rowY);
+      nudgeNew(n, before);
       if (!refs.includes(n)) refs.push(n);
       rx += 360;
     }
     for (const au of s.audios) {
       const mark = au.variant === 'orig' ? '（原版）' : '';
+      const before = proj.nodes.length;
       const n = await refNode('audio', au.name, au.name + mark + ' 参考声', au.name + mark, rx, rowY, aliasesForName(au.name, learned));
+      nudgeNew(n, before);
       if (!refs.includes(n)) refs.push(n);
       rx += 360;
     }
     refs.forEach(n => { if (n.rel) matched++; else if (!placeholders.includes(n.title)) placeholders.push(n.title); });
-    const v = addNode(proj, 'video', Math.max(rx, pos.x + 720), rowY, s.code);
+    let v;
+    if (target) {
+      v = target; updated++;
+      // 只换包里来的字段；id/位置/成片历史/model/resolution/其它设置全保留
+      v.ratio = ratio;
+    } else {
+      v = addNode(proj, 'video', Math.max(rx, pos.x + 720), rowY, s.code);
+      v.ratio = ratio; v.model = 'wenxi'; v.resolution = DEFAULT_RES;
+      created++; layoutIdx++;
+    }
     v.prompt = s.prompt;
     v.seconds = Math.min(15, Math.max(5, s.seconds));
-    v.ratio = ratio; v.model = 'wenxi'; v.resolution = DEFAULT_RES;
-    if (s.notes.length) v.importNote = s.notes.join('；');
+    v.importNote = s.notes.length ? s.notes.join('；') : '';
     v.subtitles = s.subtitles || [];
     v.bindings = s.bindings || [];
     v.yellowCard = (yellowCards || {})[s.code] || '';
+    // 挂图挂声按新包重建：refOrder 全换；旧素材不再被本段引用的只断本段
+    // 连线（不删素材节点，共享素材对别段的连线不动）；非素材入边保留。
+    const refIds = refs.map(r => r.id);
+    proj.edges = proj.edges.filter(e => {
+      if (e.to !== v.id || refIds.includes(e.from)) return true;
+      const from = nodeById(e.from);
+      return !(from && (from.kind === 'image' || from.kind === 'audio'));
+    });
+    v.refOrder = refIds;
     for (const r of refs) {
       if (!proj.edges.some(e => e.from === r.id && e.to === v.id))
         proj.edges.push({ id: uid(), from: r.id, to: v.id });
-      if (!v.refOrder.includes(r.id)) v.refOrder.push(r.id);
     }
   }
   proj.timeline = proj.timeline || {};
@@ -1663,10 +1722,14 @@ async function importPack(file, mediaFiles, pos) {
   }
   save(); await render();
   const notes = segs.flatMap(s => s.notes);
-  toast(`全套包导入完成：${segs.length} 段已建节点连线（每列${SEG_PER_COL}段，共${Math.ceil(segs.length / SEG_PER_COL)}列）` +
+  toast(`全套包导入完成：覆盖更新 ${updated} 段（提示词/挂图挂声已换新，成片和设置保留）、新建 ${created} 段` +
+    (created ? `（每列${SEG_PER_COL}段）` : '') +
+    (untouched ? `、未动 ${untouched} 段（包里没有的旧段/重复套）` : '') +
+    '，Ctrl+Z 可撤销整次导入' +
     (placeholders.length ? `；${placeholders.length} 个素材没匹配到文件（占位：${placeholders.join('、')}），把图包/音频拖进画布会自动填` : '；素材全部匹配') +
     (notes.length ? `；注意：${notes.join('；')}` : ''), 12000);
-  return { used };
+  return { used, updated, created, untouched };
+  } finally { histSuspend--; scheduleHistoryCommit(); }
 }
 // 拖文件进画布：md 走全套包导入；素材先填占位节点，剩下的建新节点
 async function handleCanvasDrop(files, pos) {
