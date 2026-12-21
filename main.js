@@ -763,6 +763,171 @@ ipcMain.handle('subtitle:cloud', async (e, { rel, projectId, title, nodeId, clou
   }
   throw new Error('云端去字幕超过 20 分钟未完成（任务号 ' + taskId + '），费用以真真后台为准。');
 });
+
+// 人声/背景分离（真真 ZZAI doubao-seed-audio-1.5-separation，v1.28.0，
+// SEV 2026-12-21）：一条混合音频拆成 2 轨——人声对白 / 背景（环境+音乐+
+// 音效）。源音频限 wav/mp3、2 秒–6 分钟、≤90MB，按源时长×返回音轨数
+// 计费，失败退款。两段式：prepare 只抽音轨/上传/预估（不收费），
+// renderer 弹确认框，SEV 点确认才调 submit 真提交，绝不静默扣费、
+// 提交不自动重试（防重复扣费），轮询可重试。
+const SEP_MODEL = 'doubao-seed-audio-1.5-separation';
+const SEP_PROMPT = 'Separate this audio into exactly 2 tracks. ' +
+  'Track 1 (label: 人声): all human speech and dialogue only, every speaker, nothing else. ' +
+  'Track 2 (label: 背景声): everything except human speech — background ambience, music and sound effects, with no voices at all. ' +
+  'Return exactly these 2 tracks.';
+const sepBody = (audioUrl) => ({ model: SEP_MODEL, prompt: SEP_PROMPT, metadata: { audio_urls: [audioUrl], format: 'mp3' } });
+// stems 归类：role 优先（speaker/speech/voice/vocal→人声；sfx/music/
+// background/ambience→背景），role 不明看 label/name/description 关键词
+// （先剥掉 no/without/不要 等否定短语，防「background without speech」误判）。
+// 两轨都判不出时按返回顺序（提示词第一轨人声、第二轨背景）并标 uncertain。
+function classifyStems(stems) {
+  const scored = stems.map((s, i) => {
+    const role = String(s.role || '').toLowerCase();
+    let voice = 0, bg = 0;
+    if (/speaker|speech|voice|vocal|dialogue/.test(role)) voice += 10;
+    if (/sfx|music|background|ambien|effect|noise/.test(role)) bg += 10;
+    const text = [s.label, s.name, s.description].filter(Boolean).join(' ')
+      .replace(/\b(no|without|not)\b[^,;]*/gi, ' ').replace(/(不要|没有|无)[^，；,]*/g, ' ');
+    if (/人声|对白|说话|台词|speech|dialogue|voice|vocal|speaker/i.test(text)) voice += 5;
+    if (/背景|环境|音效|音乐|配乐|background|ambien|sfx|music|effect/i.test(text)) bg += 5;
+    return { ...s, _i: i, _voice: voice, _bg: bg };
+  });
+  const anySignal = scored.some(s => s._voice || s._bg);
+  for (const s of scored) {
+    if (!anySignal) { s.role2 = s._i === 0 ? 'voice' : 'bg'; s.uncertain = true; }
+    else if (s._voice > s._bg) s.role2 = 'voice';
+    else if (s._bg > s._voice) s.role2 = 'bg';
+    else { s.role2 = s._i === 0 ? 'voice' : 'bg'; s.uncertain = true; }
+  }
+  // 恰好两轨却同归一类：信号弱的那条翻到另一类（提示词只要两轨）
+  if (scored.length === 2 && scored[0].role2 === scored[1].role2) {
+    const weak = Math.abs(scored[0]._voice - scored[0]._bg) <= Math.abs(scored[1]._voice - scored[1]._bg) ? scored[0] : scored[1];
+    weak.role2 = weak.role2 === 'voice' ? 'bg' : 'voice';
+    weak.uncertain = true;
+  }
+  return scored;
+}
+ipcMain.handle('audio:separatePrepare', async (e, { rel, kind, title, nodeId }) => {
+  const abs = assetInside(rel);
+  const send = (msg) => { try { e.sender.send('gen:progress', { nodeId, msg }); } catch {} };
+  let probe = null;
+  try { probe = await probeVideo(abs); } catch (err) {
+    if (kind === 'video') throw err; // 视频必须本机抽音轨，无 ffmpeg/ffprobe 明说装法
+  }
+  if (kind === 'video' && probe && !probe.hasAudio) throw new Error('这个视频没有音轨，没法分离人声/背景。');
+  const duration = probe && probe.duration ? probe.duration : null;
+  if (duration && (duration < 2 || duration > 360))
+    throw new Error(`分离只收 2 秒–6 分钟的音频，本段 ${duration.toFixed(1)} 秒${duration > 360 ? '，先裁段再分' : ''}。`);
+  let uploadAbs = abs, tmpDir = null;
+  try {
+    if (kind === 'video' || !/\.(mp3|wav)$/i.test(abs)) {
+      send('本机抽音轨…');
+      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-sep-'));
+      uploadAbs = path.join(tmpDir, 'source.mp3');
+      const r = await runCmd('ffmpeg', ['-y', '-i', abs, '-vn', '-c:a', 'libmp3lame', '-b:a', '192k', uploadAbs], 600000);
+      if (r.code !== 0 || !fs.existsSync(uploadAbs))
+        throw new Error('抽音轨失败（可能没有音轨）：' + r.err.split('\n').filter(Boolean).slice(-2).join(' | '));
+    }
+    if (fs.statSync(uploadAbs).size > 90 * 1024 * 1024) throw new Error('源音频超过 90MB 上限，先压缩或裁段再分。');
+    send('上传源音频到真真…');
+    const audioUrl = await uploadFile(uploadAbs, '源音频');
+    let estimate = null;
+    try {
+      const est = await zzaiFetch('/v1/audio/generations/estimate', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sepBody(audioUrl)),
+      }, 60000, 0);
+      if (est && est.estimate_available && est.amount != null) estimate = { amount: est.amount, currency: est.currency || 'CNY' };
+    } catch { /* 预估不可用不拦，确认框明说价格未知 */ }
+    return { audioUrl, duration, estimate };
+  } finally {
+    if (tmpDir) try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+  }
+});
+ipcMain.handle('audio:separateSubmit', async (e, { audioUrl, projectId, title, nodeId }) => {
+  if (!/^https?:\/\//.test(String(audioUrl || ''))) throw new Error('源音频直链不合法，重新点一次人声分离。');
+  const send = (msg) => { try { e.sender.send('gen:progress', { nodeId, msg }); } catch {} };
+  send('提交人声分离…');
+  const sub = await zzaiFetch('/v1/audio/generations', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sepBody(audioUrl)),
+  }, 90000, 0); // 提交绝不自动重试，防重复扣费
+  const taskId = sub.id || sub.data?.id || sub.task_id || sub.data?.task_id;
+  if (!taskId) throw new Error('提交后没拿到任务号（不要重复点提交，先去真真后台看任务日志）：' + JSON.stringify(sub).slice(0, 300));
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < 20 * 60 * 1000) {
+    await sleep(5000);
+    const q = await zzaiFetch('/v1/audio/generations/' + encodeURIComponent(taskId), {}, 60000, 2);
+    const d = q.data || q;
+    const status = String(d.status || '').toUpperCase();
+    if (status === 'SUCCESS') {
+      const content = d.data?.content || d.content || q.data?.data?.content || {};
+      let stems = Array.isArray(content.stems) ? content.stems.filter(s => s && (s.audio_url || s.url)) : [];
+      if (!stems.length && Array.isArray(content.audio_urls))
+        stems = content.audio_urls.filter(Boolean).map(u => ({ audio_url: u }));
+      if (!stems.length && d.result_url) stems = [{ audio_url: d.result_url }];
+      if (!stems.length) throw new Error('分离完成但没返回音轨直链（任务号 ' + taskId + '）：' + JSON.stringify(d).slice(0, 300));
+      send('下载分离音轨…');
+      const dir = path.join(assetsDir(), projectId || '_misc');
+      fs.mkdirSync(dir, { recursive: true });
+      const stamp = Date.now();
+      const base = safeName(title || 'seg').replace(/\s+/g, '_') || 'seg';
+      const classified = classifyStems(stems.map(s => ({ ...s, audio_url: s.audio_url || s.url })));
+      // 同角色多轨（模型多给了）本机 amix 合成一轨；合不了保留第一条并注明
+      const tracks = [];
+      for (const role2 of ['voice', 'bg']) {
+        const group = classified.filter(s => s.role2 === role2);
+        if (!group.length) continue;
+        const label = role2 === 'voice' ? 'voice' : 'bg';
+        const name = `sep-${base}-${label}-${stamp}.mp3`;
+        const out = path.join(dir, name);
+        if (group.length === 1) {
+          fs.writeFileSync(out, await downloadClip(group[0].audio_url, () => send('下载抖动，正在重试…')));
+        } else {
+          const bufs = [];
+          for (const g of group) bufs.push(await downloadClip(g.audio_url, () => send('下载抖动，正在重试…')));
+          const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-sep-mix-'));
+          try {
+            const ins = bufs.map((b, i) => { const p = path.join(tmpDir, `in${i}.mp3`); fs.writeFileSync(p, b); return p; });
+            const args = ['-y', ...ins.flatMap(p => ['-i', p]),
+              '-filter_complex', `amix=inputs=${ins.length}:duration=longest:normalize=0`, '-c:a', 'libmp3lame', '-b:a', '192k', out];
+            const r = await runCmd('ffmpeg', args, 600000);
+            if (r.code !== 0 || !fs.existsSync(out)) fs.writeFileSync(out, bufs[0]);
+          } finally { try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {} }
+        }
+        tracks.push({ role: role2, rel: path.join(projectId || '_misc', name), fileName: name,
+          uncertain: group.some(g => g.uncertain), merged: group.length });
+      }
+      return { tracks, taskId, usage: d.usage || q.usage || null, stemCount: stems.length };
+    }
+    if (['FAILURE', 'FAILED', 'ERROR'].includes(status)) {
+      const msg = d.fail_reason || d.error?.message || d.message || JSON.stringify(d).slice(0, 500);
+      throw new Error('人声分离失败（费用已退还）：' + msg);
+    }
+    const el = Math.floor((Date.now() - startedAt) / 1000);
+    send(`人声分离中… 已用 ${Math.floor(el / 60)}分${String(el % 60).padStart(2, '0')}秒`);
+  }
+  throw new Error('人声分离超过 20 分钟未完成（任务号 ' + taskId + '），不要重复提交，费用以真真后台为准。');
+});
+// 用分离轨替换成片音轨：本机 ffmpeg mux 新视频（画面 copy 不重编，
+// copy 失败才重编），原片保留。label=人声/背景，进文件名。
+ipcMain.handle('audio:replaceTrack', async (_e, { videoRel, audioRel, projectId, title, label }) => {
+  const vAbs = assetInside(videoRel), aAbs = assetInside(audioRel);
+  const dir = path.join(assetsDir(), projectId || '_misc');
+  fs.mkdirSync(dir, { recursive: true });
+  const name = `mux-${safeName(title || 'seg').replace(/\s+/g, '_')}-${label === 'voice' ? 'voice' : 'bg'}-${Date.now()}.mp4`;
+  const out = path.join(dir, name);
+  let r = await runCmd('ffmpeg', ['-y', '-i', vAbs, '-i', aAbs, '-map', '0:v:0', '-map', '1:a:0',
+    '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', out], 600000);
+  if (r.code !== 0 || !fs.existsSync(out)) {
+    r = await runCmd('ffmpeg', ['-y', '-i', vAbs, '-i', aAbs, '-map', '0:v:0', '-map', '1:a:0',
+      '-c:v', 'libx264', '-crf', '18', '-preset', 'medium', '-pix_fmt', 'yuv420p',
+      '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', out], 1800000);
+  }
+  if (r.code !== 0 || !fs.existsSync(out)) {
+    try { fs.unlinkSync(out); } catch {}
+    throw new Error('换音轨失败：' + r.err.split('\n').filter(Boolean).slice(-3).join(' | '));
+  }
+  return { rel: path.join(projectId || '_misc', name), fileName: name };
+});
 // 时间线混音导出：本机 ffmpeg 把各段（硬切）+黑屏结尾+音乐轨（按音乐点音量自动化）
 // 混成一个 MP4。画布不内置 ffmpeg，没装就明说装法，不假装导出。
 // 音量表达式与预览同一平滑曲线：段界 smoothstep 过渡不断流，抽空渐弱到
