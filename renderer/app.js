@@ -4732,60 +4732,55 @@ async function runSubtitleRemove() {
   $('#subtitlePanel').addEventListener('pointerdown', (e) => { if (e.target.id === 'subtitlePanel') close(); });
 })();
 
-// ---- 人声/背景分离（v1.28.0，真真 Seed Audio 分轨）----
-// 视频段（有成片）/音频节点「更多⋯」或右键 → 🎙 人声分离：先预估弹
-// 确认框（显示预估价，取消不提交不扣费），确认才提交；结果在源节点旁
-// 新建「-人声」「-背景」两个音频节点并连线，原节点不动。分离轨节点
-// 还可「用这轨替换成片音轨」本机 mux 出新视频节点。
+// ---- 人声/背景分离（v1.29.0，本地免费，MDX-Net Kim_Vocal_2）----
+// 视频段（有成片）/音频节点「更多⋯」或右键 → 🎙 人声分离：本机 CPU
+// 推理，不上传、不扣费；首次使用下载模型+运行时约 82MB（确认框明说），
+// 之后离线可用。结果在源节点旁新建「-人声」「-背景」两个音频节点并
+// 连线，原节点不动；分离轨可「用这轨替换成片音轨」本机 mux 新视频。
+// 分离是推测、残留不可避免，听感以真机为准（确认框/完成提示明说）。
 const sepBusy = new Set();
 function sepMenuItems(n) {
   if (!featOn('voiceSeparate') || !n.rel) return [];
   const items = [];
-  if (n.kind === 'video' || n.kind === 'audio')
-    items.push({ label: '🎙 人声分离（人声/背景两轨）', fn: () => runVoiceSeparate(n) });
-  if (n.kind === 'audio' && n.sepRole && (n.sepSourceId || n.sepSourceRel))
+  if (sepBusy.has(n.id))
+    items.push({ label: '⏹ 取消人声分离', fn: () => window.api.separateCancel({ nodeId: n.id }) });
+  else if (n.kind === 'video' || n.kind === 'audio')
+    items.push({ label: '🎙 人声分离（本地免费·人声/背景两轨）', fn: () => runVoiceSeparate(n) });
+  if (n.kind === 'audio' && n.sepRole && (n.sepSourceId || n.sepSourceRel) && !sepBusy.has(n.id))
     items.push({ label: `用${n.sepRole === 'voice' ? '纯人声' : '背景声'}替换成片音轨（新建视频）`, fn: () => runReplaceTrack(n) });
   return items;
 }
 async function runVoiceSeparate(n) {
   if (!n.rel || sepBusy.has(n.id)) return;
-  if (!settings.zzaiKeySet) { toast('还没填真真 API Key，点右上角设置填了再分离', 9000); return; }
+  let status = null;
+  try { status = await window.api.separateStatus(); } catch {}
+  if (status && !status.ready) {
+    const ok = await askConfirm(`🎙 人声分离「${n.title}」：本地免费分离，不上传、不扣费。\n首次使用要下载分离模型+运行时约 ${status.downloadMB}MB 到这台电脑（之后离线可用，不再下载）。\n分离是推测，人声/背景可能有残留，听感以实际为准。\n现在下载并分离？`);
+    if (!ok) { toast('已取消，未下载'); return; }
+  }
   sepBusy.add(n.id);
-  taskStart(n, '人声分离（真真）');
-  let submitted = false, estimate = null;
+  taskStart(n, '人声分离（本地）');
   try {
-    const prep = await window.api.separatePrepare({ rel: n.rel, kind: n.kind, title: n.title, nodeId: n.id });
-    estimate = prep.estimate;
-    const dur = prep.duration ? `源音频 ${prep.duration.toFixed(1)} 秒，` : '';
-    const price = estimate ? `预估 ¥${estimate.amount}` : '预估价拿不到、价格未知（按源时长×2轨计费，实扣以 usage 为准）';
-    const ok = await askConfirm(`🎙 人声分离「${n.title}」：${dur}分离成 2 轨（人声对白 / 背景声），${price}。源音频会上传到真真，失败退款。确认扣费提交？`);
-    if (!ok) { genTasks.delete(n.id); renderTasks(); toast('已取消，未提交、不扣费'); return; }
-    submitted = true;
-    const r = await window.api.separateSubmit({ audioUrl: prep.audioUrl, projectId: proj.id, title: n.title, nodeId: n.id });
-    recordLedger(n, 'success', r.usage, r.taskId, '', { model: 'zzai-separation', estimate: estimate ? estimate.amount : 0, nodeTitle: n.title + '（人声分离）' });
+    const r = await window.api.separateLocal({ rel: n.rel, kind: n.kind, projectId: proj.id, title: n.title, nodeId: n.id });
     const roleLabel = { voice: '人声', bg: '背景' };
     const made = [];
     r.tracks.forEach((t, i) => {
-      const a = addNode(proj, 'audio', n.x + 460, n.y + i * 200,
-        `${n.title}-${roleLabel[t.role]}${t.uncertain ? '（待听确认）' : ''}`);
+      const a = addNode(proj, 'audio', n.x + 460, n.y + i * 200, `${n.title}-${roleLabel[t.role]}`);
       a.rel = t.rel; a.fileName = t.fileName;
       a.sepRole = t.role; a.sepSourceId = n.id; a.sepSourceRel = n.kind === 'video' ? n.rel : '';
-      a.history = [{ id: uid(), ver: 1, rel: t.rel, at: Date.now(), seconds: 0, taskId: r.taskId, label: '人声分离·' + roleLabel[t.role] }];
+      a.history = [{ id: uid(), ver: 1, rel: t.rel, at: Date.now(), seconds: 0, taskId: '', label: '人声分离·' + roleLabel[t.role] }];
       a.currentId = a.history[0].id;
       proj.edges.push({ id: uid(), from: n.id, to: a.id });
       made.push(a);
     });
     save(); await render();
     taskFinish(n, true, '人声分离完成');
-    const uncertain = r.tracks.some(t => t.uncertain);
-    toast(`人声分离完成：已建 ${made.map(a => '「' + a.title + '」').join('、')} 两个音频节点` +
-      (r.usage && r.usage.amount != null ? `，实扣 ¥${r.usage.amount}` : '') +
-      (uncertain ? '。音轨归类没把握、已标「待听确认」，听一下哪条是人声' : '') +
-      (n.kind === 'video' ? '。点分离轨节点「更多⋯」可用这轨替换成片音轨' : ''), 12000);
+    toast(`人声分离完成（本地免费，用时约 ${r.elapsedSec} 秒）：已建 ${made.map(a => '「' + a.title + '」').join('、')} 两个音频节点。分离可能有残留，听一下两轨` +
+      (n.kind === 'video' ? '；点分离轨节点「更多⋯」可用这轨替换成片音轨' : ''), 12000);
   } catch (e) {
-    if (submitted) recordLedger(n, 'failed', null, '', e.message, { model: 'zzai-separation', estimate: estimate ? estimate.amount : 0, nodeTitle: n.title + '（人声分离）' });
-    taskFinish(n, false, '人声分离失败');
-    toast('人声分离失败：' + (e.message || e), 12000);
+    const cancelled = /已取消/.test(e.message || '');
+    taskFinish(n, false, cancelled ? '人声分离已取消' : '人声分离失败');
+    toast(cancelled ? '已取消分离' : '人声分离失败：' + (e.message || e), 12000);
   } finally { sepBusy.delete(n.id); }
 }
 async function runReplaceTrack(a) {

@@ -764,148 +764,290 @@ ipcMain.handle('subtitle:cloud', async (e, { rel, projectId, title, nodeId, clou
   throw new Error('云端去字幕超过 20 分钟未完成（任务号 ' + taskId + '），费用以真真后台为准。');
 });
 
-// 人声/背景分离（真真 ZZAI doubao-seed-audio-1.5-separation，v1.28.0，
-// SEV 2026-12-21）：一条混合音频拆成 2 轨——人声对白 / 背景（环境+音乐+
-// 音效）。源音频限 wav/mp3、2 秒–6 分钟、≤90MB，按源时长×返回音轨数
-// 计费，失败退款。两段式：prepare 只抽音轨/上传/预估（不收费），
-// renderer 弹确认框，SEV 点确认才调 submit 真提交，绝不静默扣费、
-// 提交不自动重试（防重复扣费），轮询可重试。
-const SEP_MODEL = 'doubao-seed-audio-1.5-separation';
-const SEP_PROMPT = 'Separate this audio into exactly 2 tracks. ' +
-  'Track 1 (label: 人声): all human speech and dialogue only, every speaker, nothing else. ' +
-  'Track 2 (label: 背景声): everything except human speech — background ambience, music and sound effects, with no voices at all. ' +
-  'Return exactly these 2 tracks.';
-const sepBody = (audioUrl) => ({ model: SEP_MODEL, prompt: SEP_PROMPT, metadata: { audio_urls: [audioUrl], format: 'mp3' } });
-// stems 归类：role 优先（speaker/speech/voice/vocal→人声；sfx/music/
-// background/ambience→背景），role 不明看 label/name/description 关键词
-// （先剥掉 no/without/不要 等否定短语，防「background without speech」误判）。
-// 两轨都判不出时按返回顺序（提示词第一轨人声、第二轨背景）并标 uncertain。
-function classifyStems(stems) {
-  const scored = stems.map((s, i) => {
-    const role = String(s.role || '').toLowerCase();
-    let voice = 0, bg = 0;
-    if (/speaker|speech|voice|vocal|dialogue/.test(role)) voice += 10;
-    if (/sfx|music|background|ambien|effect|noise/.test(role)) bg += 10;
-    const text = [s.label, s.name, s.description].filter(Boolean).join(' ')
-      .replace(/\b(no|without|not)\b[^,;]*/gi, ' ').replace(/(不要|没有|无)[^，；,]*/g, ' ');
-    if (/人声|对白|说话|台词|speech|dialogue|voice|vocal|speaker/i.test(text)) voice += 5;
-    if (/背景|环境|音效|音乐|配乐|background|ambien|sfx|music|effect/i.test(text)) bg += 5;
-    return { ...s, _i: i, _voice: voice, _bg: bg };
-  });
-  const anySignal = scored.some(s => s._voice || s._bg);
-  for (const s of scored) {
-    if (!anySignal) { s.role2 = s._i === 0 ? 'voice' : 'bg'; s.uncertain = true; }
-    else if (s._voice > s._bg) s.role2 = 'voice';
-    else if (s._bg > s._voice) s.role2 = 'bg';
-    else { s.role2 = s._i === 0 ? 'voice' : 'bg'; s.uncertain = true; }
-  }
-  // 恰好两轨却同归一类：信号弱的那条翻到另一类（提示词只要两轨）
-  if (scored.length === 2 && scored[0].role2 === scored[1].role2) {
-    const weak = Math.abs(scored[0]._voice - scored[0]._bg) <= Math.abs(scored[1]._voice - scored[1]._bg) ? scored[0] : scored[1];
-    weak.role2 = weak.role2 === 'voice' ? 'bg' : 'voice';
-    weak.uncertain = true;
-  }
-  return scored;
+// 人声/背景分离（本地免费版，v1.29.0，SEV 2026-12-21 明令不接真真、
+// 自己做免费的）：MDX-Net Kim_Vocal_2 ONNX 在本机 CPU 推理，
+// 不连任何付费 API、不上传音频。首次使用下载模型+运行时到
+// userData/sep-cache（约 82MB，sha256 校验，多镜像），之后离线可用。
+// 运行时：onnxruntime 原生 win-x64（binding.node + dll 单文件下载，
+// 直接调 binding API，不带 JS 包装层）；原生加载失败自动下 wasm 版兜底。
+// 推理在 worker_threads 子线程跑（DSP 在 renderer/sep-core.js），
+// 界面不堵，可取消。模型预测人声，背景 = 原混音 - 人声*1.009。
+const SEP_CACHE = () => path.join(dataDir(), 'sep-cache', 'v1');
+const SEP_MODEL_FILE = {
+  name: 'Kim_Vocal_2.onnx', size: 66759214,
+  sha256: 'ce74ef3b6a6024ce44211a07be9cf8bc6d87728cc852a68ab34eb8e58cde9c8b',
+  label: '分离模型 Kim_Vocal_2',
+  urls: [
+    'https://hf-mirror.com/aaatmy/uvr-mdx-net-onnx/resolve/main/Kim_Vocal_2.onnx',
+    'https://huggingface.co/aaatmy/uvr-mdx-net-onnx/resolve/main/Kim_Vocal_2.onnx',
+    'https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/Kim_Vocal_2.onnx',
+    'https://huggingface.co/uddompang/kamvox-voice-separator/resolve/main/kim-vocal-2.onnx',
+  ],
+};
+const SEP_NATIVE_FILES = [
+  { name: 'onnxruntime_binding.node', size: 232504, label: '本地运行时绑定',
+    sha256: '258f566365f1ccf035ddfe802cd66d7bf54ea59853095849d781e6cfaea34348',
+    urls: [
+      'https://registry.npmmirror.com/onnxruntime-node/1.20.1/files/bin/napi-v3/win32/x64/onnxruntime_binding.node',
+      'https://unpkg.com/onnxruntime-node@1.20.1/bin/napi-v3/win32/x64/onnxruntime_binding.node',
+    ] },
+  { name: 'onnxruntime.dll', size: 14671872, label: '本地运行时 onnxruntime.dll',
+    sha256: 'd6df558b8501e2de6e4aa1532df0dbe2250b5e0b19c7fbeaea328ffd6df883fe',
+    urls: [
+      'https://registry.npmmirror.com/onnxruntime-node/1.20.1/files/bin/napi-v3/win32/x64/onnxruntime.dll',
+      'https://unpkg.com/onnxruntime-node@1.20.1/bin/napi-v3/win32/x64/onnxruntime.dll',
+    ] },
+];
+const SEP_WASM_FILES = [
+  { name: 'ort.wasm.min.js', size: 49026, label: 'wasm 运行时脚本',
+    sha256: 'e66568724f8848e57cc2a56e4bea3a5b86ce3ff81b2da11eac8ed7ab02b27bd4',
+    urls: [
+      'https://registry.npmmirror.com/onnxruntime-web/1.20.1/files/dist/ort.wasm.min.js',
+      'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.wasm.min.js',
+      'https://unpkg.com/onnxruntime-web@1.20.1/dist/ort.wasm.min.js',
+    ] },
+  { name: 'ort-wasm-simd-threaded.mjs', size: 24618, label: 'wasm 运行时加载器',
+    sha256: '745eb7c0ce6f18a6aa521971b2877babc7ffb27eecb58ab3bc6e5ef4692672e8',
+    urls: [
+      'https://registry.npmmirror.com/onnxruntime-web/1.20.1/files/dist/ort-wasm-simd-threaded.mjs',
+      'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort-wasm-simd-threaded.mjs',
+      'https://unpkg.com/onnxruntime-web@1.20.1/dist/ort-wasm-simd-threaded.mjs',
+    ] },
+  { name: 'ort-wasm-simd-threaded.wasm', size: 11246032, label: 'wasm 运行时',
+    sha256: '207d02be4591c156b0a98f024f3d58005b5b04c92274d759fb390338c63559ea',
+    urls: [
+      'https://registry.npmmirror.com/onnxruntime-web/1.20.1/files/dist/ort-wasm-simd-threaded.wasm',
+      'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort-wasm-simd-threaded.wasm',
+      'https://unpkg.com/onnxruntime-web@1.20.1/dist/ort-wasm-simd-threaded.wasm',
+    ] },
+];
+const sepJobs = new Map(); // nodeId -> {cancelled, worker}
+function sepFileOk(f) {
+  try {
+    const p = path.join(SEP_CACHE(), f.name);
+    if (fs.statSync(p).size !== f.size) return false;
+    const sha = crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
+    return sha === f.sha256;
+  } catch { return false; }
 }
-ipcMain.handle('audio:separatePrepare', async (e, { rel, kind, title, nodeId }) => {
+function sepNativeSupported() { return process.platform === 'win32' && process.arch === 'x64'; }
+function sepNeededFiles(withWasm) {
+  const files = [SEP_MODEL_FILE];
+  if (sepNativeSupported()) files.push(...SEP_NATIVE_FILES);
+  if (withWasm || !sepNativeSupported()) files.push(...SEP_WASM_FILES);
+  return files;
+}
+async function sepDownloadOne(f, send, job) {
+  const dest = path.join(SEP_CACHE(), f.name);
+  if (sepFileOk(f)) return;
+  fs.mkdirSync(SEP_CACHE(), { recursive: true });
+  let lastErr = null;
+  for (let ui = 0; ui < f.urls.length; ui++) {
+    const url = f.urls[ui];
+    if (job && job.cancelled) throw new Error('已取消');
+    const tmp = dest + '.part';
+    try {
+      send(`首次使用下载${f.label}（${(f.size / 1048576).toFixed(1)}MB）…`);
+      const ctrl = new AbortController();
+      // 交替用 Chromium 网络栈（走系统代理）与 Node fetch，一条路不通换另一条
+      const fetchImpl = ui % 2 === 0 ? doFetch : fetch;
+      const r = await Promise.race([
+        fetchImpl(url, { signal: ctrl.signal, headers: { 'User-Agent': 'canvas-desktop/' + currentVersion() } }),
+        sleep(30000).then(() => { ctrl.abort(); throw new Error('连接超时 30 秒'); }),
+      ]);
+      if (!r.ok || !r.body) throw new Error('HTTP ' + r.status);
+      const hash = crypto.createHash('sha256');
+      const ws = fs.createWriteStream(tmp);
+      let got = 0, lastSend = 0;
+      const reader = r.body.getReader();
+      for (;;) {
+        if (job && job.cancelled) { ctrl.abort(); ws.destroy(); throw new Error('已取消'); }
+        // 停滞超时：25 秒没收到数据就断开换镜像，不无限挂住
+        const { done, value } = await Promise.race([
+          reader.read(),
+          sleep(25000).then(() => { ctrl.abort(); throw new Error('下载停滞 25 秒没数据'); }),
+        ]);
+        if (done) break;
+        got += value.length;
+        hash.update(value);
+        if (!ws.write(Buffer.from(value))) await new Promise(res => ws.once('drain', res));
+        if (Date.now() - lastSend > 600) {
+          lastSend = Date.now();
+          send(`下载${f.label} ${(got / 1048576).toFixed(1)}/${(f.size / 1048576).toFixed(1)}MB（${Math.min(100, Math.round(got / f.size * 100))}%）…`);
+        }
+      }
+      await new Promise((res, rej) => { ws.end(res); ws.on('error', rej); });
+      if (got !== f.size) throw new Error(`大小不对（${got} ≠ ${f.size}）`);
+      if (hash.digest('hex') !== f.sha256) throw new Error('sha256 校验不通过');
+      fs.renameSync(tmp, dest);
+      return;
+    } catch (e) {
+      try { fs.unlinkSync(tmp); } catch {}
+      if (job && job.cancelled) throw e;
+      lastErr = e;
+      send(`${f.label}这个源没下成（${e.message}），换镜像重试…`);
+    }
+  }
+  throw new Error(`下载${f.label}失败（所有镜像都试了）：${lastErr ? lastErr.message : ''}。检查网络后重点一次人声分离重试，已下好的文件不会重下。`);
+}
+async function sepEnsureAssets(send, job, withWasm) {
+  for (const f of sepNeededFiles(withWasm)) await sepDownloadOne(f, send, job);
+}
+// worker 代码（eval 注入，require sep-core 与缓存里的运行时）
+const SEP_WORKER_SRC = `
+const { parentPort, workerData } = require('worker_threads');
+const fs = require('fs');
+const path = require('path');
+const Sep = require(workerData.corePath);
+(async () => {
+  try {
+    const wav = Sep.parseWav(fs.readFileSync(workerData.wavPath));
+    if (wav.sampleRate !== 44100) throw new Error('采样率不是 44.1k：' + wav.sampleRate);
+    let runModel, engine;
+    if (workerData.mode === 'native') {
+      const binding = require(path.join(workerData.cacheDir, 'onnxruntime_binding.node'));
+      const sess = new binding.InferenceSession();
+      sess.loadModel(path.join(workerData.cacheDir, 'Kim_Vocal_2.onnx'), {
+        executionProviders: ['cpu'], graphOptimizationLevel: 'all',
+        intraOpNumThreads: workerData.threads, interOpNumThreads: 1, executionMode: 'sequential',
+      });
+      const inName = sess.inputNames[0], outName = sess.outputNames[0];
+      engine = 'native';
+      runModel = async (spec) => {
+        const out = sess.run(
+          { [inName]: { data: spec, dims: [1, 4, 3072, 256], type: 'float32' } },
+          { [outName]: null }, {});
+        return out[outName].data;
+      };
+    } else {
+      const ort = require(path.join(workerData.cacheDir, 'ort.wasm.min.js'));
+      ort.env.wasm.wasmPaths = workerData.cacheDir + path.sep;
+      ort.env.wasm.numThreads = Math.min(4, workerData.threads);
+      const sess = await ort.InferenceSession.create(
+        fs.readFileSync(path.join(workerData.cacheDir, 'Kim_Vocal_2.onnx')),
+        { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
+      const inName = sess.inputNames[0], outName = sess.outputNames[0];
+      engine = 'wasm';
+      runModel = async (spec) => {
+        const out = await sess.run({ [inName]: new ort.Tensor('float32', spec, [1, 4, 3072, 256]) });
+        return out[outName].data;
+      };
+    }
+    parentPort.postMessage({ type: 'ready', engine });
+    const r = await Sep.separateStereo(wav.L, wav.R, runModel,
+      (done, total) => parentPort.postMessage({ type: 'progress', done, total }));
+    fs.writeFileSync(workerData.outVocal, Sep.encodeWav16(r.vocalL, r.vocalR, 44100));
+    fs.writeFileSync(workerData.outBg, Sep.encodeWav16(r.bgL, r.bgR, 44100));
+    parentPort.postMessage({ type: 'done', engine, chunks: r.chunks });
+  } catch (e) {
+    parentPort.postMessage({ type: 'error', message: String(e && e.message || e), stack: String(e && e.stack || '').slice(0, 800) });
+  }
+})();
+`;
+function sepRunWorker(mode, wavPath, outVocal, outBg, send, job) {
+  const { Worker } = require('worker_threads');
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(SEP_WORKER_SRC, {
+      eval: true,
+      workerData: {
+        corePath: path.join(__dirname, 'renderer', 'sep-core.js'),
+        cacheDir: SEP_CACHE(), wavPath, outVocal, outBg, mode,
+        threads: Math.max(1, Math.min(8, os.cpus().length || 4)),
+      },
+    });
+    job.worker = worker;
+    const startedAt = Date.now();
+    let settled = false;
+    const done = (fn, v) => { if (!settled) { settled = true; job.worker = null; worker.terminate().catch(() => {}); fn(v); } };
+    worker.on('message', (m) => {
+      if (m.type === 'progress') {
+        const el = (Date.now() - startedAt) / 1000;
+        const eta = m.done > 0 ? Math.round(el / m.done * (m.total - m.done)) : 0;
+        send(`本地分离中 ${m.done}/${m.total} 块（${Math.round(m.done / m.total * 100)}%）` +
+          (eta > 2 ? `，预计还要约 ${eta >= 60 ? Math.floor(eta / 60) + '分' + (eta % 60) + '秒' : eta + '秒'}` : '') +
+          '，点节点菜单可取消');
+      } else if (m.type === 'done') done(resolve, m);
+      else if (m.type === 'error') done(reject, new Error(m.message));
+    });
+    worker.on('error', (e) => done(reject, e));
+    worker.on('exit', (code) => {
+      if (!settled) done(reject, new Error(job.cancelled ? '已取消分离' : '分离子线程退出（代码 ' + code + '）'));
+    });
+  });
+}
+ipcMain.handle('audio:separateStatus', async () => {
+  const files = sepNeededFiles(false);
+  const missing = files.filter(f => !sepFileOk(f));
+  return {
+    ready: missing.length === 0,
+    downloadMB: Math.round(missing.reduce((s, f) => s + f.size, 0) / 1048576),
+    engine: sepNativeSupported() ? 'native' : 'wasm',
+  };
+});
+ipcMain.handle('audio:separateCancel', async (_e, { nodeId }) => {
+  const job = sepJobs.get(nodeId);
+  if (job) { job.cancelled = true; if (job.worker) job.worker.terminate().catch(() => {}); }
+  return true;
+});
+ipcMain.handle('audio:separateLocal', async (e, { rel, kind, projectId, title, nodeId }) => {
   const abs = assetInside(rel);
   const send = (msg) => { try { e.sender.send('gen:progress', { nodeId, msg }); } catch {} };
-  let probe = null;
-  try { probe = await probeVideo(abs); } catch (err) {
-    if (kind === 'video') throw err; // 视频必须本机抽音轨，无 ffmpeg/ffprobe 明说装法
-  }
-  if (kind === 'video' && probe && !probe.hasAudio) throw new Error('这个视频没有音轨，没法分离人声/背景。');
-  const duration = probe && probe.duration ? probe.duration : null;
-  if (duration && (duration < 2 || duration > 360))
-    throw new Error(`分离只收 2 秒–6 分钟的音频，本段 ${duration.toFixed(1)} 秒${duration > 360 ? '，先裁段再分' : ''}。`);
-  let uploadAbs = abs, tmpDir = null;
-  try {
-    if (kind === 'video' || !/\.(mp3|wav)$/i.test(abs)) {
-      send('本机抽音轨…');
-      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-sep-'));
-      uploadAbs = path.join(tmpDir, 'source.mp3');
-      const r = await runCmd('ffmpeg', ['-y', '-i', abs, '-vn', '-c:a', 'libmp3lame', '-b:a', '192k', uploadAbs], 600000);
-      if (r.code !== 0 || !fs.existsSync(uploadAbs))
-        throw new Error('抽音轨失败（可能没有音轨）：' + r.err.split('\n').filter(Boolean).slice(-2).join(' | '));
-    }
-    if (fs.statSync(uploadAbs).size > 90 * 1024 * 1024) throw new Error('源音频超过 90MB 上限，先压缩或裁段再分。');
-    send('上传源音频到真真…');
-    const audioUrl = await uploadFile(uploadAbs, '源音频');
-    let estimate = null;
-    try {
-      const est = await zzaiFetch('/v1/audio/generations/estimate', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sepBody(audioUrl)),
-      }, 60000, 0);
-      if (est && est.estimate_available && est.amount != null) estimate = { amount: est.amount, currency: est.currency || 'CNY' };
-    } catch { /* 预估不可用不拦，确认框明说价格未知 */ }
-    return { audioUrl, duration, estimate };
-  } finally {
-    if (tmpDir) try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
-  }
-});
-ipcMain.handle('audio:separateSubmit', async (e, { audioUrl, projectId, title, nodeId }) => {
-  if (!/^https?:\/\//.test(String(audioUrl || ''))) throw new Error('源音频直链不合法，重新点一次人声分离。');
-  const send = (msg) => { try { e.sender.send('gen:progress', { nodeId, msg }); } catch {} };
-  send('提交人声分离…');
-  const sub = await zzaiFetch('/v1/audio/generations', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sepBody(audioUrl)),
-  }, 90000, 0); // 提交绝不自动重试，防重复扣费
-  const taskId = sub.id || sub.data?.id || sub.task_id || sub.data?.task_id;
-  if (!taskId) throw new Error('提交后没拿到任务号（不要重复点提交，先去真真后台看任务日志）：' + JSON.stringify(sub).slice(0, 300));
+  if (sepJobs.has(nodeId)) throw new Error('这个节点正在分离中，等它跑完或先取消。');
+  const job = { cancelled: false, worker: null };
+  sepJobs.set(nodeId, job);
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-sep-'));
   const startedAt = Date.now();
-  while (Date.now() - startedAt < 20 * 60 * 1000) {
-    await sleep(5000);
-    const q = await zzaiFetch('/v1/audio/generations/' + encodeURIComponent(taskId), {}, 60000, 2);
-    const d = q.data || q;
-    const status = String(d.status || '').toUpperCase();
-    if (status === 'SUCCESS') {
-      const content = d.data?.content || d.content || q.data?.data?.content || {};
-      let stems = Array.isArray(content.stems) ? content.stems.filter(s => s && (s.audio_url || s.url)) : [];
-      if (!stems.length && Array.isArray(content.audio_urls))
-        stems = content.audio_urls.filter(Boolean).map(u => ({ audio_url: u }));
-      if (!stems.length && d.result_url) stems = [{ audio_url: d.result_url }];
-      if (!stems.length) throw new Error('分离完成但没返回音轨直链（任务号 ' + taskId + '）：' + JSON.stringify(d).slice(0, 300));
-      send('下载分离音轨…');
-      const dir = path.join(assetsDir(), projectId || '_misc');
-      fs.mkdirSync(dir, { recursive: true });
-      const stamp = Date.now();
-      const base = safeName(title || 'seg').replace(/\s+/g, '_') || 'seg';
-      const classified = classifyStems(stems.map(s => ({ ...s, audio_url: s.audio_url || s.url })));
-      // 同角色多轨（模型多给了）本机 amix 合成一轨；合不了保留第一条并注明
-      const tracks = [];
-      for (const role2 of ['voice', 'bg']) {
-        const group = classified.filter(s => s.role2 === role2);
-        if (!group.length) continue;
-        const label = role2 === 'voice' ? 'voice' : 'bg';
-        const name = `sep-${base}-${label}-${stamp}.mp3`;
-        const out = path.join(dir, name);
-        if (group.length === 1) {
-          fs.writeFileSync(out, await downloadClip(group[0].audio_url, () => send('下载抖动，正在重试…')));
-        } else {
-          const bufs = [];
-          for (const g of group) bufs.push(await downloadClip(g.audio_url, () => send('下载抖动，正在重试…')));
-          const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-sep-mix-'));
-          try {
-            const ins = bufs.map((b, i) => { const p = path.join(tmpDir, `in${i}.mp3`); fs.writeFileSync(p, b); return p; });
-            const args = ['-y', ...ins.flatMap(p => ['-i', p]),
-              '-filter_complex', `amix=inputs=${ins.length}:duration=longest:normalize=0`, '-c:a', 'libmp3lame', '-b:a', '192k', out];
-            const r = await runCmd('ffmpeg', args, 600000);
-            if (r.code !== 0 || !fs.existsSync(out)) fs.writeFileSync(out, bufs[0]);
-          } finally { try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {} }
-        }
-        tracks.push({ role: role2, rel: path.join(projectId || '_misc', name), fileName: name,
-          uncertain: group.some(g => g.uncertain), merged: group.length });
+  try {
+    let probe = null;
+    try { probe = await probeVideo(abs); } catch (err) {
+      throw new Error('读不了源文件（需要本机 ffmpeg/ffprobe）：' + err.message);
+    }
+    if (kind === 'video' && probe && !probe.hasAudio) throw new Error('这个视频没有音轨，没法分离人声/背景。');
+    const duration = probe && probe.duration ? probe.duration : null;
+    if (duration && duration > 900)
+      throw new Error(`源音频 ${Math.round(duration / 60)} 分钟太长，本地分离上限 15 分钟，先裁段再分。`);
+    if (duration && duration < 0.5) throw new Error('源音频太短（不到 0.5 秒），没法分离。');
+    await sepEnsureAssets(send, job, false);
+    send('本机抽音轨转 44.1k 立体声…');
+    const wavPath = path.join(tmpDir, 'source.wav');
+    const ex = await runCmd('ffmpeg', ['-y', '-i', abs, '-vn', '-ac', '2', '-ar', '44100',
+      '-c:a', 'pcm_s16le', wavPath], 600000);
+    if (ex.code !== 0 || !fs.existsSync(wavPath))
+      throw new Error('抽音轨失败（可能没有音轨）：' + ex.err.split('\n').filter(Boolean).slice(-2).join(' | '));
+    const dir = path.join(assetsDir(), projectId || '_misc');
+    fs.mkdirSync(dir, { recursive: true });
+    const stamp = Date.now();
+    const base = safeName(title || 'seg').replace(/\s+/g, '_') || 'seg';
+    const nameV = `sep-${base}-voice-${stamp}.wav`;
+    const nameB = `sep-${base}-bg-${stamp}.wav`;
+    const outVocal = path.join(dir, nameV), outBg = path.join(dir, nameB);
+    send('本地分离中（CPU 推理，免费不上传）…');
+    let result;
+    if (sepNativeSupported()) {
+      try {
+        result = await sepRunWorker('native', wavPath, outVocal, outBg, send, job);
+      } catch (err) {
+        if (job.cancelled) throw err;
+        send('原生运行时没跑起来（' + err.message + '），下载 wasm 兜底运行时再试…');
+        await sepEnsureAssets(send, job, true);
+        result = await sepRunWorker('wasm', wavPath, outVocal, outBg, send, job);
       }
-      return { tracks, taskId, usage: d.usage || q.usage || null, stemCount: stems.length };
+    } else {
+      result = await sepRunWorker('wasm', wavPath, outVocal, outBg, send, job);
     }
-    if (['FAILURE', 'FAILED', 'ERROR'].includes(status)) {
-      const msg = d.fail_reason || d.error?.message || d.message || JSON.stringify(d).slice(0, 500);
-      throw new Error('人声分离失败（费用已退还）：' + msg);
-    }
-    const el = Math.floor((Date.now() - startedAt) / 1000);
-    send(`人声分离中… 已用 ${Math.floor(el / 60)}分${String(el % 60).padStart(2, '0')}秒`);
+    if (!fs.existsSync(outVocal) || !fs.existsSync(outBg)) throw new Error('分离完成但输出文件没生成');
+    return {
+      tracks: [
+        { role: 'voice', rel: path.join(projectId || '_misc', nameV), fileName: nameV },
+        { role: 'bg', rel: path.join(projectId || '_misc', nameB), fileName: nameB },
+      ],
+      engine: result.engine, chunks: result.chunks,
+      elapsedSec: Math.round((Date.now() - startedAt) / 1000), duration,
+    };
+  } finally {
+    sepJobs.delete(nodeId);
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
   }
-  throw new Error('人声分离超过 20 分钟未完成（任务号 ' + taskId + '），不要重复提交，费用以真真后台为准。');
 });
 // 用分离轨替换成片音轨：本机 ffmpeg mux 新视频（画面 copy 不重编，
 // copy 失败才重编），原片保留。label=人声/背景，进文件名。
