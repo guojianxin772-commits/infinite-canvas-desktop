@@ -532,3 +532,10 @@ body{font-size:14px}
 .tlRow.dragover{border-color:#c07fff;background:#22162e}
 /* 拖文件到节点上覆盖：落点高亮（2026-12-20） */
 .node.dropReplace .card{outline:none;border-color:#2ea8ff;box-shadow:0 0 0 2px #2ea8ff,0 0 26px rgba(46,168,255,.45)}
+
+/* v1.29.1 人声分离按钮上生成面板：与加防字幕句同一行并排（SEV 2026-12-21：藏菜单里看不到） */
+#genToolRow{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0}
+#sepBtn{border-color:#8a6420;color:#f5c86b;font-weight:600}
+#sepBtn:hover{background:#3a2f16}
+#sepBtn.sepOff{opacity:.45}
+#sepReplaceBtn{border-color:#2e5a44;color:#8fd6ae}

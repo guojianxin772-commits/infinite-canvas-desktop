@@ -1096,6 +1096,7 @@ async function renderGenerator() {
     : pf.errs.length ? '生成（预检有毙·点确认强制）' : '生成';
   $('#genStatus').textContent = n.generating ? (n.status || '生成中…') : '';
   const rq = $('#genRequery'); if (rq) { rq.style.display = !n.generating ? '' : 'none'; rq.textContent = n.pendingTaskId ? '重新查询' : '找回已生成'; }
+  updateSepButtons(n);
   positionGenerator();
 }
 
@@ -1133,6 +1134,7 @@ async function renderImageGenerator(n) {
   $('#genImgBtn').disabled = errs.length > 0 || n.generating || blocked;
   $('#genImgBtn').textContent = n.generating ? '生成中…' : blocked ? (machineState.status === 'running' ? '等 ComfyUI 就绪' : '先开机') : '生成图片';
   $('#genImgStatus').textContent = n.generating ? (n.status || '生成中…') : '';
+  updateSepButtons(n);
   positionGenerator();
 }
 // 扩图垫边：原图居中贴到目标比例画布，空边灰色，交给 Qwen 编辑补内容
@@ -1210,6 +1212,7 @@ async function renderAudioGenerator(n) {
   $('#genAudioBtn').disabled = errs.length > 0 || n.generating || blocked;
   $('#genAudioBtn').textContent = n.generating ? '生成中…' : blocked ? (machineState.status === 'running' ? '等 ComfyUI 就绪' : '先开机') : '生成配音';
   $('#genAudioStatus').textContent = n.generating ? (n.status || '生成中…') : '';
+  updateSepButtons(n);
   positionGenerator();
 }
 async function doFishGenerate() {
@@ -3678,6 +3681,15 @@ $('#antiSubBtn')?.addEventListener('click', () => {
   n.prompt = /overall_soundscape/i.test(p) ? p.replace(/\noverall_soundscape/i, ' ' + sentence + '\noverall_soundscape') : (p.trimEnd() + ' ' + sentence);
   save(); renderGenerator(); toast('防字幕句已加一遍');
 });
+$('#sepBtn')?.addEventListener('click', () => {
+  const n = nodeById(selId); if (!n) return;
+  if (sepBusy.has(n.id)) { window.api.separateCancel({ nodeId: n.id }); return; }
+  runVoiceSeparate(n);
+});
+$('#sepReplaceBtn')?.addEventListener('click', () => {
+  const n = nodeById(selId); if (!n) return;
+  runReplaceTrack(n);
+});
   $('#genRatio').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.ratio = e.target.value; save(); } });
   $('#genModel').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.model = e.target.value; if (n.model !== 'autodl' && n.resolution === '768p') n.resolution = DEFAULT_RES; save(); renderGenerator(); } });
   $('#genUpscale').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.upscale = e.target.value; save(); renderGenerator(); } });
@@ -4739,6 +4751,29 @@ async function runSubtitleRemove() {
 // 连线，原节点不动；分离轨可「用这轨替换成片音轨」本机 mux 新视频。
 // 分离是推测、残留不可避免，听感以真机为准（确认框/完成提示明说）。
 const sepBusy = new Set();
+// 面板可见按钮（v1.29.1 SEV：藏「更多⋯」菜单里看不到，要接到面板上）：
+// 视频/音频生成面板「加防字幕句」同一行；无成片仍可见、变灰点击提示；
+// 分离中变「分离中…点击取消」；分离轨音频多一个「替换成片音轨」按钮。
+function updateSepButtons(n) {
+  const b = $('#sepBtn'), r = $('#sepReplaceBtn');
+  if (!b || !r) return;
+  const show = !!(n && (n.kind === 'video' || n.kind === 'audio') && featOn('voiceSeparate'));
+  b.classList.toggle('hidden', !show);
+  if (show) {
+    const busy = sepBusy.has(n.id);
+    b.textContent = busy ? '⏹ 分离中…点击取消' : '🎙 人声分离';
+    b.classList.toggle('sepOff', !n.rel && !busy);
+    b.title = busy ? '点击取消本次分离'
+      : n.rel ? '本地免费把成片/音频拆成人声、背景两轨（不上传、不扣费）'
+      : (n.kind === 'video' ? '先生成成片再分离' : '先有音频文件再分离');
+  }
+  const showR = !!(n && n.kind === 'audio' && n.sepRole && (n.sepSourceId || n.sepSourceRel) && featOn('voiceSeparate'));
+  r.classList.toggle('hidden', !showR);
+  if (showR) {
+    r.textContent = `用${n.sepRole === 'voice' ? '纯人声' : '背景声'}替换成片音轨`;
+    r.disabled = sepBusy.has(n.id);
+  }
+}
 function sepMenuItems(n) {
   if (!featOn('voiceSeparate') || !n.rel) return [];
   const items = [];
@@ -4751,14 +4786,15 @@ function sepMenuItems(n) {
   return items;
 }
 async function runVoiceSeparate(n) {
-  if (!n.rel || sepBusy.has(n.id)) return;
+  if (sepBusy.has(n.id)) return;
+  if (!n.rel) { toast(n.kind === 'video' ? '先生成成片再分离：这段还没有成片' : '先有音频文件再分离：这个节点还没有音频'); return; }
   let status = null;
   try { status = await window.api.separateStatus(); } catch {}
   if (status && !status.ready) {
     const ok = await askConfirm(`🎙 人声分离「${n.title}」：本地免费分离，不上传、不扣费。\n首次使用要下载分离模型+运行时约 ${status.downloadMB}MB 到这台电脑（之后离线可用，不再下载）。\n分离是推测，人声/背景可能有残留，听感以实际为准。\n现在下载并分离？`);
     if (!ok) { toast('已取消，未下载'); return; }
   }
-  sepBusy.add(n.id);
+  sepBusy.add(n.id); renderGenerator();
   taskStart(n, '人声分离（本地）');
   try {
     const r = await window.api.separateLocal({ rel: n.rel, kind: n.kind, projectId: proj.id, title: n.title, nodeId: n.id });
@@ -4776,19 +4812,19 @@ async function runVoiceSeparate(n) {
     save(); await render();
     taskFinish(n, true, '人声分离完成');
     toast(`人声分离完成（本地免费，用时约 ${r.elapsedSec} 秒）：已建 ${made.map(a => '「' + a.title + '」').join('、')} 两个音频节点。分离可能有残留，听一下两轨` +
-      (n.kind === 'video' ? '；点分离轨节点「更多⋯」可用这轨替换成片音轨' : ''), 12000);
+      (n.kind === 'video' ? '；选中分离轨，面板上点「替换成片音轨」可换掉成片音轨' : ''), 12000);
   } catch (e) {
     const cancelled = /已取消/.test(e.message || '');
     taskFinish(n, false, cancelled ? '人声分离已取消' : '人声分离失败');
     toast(cancelled ? '已取消分离' : '人声分离失败：' + (e.message || e), 12000);
-  } finally { sepBusy.delete(n.id); }
+  } finally { sepBusy.delete(n.id); renderGenerator(); }
 }
 async function runReplaceTrack(a) {
   const src = (a.sepSourceId && nodeById(a.sepSourceId)) || null;
   const videoRel = (src && src.kind === 'video' && src.rel) || a.sepSourceRel || '';
   if (!videoRel) { toast('找不到源成片节点了，没法换音轨'); return; }
   if (sepBusy.has(a.id)) return;
-  sepBusy.add(a.id);
+  sepBusy.add(a.id); renderGenerator();
   taskStart(a, '换音轨（本机）');
   try {
     const r = await window.api.replaceAudioTrack({ videoRel, audioRel: a.rel, projectId: proj.id,
@@ -4806,7 +4842,7 @@ async function runReplaceTrack(a) {
   } catch (e) {
     taskFinish(a, false, '换音轨失败');
     toast('换音轨失败：' + (e.message || e), 12000);
-  } finally { sepBusy.delete(a.id); }
+  } finally { sepBusy.delete(a.id); renderGenerator(); }
 }
 
 // ---- v1.25 方案1布局：底部分段条 / 左侧统计 / 右侧标题 / 顶栏下拉与搜索 ----

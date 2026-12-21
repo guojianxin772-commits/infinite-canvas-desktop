@@ -109,7 +109,7 @@
   <div id="genRefs"></div>
   <div class="inspSec">提示词</div>
   <textarea id="genPrompt" placeholder="提示词：图1首帧、图2起定版板按说话顺序；(S1)第一说话人、(S2)第二说话人，定义行不要写 (Sx)"></textarea>
-  <div><button id="antiSubBtn" title="给当前段提示词加一遍防字幕句（已有不重复加）">加防字幕句</button></div>
+  <div id="genToolRow"><button id="antiSubBtn" title="给当前段提示词加一遍防字幕句（已有不重复加）">加防字幕句</button><button id="sepBtn" title="本地免费把成片/音频拆成人声、背景两轨（不上传、不扣费）">🎙 人声分离</button><button id="sepReplaceBtn" class="hidden" title="用这条分离轨替换成片音轨，新建视频（原片保留）">替换成片音轨</button></div>
   <div id="preflight"></div>
   <div id="genMachine" class="hidden"><span id="genMachineText"></span><label>机器工作流 <select id="genMachineWf"><option value="qiye">七爷-全能（默认）</option><option value="u24">U24-文武双修双采</option></select></label><label>生成后超清 <select id="genUpscale"><option value="off">关（768p原版）</option><option value="1080p">超清1080p</option><option value="1440p">超清1440p</option></select></label><button id="genMachinePower">开机</button></div>
   <div id="genImgRow" class="hidden">
