@@ -1,23 +1,23 @@
 {
-  "version": "1.27.5",
-  "commit": "c709632c57c5a15d1fa4385534fb110438cfe550",
-  "notes": "全套包拖入覆盖更新：修订版full-pack拖进画布按G码匹配已有段原地更新提示词/秒数/字幕/绑定/黄字/挂图挂声，保留成片历史与model/resolution等设置；包里新段新建，包里没有的旧段不动，重复套只更新第一套，toast报更新/新建/未动数，Ctrl+Z撤销整次导入。未动主进程。升级后完全退出画布（托盘也退出）再打开确认1.27.5，验拖修订版full-pack提示词全换、已生成成片还在。Windows真机未验。",
+  "version": "1.28.0",
+  "commit": "f7a57c1075ef16ea675669d5200597eb2e29b6f6",
+  "notes": "人声/背景分离：视频段（有成片）或音频节点「更多⋯」/右键→🎙 人声分离，真真 Seed Audio 分轨拆人声对白/背景声两轨；先预估弹确认框显示预估价，取消不提交不扣费，确认才提交（按源时长×2轨计费，失败退款）；结果在源节点旁新建「-人声」「-背景」音频节点，分离轨可一键用这轨替换成片音轨本机mux出新视频。设置里有独立开关。动了主进程：升级后完全退出画布（托盘也退出）再打开确认1.28.0，拿一段成片分离听两轨干不干净。Windows真机未验。",
   "files": [
     {
       "path": "main.js",
-      "sha256": "395a6d42e1a72e60764d5cb6a6a16717d6407680682ef9e043606926b8e26c9d"
+      "sha256": "1c7420e9da0e4dd770cf1d8e92a2e8044328cd97dcd58590f3c4c13e56d10766"
     },
     {
       "path": "preload.js",
-      "sha256": "77bac2c623710de550c5085a28f34e566778c2ab018bb61154e1bec5d0ac316e"
+      "sha256": "ca19d5034451660107878bad5dec639e2c464edf0715b5ec061fee6743541dc2"
     },
     {
       "path": "package.json",
-      "sha256": "52d16ab15180486d1426721d4dfb9a5d278a40faff1aa88c7c8d4a68475e54b0"
+      "sha256": "d2b5aa8b5328ca3005c9d8a43acbc920469836fb4cca89722f39aba769ff64bf"
     },
     {
       "path": "renderer/index.html",
-      "sha256": "bd92c6d9a44cf1d6ff76906e81bba3f8585704d72d616f60a9432152768eeca5"
+      "sha256": "aa9b7daea7c0cd7960b38091fcd834437a371a04dcfc8b4e1b0ea9317c717da0"
     },
     {
       "path": "renderer/style.css",
@@ -25,7 +25,7 @@
     },
     {
       "path": "renderer/app.js",
-      "sha256": "8e99c2eddc5630282a750b59f6e9473633271d0d259594d9231da4885a8892f3"
+      "sha256": "294e0aabb0c873ccf5887ea38741ea5cb87c622f73ebeca449e6f402e4395487"
     }
   ]
 }
