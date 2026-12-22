@@ -532,7 +532,17 @@ function portPos(n, side) {
   const h = el ? el.offsetHeight : 240;
   return { x: n.x + (side === 'out' ? 400 : 0), y: n.y + h / 2 };
 }
-function edgePath(a, b) {
+function edgePath(a, b, laneY) {
+  // 同簇跨列长线走直角：出端口→上到行间通道→横平→下到入端口，不穿节点不交叉；
+  // 相邻列短线与跨簇线走平滑曲线。
+  if (laneY != null && b.x - a.x > 200) {
+    const r = 14, x1 = a.x + 34, x2 = b.x - 34;
+    const d1 = laneY < a.y ? -1 : 1, d2 = b.y < laneY ? -1 : 1, O = 5000;
+    return `M ${a.x + O} ${a.y + O} L ${x1 - r + O} ${a.y + O} Q ${x1 + O} ${a.y + O} ${x1 + O} ${a.y + d1 * r + O}` +
+      ` L ${x1 + O} ${laneY - d1 * r + O} Q ${x1 + O} ${laneY + O} ${x1 + r + O} ${laneY + O}` +
+      ` L ${x2 - r + O} ${laneY + O} Q ${x2 + O} ${laneY + O} ${x2 + O} ${laneY + d2 * r + O}` +
+      ` L ${x2 + O} ${b.y - d2 * r + O} Q ${x2 + O} ${b.y + O} ${x2 + r + O} ${b.y + O} L ${b.x + O} ${b.y + O}`;
+  }
   const d = Math.max(40, Math.abs(b.x - a.x) / 2);
   return `M ${a.x + 5000} ${a.y + 5000} C ${a.x + d + 5000} ${a.y + 5000}, ${b.x - d + 5000} ${b.y + 5000}, ${b.x + 5000} ${b.y + 5000}`;
 }
@@ -555,7 +565,11 @@ function renderEdges() {
     // 选中节点关联连线高亮；正在生成的视频节点入边加速+更亮（数据流入）
     g.setAttribute('class',
       'src-' + a.kind + (selIds.has(ed.from) || selIds.has(ed.to) ? ' sel' : '') + (b.generating ? ' gen' : ''));
-    const d = edgePath(portPos(a, 'out'), portPos(b, 'in'));
+    const pa = portPos(a, 'out'), pb = portPos(b, 'in');
+    // 同行簇内跨列：走行间通道直角线，跨得越远通道越靠上，互不重叠
+    const laneY = (Math.abs(a.y - b.y) < 2 && pb.x - pa.x > 200)
+      ? a.y - 30 - Math.max(0, Math.round((pb.x - pa.x) / 464) - 1) * 13 : null;
+    const d = edgePath(pa, pb, laneY);
     g.querySelector('.edge-glow').setAttribute('d', d);
     g.querySelector('.edge-flow').setAttribute('d', d);
   }
@@ -649,10 +663,28 @@ async function importToNode(n, file, opts = {}) {
 }
 // ---- 拖入覆盖（2026-12-20 SEV：新图/参考音频/定版板拖进来直接覆盖原来的）----
 // 不弹窗打断；旧版进历史可切回，整步走 save() 快照，Ctrl+Z 可撤销。
+// 共享素材克隆副本同步：每段簇内一份节点引用同一素材文件，覆盖/填入一处，
+// 同 importKey（或同文件名）的其它副本一并换新，生成挂载语义与共享时一致。
+function syncAssetClones(src) {
+  if (!['image', 'audio'].includes(src.kind) || !src.rel) return 0;
+  let changed = 0;
+  for (const o of proj.nodes) {
+    if (o === src || o.kind !== src.kind) continue;
+    const sameKey = src.importKey && o.importKey === src.importKey;
+    const sameFile = src.fileName && o.fileName === src.fileName && matchScore(nodeKeys(o), src.fileName) >= 100;
+    if (!sameKey && !sameFile) continue;
+    if (o.rel !== src.rel) { addHistory(o, src.rel, { label: '同素材同步' }); changed++; }
+    o.fileName = src.fileName;
+    delete assetCache[o.rel];
+  }
+  if (changed) { save(); render(); }
+  return changed;
+}
 async function replaceAsset(n, file) {
   if (kindOfFile(file.name) !== n.kind) return false;
   const had = !!n.rel;
   const ok = await importToNode(n, file, { keepTitle: true, label: had ? '拖入覆盖' : '' });
+  if (ok) syncAssetClones(n);
   return ok ? (had ? 'replaced' : 'filled') : false;
 }
 // 段节点落点匹配：先按文件名对挂载素材打分（占位/已挂都算），高分唯一或≥90全覆盖；
@@ -786,6 +818,7 @@ async function renderHistory() {
     const pickEl = card.querySelector('video, img, .hPick');
     pickEl.addEventListener('click', async () => {
       if (setCurrentVersion(n, h.id)) {
+        syncAssetClones(n);
         save(); await render(); await renderHistory();
         toast(`已切换到第${ver}版，节点上播放的就是这一版`);
       }
@@ -1550,42 +1583,108 @@ function aliasesForName(name, learned) {
   if (cn && learned && learned[cn[0]]) out.push(learned[cn[0]]);
   return [...new Set(out)];
 }
-// ---- 分段排版：竖排每列最多12段，超过横向换列（SEV 2026-12-19：30镜竖排太长）----
-const SEG_PER_COL = 12, SEG_ROW_H = 480, SEG_REF_W = 360;
-function segColWidth(maxRefs) { return (Math.max(2, maxRefs) + 1) * SEG_REF_W + 420; } // 末尾420留连线空间
-function segPos(i, baseX, baseY, colW) {
+// ---- 分类对齐排版（SEV 2026-12-22：MD扔进来框框条条分类对齐，强迫症友好）----
+// 每段一个整齐横排簇：首帧F | 定版板（按挂图顺序）| 参考声 | G段节点，
+// 四类各占固定列带、列左边缘对齐、同段顶边对齐、间距统一、零重叠；
+// 段按G码纵向排，每大列最多11段再横向换大列，像表格横竖都对齐。
+// 共享素材（同一块定版板/同一条参考声被多段挂）是连线蜘蛛网主因：
+// 克隆成每段一份节点、引用同一素材文件（rel相同），连线只在本簇内短横线；
+// 覆盖/填入素材时同importKey副本自动同步（syncAssetClones），挂载语义不变。
+const SEG_PER_COL = 11, NODE_W = 400, COL_GAP = 64, BIG_COL_GAP = 260;
+function segPos(i, baseX, baseY, colW) { // 剧本流水线分镜用：每列11个横向分列
   const col = Math.floor(i / SEG_PER_COL), row = i % SEG_PER_COL;
-  return { x: baseX + col * colW, y: baseY + row * SEG_ROW_H, col, row };
+  return { x: baseX + col * colW, y: baseY + row * 480, col, row };
 }
-// 已有画布重新排版：段节点按G码排序，每列12段横向分列，素材跟随对应段
-// （共享素材靠首次出现的段），只动坐标，不删节点不动连线，Ctrl+Z可撤销。
-function relayoutSegments() {
-  let segs = proj.nodes.filter(n => n.kind === 'video' && /^G\d+/i.test(n.title || ''));
+function segRefsClassified(v) {
+  const refs = refsOf(v).filter(n => n.kind === 'image' || n.kind === 'audio' || n.kind === 'text');
+  const images = refs.filter(n => n.kind === 'image');
+  const voices = refs.filter(n => n.kind !== 'image');
+  return { frame: images[0] || null, boards: images.slice(1), voices };
+}
+function cloneAssetNode(src) {
+  const c = JSON.parse(JSON.stringify(src));
+  c.id = uid(); c.generating = false; c.status = ''; c.taskId = ''; c.pendingTaskId = '';
+  proj.nodes.push(c);
+  return c;
+}
+// 全画布分类排版：只动坐标（+共享素材克隆），节点内容/成片/挂图挂声顺序全保留。
+// 返回排版统计，无段节点返回 null。opts.focus=false 时不移动视图。
+function layoutClusters(opts = {}) {
+  let segs = proj.nodes.filter(n => n.kind === 'video' && /^G\d+/i.test((n.title || '').trim()));
   if (!segs.length) segs = proj.nodes.filter(n => n.pipe === 'storyboard');
-  if (!segs.length) { toast('画布上还没有段节点，先导入全套包再排版', 8000); return; }
-  segs.sort((a, b) => (+((/\d+/.exec(a.title) || [0])[0])) - (+((/\d+/.exec(b.title) || [0])[0])));
-  const refsOfSeg = (v) => {
-    const ids = [...(v.refOrder || [])];
-    for (const e of proj.edges) if (e.to === v.id && !ids.includes(e.from)) ids.push(e.from);
-    return ids.map(id => nodeById(id)).filter(n => n && (n.kind === 'image' || n.kind === 'audio'));
-  };
-  const maxRefs = Math.max(2, ...segs.map(v => refsOfSeg(v).length));
-  const colW = segColWidth(maxRefs);
-  const baseX = Math.min(...segs.map(n => n.x)) - maxRefs * SEG_REF_W;
-  const baseY = Math.min(...segs.map(n => n.y));
-  const placed = new Set();
+  if (!segs.length) return null;
+  const numOf = (n) => { const m = /G(\d+)/i.exec(n.title || ''); return m ? +m[1] : 1e9; };
+  segs.sort((a, b) => numOf(a) - numOf(b) || String(a.title).localeCompare(String(b.title)));
+  // 共享素材克隆：同一素材节点被多段挂时，后面的段各拿一份副本（同文件），
+  // 连线与 refOrder 改指副本，挂图挂声顺序不变。
+  let clones = 0;
+  const claimed = new Set();
+  for (const v of segs) {
+    const refs = refsOf(v).filter(n => n.kind === 'image' || n.kind === 'audio' || n.kind === 'text');
+    const order = [...(v.refOrder || [])];
+    for (const r of refs) {
+      if (!claimed.has(r.id)) { claimed.add(r.id); continue; }
+      const c = cloneAssetNode(r); clones++; claimed.add(c.id);
+      proj.edges = proj.edges.filter(e => !(e.from === r.id && e.to === v.id));
+      proj.edges.push({ id: uid(), from: c.id, to: v.id });
+      const ix = order.indexOf(r.id);
+      if (ix >= 0) order[ix] = c.id; else order.push(c.id);
+    }
+    v.refOrder = order;
+  }
+  const cls = segs.map(segRefsClassified);
+  const maxBoards = Math.max(1, ...cls.map(c => c.boards.length));
+  const maxVoices = Math.max(1, ...cls.map(c => c.voices.length));
+  let cx = NODE_W + COL_GAP;
+  const boardX = [], voiceX = [];
+  for (let i = 0; i < maxBoards; i++) { boardX.push(cx); cx += NODE_W + COL_GAP; }
+  for (let i = 0; i < maxVoices; i++) { voiceX.push(cx); cx += NODE_W + COL_GAP; }
+  const gX = cx, clusterW = gX + NODE_W;
+  // 行高按实际节点高度量（图片未加载完时用380兜底，覆盖400宽16:9图+标题与空卡）
+  let maxH = 380;
+  for (const n of proj.nodes) {
+    const el = document.querySelector(`.node[data-id="${n.id}"]`);
+    if (el) maxH = Math.max(maxH, el.offsetHeight);
+  }
+  const rowH = Math.min(maxH, 560) + 84;
+  const baseX = 80, baseY = 80, placed = new Set();
   segs.forEach((v, i) => {
-    const pos = segPos(i, baseX, baseY, colW);
-    refsOfSeg(v).forEach((r, ri) => {
-      if (placed.has(r.id)) return; // 共享素材只靠首段放一次
-      placed.add(r.id);
-      r.x = pos.x + ri * SEG_REF_W; r.y = pos.y;
-    });
-    v.x = pos.x + Math.max(maxRefs, 2) * SEG_REF_W; v.y = pos.y;
+    const col = Math.floor(i / SEG_PER_COL), row = i % SEG_PER_COL;
+    const ox = baseX + col * (clusterW + BIG_COL_GAP), oy = baseY + row * rowH, c = cls[i];
+    if (c.frame) { c.frame.x = ox; c.frame.y = oy; placed.add(c.frame.id); }
+    c.boards.forEach((b, j) => { b.x = ox + boardX[j]; b.y = oy; placed.add(b.id); });
+    c.voices.forEach((a, j) => { a.x = ox + voiceX[j]; a.y = oy; placed.add(a.id); });
+    v.x = ox + gX; v.y = oy; placed.add(v.id);
   });
-  save(); render();
+  // 其余节点（文本/游离素材/未归段节点）下方网格区按类分组排，同样零重叠
+  const rest = proj.nodes.filter(n => !placed.has(n.id))
+    .sort((a, b) => (a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : 0) || String(a.title).localeCompare(String(b.title)));
   const cols = Math.ceil(segs.length / SEG_PER_COL);
-  toast(`重新排版完成：${segs.length} 段，每列${SEG_PER_COL}段，共${cols}列横向排开，节点连线未动（Ctrl+Z可撤销）`, 9000);
+  const totalW = cols * (clusterW + BIG_COL_GAP) - BIG_COL_GAP;
+  const perRow = Math.max(1, Math.floor((totalW + COL_GAP) / (NODE_W + COL_GAP)));
+  const restY = baseY + Math.min(SEG_PER_COL, segs.length) * rowH + 180;
+  rest.forEach((n, i) => {
+    n.x = baseX + (i % perRow) * (NODE_W + COL_GAP);
+    n.y = restY + Math.floor(i / perRow) * rowH;
+  });
+  if (opts.focus !== false) {
+    // 定位到第一大列顶部：整簇宽度入画，不用自己找
+    view.k = Math.max(0.22, Math.min(0.85, Math.max(600, innerWidth - 300) / clusterW));
+    view.x = 268 - baseX * view.k;
+    view.y = 76 - baseY * view.k;
+    applyView();
+  }
+  return { segs: segs.length, clones, cols, clusterW, rowH, maxBoards, maxVoices, rest: rest.length };
+}
+// 已有画布重新排版：一键把乱局整理成分类对齐表格，只动坐标（+共享素材克隆），
+// 成片/连线/挂载全保留，Ctrl+Z可撤销。
+function relayoutSegments() {
+  const r = layoutClusters();
+  if (!r) { toast('画布上还没有段节点，先导入全套包再排版', 8000); return; }
+  save(); render();
+  toast(`重新排版完成：${r.segs} 段分类对齐成表（首帧|定版板|参考声|G段，每列${SEG_PER_COL}段共${r.cols}大列）` +
+    (r.clones ? `，共享素材克隆 ${r.clones} 份各归本段（同一文件，覆盖自动同步）` : '') +
+    '，成片连线挂载未动，Ctrl+Z可撤销', 10000);
 }
 async function importPack(file, mediaFiles, pos) {
   const text = await file.text();
@@ -1596,11 +1695,9 @@ async function importPack(file, mediaFiles, pos) {
   commitHistory(); histSuspend++;
   try {
   const used = new Set();
-  const baseX = pos ? pos.x : 80;
-  let baseY = pos ? pos.y : 80;
-  if (proj.nodes.length && !pos) baseY = Math.max(...proj.nodes.map(n => n.y)) + 520;
-  // 共享素材（定版板/参考声）跨段复用同一节点；画布上已有的同名素材也复用
-  const shared = new Map();
+  // 每段一份素材节点（分类对齐排版）：同一块定版板/同一条参考声在每段簇内
+  // 各放一份克隆节点引用同一素材文件，连线只在本簇内，不再跨段蜘蛛网；
+  // 覆盖素材时同 importKey 副本自动同步。导入完自动全画布分类排版成表。
   // 学别名：段内第一块定版板后缀（B1-xiaoqi→xiaoqi）对应说话人1的中文名
   const learned = {};
   for (const sg of segs) {
@@ -1617,23 +1714,33 @@ async function importPack(file, mediaFiles, pos) {
      // 旧版留下的空占位（键带（原版）后缀）也复用，不另建一个空的
      (!n.rel && n.importKey && normStem(n.importKey) === normStem(key) &&
       variantOfKeys([n.importKey, n.title]) === variantOfKeys([key, title]))));
-  async function refNode(kind, key, title, matchToken, x, y, aliases) {
-    if (shared.has(kind + ':' + key)) return shared.get(kind + ':' + key);
-    let n = findExisting(key, kind, title);
-    if (!n) {
-      n = addNode(proj, kind, x, y, title);
-      n.importKey = key;
-      if (aliases && aliases.length) n.importAliases = aliases;
+  // 本段素材节点：修订包覆盖时先复用本段已有同键节点（不堆新节点）；
+  // 否则新建一份克隆，画布上已有同名素材有文件就复制引用（rel相同），
+  // 没文件再从同批拖入文件里匹配填入。
+  async function refNode(kind, key, title, matchToken, aliases, oldRefs, usedOld) {
+    let n = (oldRefs || []).find(o => !usedOld.has(o.id) && o.kind === kind &&
+      ((o.importKey && o.importKey === key) ||
+       (normStem(o.importKey || o.title) === normStem(key) &&
+        variantOfKeys([o.importKey, o.title]) === variantOfKeys([key, title]))));
+    if (n) usedOld.add(n.id);
+    else {
+      n = addNode(proj, kind, 80, 80, title);
+      const donor = findExisting(key, kind, title);
+      if (donor && donor.rel) {
+        n.rel = donor.rel; n.fileName = donor.fileName; n.duration = donor.duration || 0;
+        if (donor.history) { n.history = JSON.parse(JSON.stringify(donor.history)); n.currentId = donor.currentId; }
+      }
     }
-    if (!n.rel) { // 新建或复用的空占位：同批文件里找匹配填入
+    n.importKey = key;
+    if (aliases && aliases.length) n.importAliases = aliases;
+    n.title = title;
+    if (!n.rel) {
       const f = matchFileFor(matchToken, mediaFiles, kind, aliases);
-      if (f) { used.add(f); await importToNode(n, f); n.title = title; }
+      if (f) { used.add(f); await importToNode(n, f); n.title = title; syncAssetClones(n); }
     }
-    shared.set(kind + ':' + key, n);
     return n;
   }
   let matched = 0, placeholders = [];
-  const colW = segColWidth(Math.max(2, ...segs.map(sg => sg.images.length + sg.audios.length)));
   // 覆盖更新（SEV 2026-12-21：提示词全改后拖修订版全套包直接覆盖）：
   // 按 G 码匹配画布已有 video 段（标题 G01 / G01 生成段都认），有则原地更新
   // prompt/秒数/字幕/绑定/黄字/备注/比例/挂图挂声，保留节点 id、位置、成片
@@ -1650,7 +1757,7 @@ async function importPack(file, mediaFiles, pos) {
   }
   for (const arr of existingByCode.values()) arr.sort((a, b) => (a.y - b.y) || (a.x - b.x));
   const packNums = new Set(segs.map(sg => codeNum(sg.code)).filter(x => x !== null));
-  let updated = 0, created = 0, untouched = 0, layoutIdx = 0;
+  let updated = 0, created = 0, untouched = 0;
   for (const [num, arr] of existingByCode) {
     if (!packNums.has(num)) untouched += arr.length; // 包里没有：整套不动
     else untouched += arr.length - 1; // 重复套：只更新第一套，其余未动
@@ -1662,33 +1769,18 @@ async function importPack(file, mediaFiles, pos) {
     const cand = num !== null ? (existingByCode.get(num) || [])[0] : null;
     const target = (cand && !claimed.has(cand.id)) ? cand : null;
     if (target) claimed.add(target.id);
-    const totalRefs = s.images.length + s.audios.length;
-    // 更新段的新素材占位摆在该段左侧同行；新建段走现行分列排版
-    const pos = target ? { x: target.x - Math.max(totalRefs, 2) * 360, y: target.y } : segPos(layoutIdx, baseX, baseY, colW);
-    const rowY = pos.y;
+    // 坐标导入完统一分类排版，这里不摆位；oldRefs 供本段素材复用
+    const oldRefs = target ? refsOf(target).filter(o => o.kind === 'image' || o.kind === 'audio') : [];
+    const usedOld = new Set();
     const refs = [];
-    let rx = pos.x;
-    // 更新段新建的占位若与旧素材（已断连线但节点还在）重叠，下移避开不叠图
-    const nudgeNew = (n, before) => {
-      if (!target || proj.nodes.length === before) return;
-      let guard = 0;
-      while (guard++ < 20 && proj.nodes.some(o => o !== n && Math.abs(o.x - n.x) < 60 && Math.abs(o.y - n.y) < 60)) n.y += 220;
-    };
     for (const im of s.images) {
-      const title = im.token;
-      const before = proj.nodes.length;
-      const n = await refNode('image', im.token, title || im.token, im.token, rx, rowY);
-      nudgeNew(n, before);
+      const n = await refNode('image', im.token, im.token, im.token, null, oldRefs, usedOld);
       if (!refs.includes(n)) refs.push(n);
-      rx += 360;
     }
     for (const au of s.audios) {
       const mark = au.variant === 'orig' ? '（原版）' : '';
-      const before = proj.nodes.length;
-      const n = await refNode('audio', au.name, au.name + mark + ' 参考声', au.name + mark, rx, rowY, aliasesForName(au.name, learned));
-      nudgeNew(n, before);
+      const n = await refNode('audio', au.name, au.name + mark + ' 参考声', au.name + mark, aliasesForName(au.name, learned), oldRefs, usedOld);
       if (!refs.includes(n)) refs.push(n);
-      rx += 360;
     }
     refs.forEach(n => { if (n.rel) matched++; else if (!placeholders.includes(n.title)) placeholders.push(n.title); });
     let v;
@@ -1697,9 +1789,9 @@ async function importPack(file, mediaFiles, pos) {
       // 只换包里来的字段；id/位置/成片历史/model/resolution/其它设置全保留
       v.ratio = ratio;
     } else {
-      v = addNode(proj, 'video', Math.max(rx, pos.x + 720), rowY, s.code);
+      v = addNode(proj, 'video', 80, 80, s.code);
       v.ratio = ratio; v.model = 'wenxi'; v.resolution = DEFAULT_RES;
-      created++; layoutIdx++;
+      created++;
     }
     v.prompt = s.prompt;
     v.seconds = Math.min(15, Math.max(5, s.seconds));
@@ -1720,6 +1812,14 @@ async function importPack(file, mediaFiles, pos) {
       if (!proj.edges.some(e => e.from === r.id && e.to === v.id))
         proj.edges.push({ id: uid(), from: r.id, to: v.id });
     }
+    if (target) {
+      const dead = oldRefs.filter(o => !refIds.includes(o.id) && o.importKey &&
+        !proj.edges.some(e => e.from === o.id || e.to === o.id));
+      if (dead.length) {
+        const ids = new Set(dead.map(o => o.id));
+        proj.nodes = proj.nodes.filter(o => !ids.has(o.id));
+      }
+    }
   }
   proj.timeline = proj.timeline || {};
   if (publish && (publish.title || publish.body)) proj.timeline.publish = publish;
@@ -1729,9 +1829,11 @@ async function importPack(file, mediaFiles, pos) {
     proj.timeline.endSeconds = endCard.seconds;
   }
   save(); await render();
+  const lay = layoutClusters(); // MD扔进来就分类对齐成表（全排，成片内容不动）
+  if (lay) { save(); await render(); }
   const notes = segs.flatMap(s => s.notes);
   toast(`全套包导入完成：覆盖更新 ${updated} 段（提示词/挂图挂声已换新，成片和设置保留）、新建 ${created} 段` +
-    (created ? `（每列${SEG_PER_COL}段）` : '') +
+    (lay ? `，已自动分类排版成表（首帧|定版板|参考声|G段，${lay.cols}大列${lay.clones ? `，共享素材克隆${lay.clones}份各归本段` : ''}）` : '') +
     (untouched ? `、未动 ${untouched} 段（包里没有的旧段/重复套）` : '') +
     '，Ctrl+Z 可撤销整次导入' +
     (placeholders.length ? `；${placeholders.length} 个素材没匹配到文件（占位：${placeholders.join('、')}），把图包/音频拖进画布会自动填` : '；素材全部匹配') +
@@ -1763,7 +1865,7 @@ async function handleCanvasDrop(files, pos) {
         const top = Math.max(...scored.map(x => x.sc));
         for (const { n } of scored.filter(x => x.sc === top)) {
           const t = n.title;
-          if (await importToNode(n, f)) { n.title = t; filled++; } else failed.push(f.name);
+          if (await importToNode(n, f)) { n.title = t; filled++; syncAssetClones(n); } else failed.push(f.name);
         }
         continue;
       }
@@ -1791,6 +1893,7 @@ async function handleCanvasDrop(files, pos) {
       (missing.length ? `；还缺 ${missing.length} 个（${[...new Set(missing.map(n => n.title))].join('、')}）` : (filled ? '；占位全填满' : '')) +
       (failed.length ? `；导入失败 ${failed.length} 个：${failed.join('、')}` : ''), 12000);
   await fillPlaceholdersFromOrphans(false);
+  if (mds.length && layoutClusters()) { save(); await render(); }
 }
 // 游离素材节点（有文件、无连线）归位到同名占位：内容移入占位，删游离节点
 async function fillPlaceholdersFromOrphans(manual) {
