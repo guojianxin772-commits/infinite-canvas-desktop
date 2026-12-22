@@ -1,0 +1,127 @@
+{
+  "approvals": "Approval center",
+  "approvalsEmpty": "Nothing awaiting approval",
+  "approvalsHint": "Spending / publishing / deleting goes through you first",
+  "bill": "Today's bill",
+  "billPending": "Billing channel not connected",
+  "billPendingDesc": "Per-member spend is not wired to real billing data yet, so no estimated numbers are shown. Actual charges will be summarized here once connected.",
+  "channel": {
+    "api": "API",
+    "cli": "CLI direct",
+    "leader": "Leader channel",
+    "localAgent": "Local deputy",
+    "notConnected": "Not connected",
+    "web": "Web dispatch"
+  },
+  "channelPanel": {
+    "configuredUntested": "Configured · untested",
+    "connected": "Connected (HTTP {{status}})",
+    "failed": "Connection failed: {{reason}}",
+    "notConnected": "Not connected",
+    "test": "Test connection",
+    "timeout": "Timed out (no response in 5s)",
+    "tokenPlaceholder": "Token (stored locally only, never in chat)"
+  },
+  "commander": "Muse · Commander",
+  "commanderHint": "Goals go to the current team's Leader for breakdown and dispatch; once the external Muse leader channel is connected, command happens here.",
+  "detectedAs": "Catalog match: {{name}}",
+  "dispatch": "Dispatch goal",
+  "dispatchFail": "Send failed; make sure the team session is running",
+  "dispatchOk": "Goal sent to the current team",
+  "feed": "Live activity",
+  "feedEmpty": "No activity yet. Team messages and task changes will appear here in real time.",
+  "goApprove": "Handle in team page",
+  "goalPlaceholder": "Give a goal, e.g. finish #184 tonight, budget ¥10, stop on voice mix-up",
+  "group": {
+    "advisor": "Advisors",
+    "leader": "Leader",
+    "local": "Local deputies",
+    "production": "Production tools"
+  },
+  "leader": {
+    "addressPlaceholder": "Bridge address, e.g. http://100.x.x.x:18787",
+    "desc": "Entry 1: dispatch goals in this app. Entry 2: Muse dispatches remotely from the main chat via the local bridge, with activity synced back here. Until the bridge is running and a test passes, status honestly shows not connected.",
+    "step1": "Start the local bridge (leader-bridge) on this PC with a token env var",
+    "step2": "Expose the bridge only over the Tailscale private network, never the public internet",
+    "step3": "Enter the bridge address and token below, then test the connection",
+    "title": "Muse leader channel (dual entry)"
+  },
+  "memberCount": "{{count}} members",
+  "noTeamDesc": "Create a Team Mode team on the left first; activity, tasks and approvals will stream here. Roster status reflects real local detection; unconnected members are honestly marked as not connected.",
+  "noTeamTitle": "No team yet",
+  "pendingCount": "{{count}} pending confirmations",
+  "role": {
+    "artcraft": "Image / video model aggregation",
+    "chatgpt": "Second opinion",
+    "claude": "Long-form / script review / code",
+    "comfyui": "Local image generation / subtitle removal",
+    "deepseek": "Chinese colloquial / domestic info",
+    "doubao": "Chinese backup",
+    "dumate": "Local execution · second tier",
+    "gemini": "Image generation / visual review",
+    "moyin": "Voiceover",
+    "muse": "Commander · planning / dispatch / review",
+    "qianwen": "Chinese backup / Qwen Code",
+    "workbuddy": "Local execution · files / apps / canvas",
+    "zzai": "H3 video generation · main channel"
+  },
+  "selectTeam": "Current team",
+  "status": {
+    "apiPending": "API not connected",
+    "detectedOffline": "Installed · offline",
+    "detectedOnline": "Detected · online",
+    "detectedUnchecked": "Detected · unchecked",
+    "leaderPending": "Leader channel not connected",
+    "notDetected": "Not detected",
+    "pending": "Not connected",
+    "webManual": "Web dispatch · awaiting manual fill-in"
+  },
+  "taskStatus": {
+    "blocked": "Blocked",
+    "completed": "Completed",
+    "inProgress": "In progress",
+    "other": "Other",
+    "pending": "Pending"
+  },
+  "tasks": "Task queue",
+  "tasksEmpty": "No tasks",
+  "team": "AI Team",
+  "teamCapable": "Team capable",
+  "templates": {
+    "accountPatrol": {
+      "body": "[Dispatch · Account patrol]\nObjective: patrol four-platform account health and data anomalies; alert immediately on anything abnormal.\nSuggested members: WorkBuddy reads backends, Muse judges and summarizes.\nDeliverable: patrol verdict (key numbers per platform + anomaly list + suggested actions); explicitly state when all clear.\nBudget cap: ¥0 (read-only).\nStop-loss: expired login only triggers a scan reminder, never proxy login; unreadable metrics marked unreadable, never stale numbers.\nAcceptance: view drops / completion anomalies / follower stalls / comment anomalies / login expiry each checked; numbers carry read time.\nForbidden: no account setting changes; no replying or publishing; no follow-farming or bought traffic.",
+      "name": "Account data patrol"
+    },
+    "commentDraft": {
+      "body": "[Dispatch · Comment reply drafts]\nObjective: collect new comments across four platforms, classify them, and draft replies for SEV approval.\nSuggested members: WorkBuddy collects, DeepSeek/Doubao draft in Qiye's voice, Muse reviews.\nDeliverable: per-comment list (platform/original/class/draft); drafts expire in 24h.\nBudget cap: ¥0.5.\nStop-loss: flame wars, complaints, business offers and sensitive content are escalated without drafts; expired login means stop and wait for scan.\nAcceptance: accurate classes (question/praise/doubt/ad/sensitive); replies sound human, not templated; no links, no promises.\nForbidden: never auto-send — SEV approves each reply; no bulk replies, max 20 per platform per day; DMs are draft-only.",
+      "name": "Comment reply drafts"
+    },
+    "dailyReport": {
+      "body": "[Dispatch · Daily platform report]\nObjective: deliver the four-platform report (Channels/Kuaishou/Douyin/Xiaohongshu) before 09:30 with story candidates for SEV to pick.\nSuggested members: WorkBuddy collects backend data, Muse analyzes.\nDeliverable: report (views/completion/followers/comments + day-over-day) + candidates (top pick + backups, each tied to a verified signal).\nBudget cap: ¥0 (read-only).\nStop-loss: if any platform login expired, stop and ask SEV to scan; unreadable metrics are marked unreadable, never filled with stale numbers.\nAcceptance: all four platforms present; numbers carry source and read time; candidates ranked by verified signals; 2-4 concrete optimization actions.\nForbidden: no publishing, no replying, no follow-farming, no account setting changes.",
+      "name": "Daily platform report"
+    },
+    "publishPrep": {
+      "body": "[Dispatch · Publish prep]\nObjective: prepare publish materials for a finished video and upload as draft for SEV final review. Video: [fill] Platform: [fill]\nSuggested members: Muse writes title/tags/cover copy, WorkBuddy uploads the draft on SEV's PC.\nDeliverable: title (top pick + backup) + tags + cover + draft-ready screenshot + suggested publish time.\nBudget cap: ¥0.\nStop-loss: expired login means stop and wait for SEV scan; wrong platform line (family stories to Channels, youth stories to Douyin) gets reported, not forced.\nAcceptance: title hits conflict/fact/number; no cross-line posting; AI-generated declaration set per platform rules; draft matches final video.\nForbidden: never click publish — SEV publishes personally; no follow-farming; no editing the video.",
+      "name": "Publish prep (draft)"
+    },
+    "story": {
+      "body": "[Dispatch · Produce one story]\nObjective: produce one Qiye story (16:9) from the story and POV SEV already picked. Story: [fill] POV: [fill]\nSuggested members: Muse directs, Gemini images/review, ZZAI video generation.\nDeliverable: full pack md (script/anchors/music/prompts/voiceover/assembly/publish copy) + image zip (first frames/boards/voice refs/music).\nBudget cap: ¥[fill, default 15]; stop and request approval before exceeding.\nStop-loss: reference voices need SEV approval before packing; no batch generation before a voice-check pass; fix mix-ups/subtitle burn-in before rerunning.\nAcceptance: shot-connection table complete; per-frame self-check table; image/audio bindings verified per segment; narration length checked per shot; on-screen text only verified facts.\nForbidden: no starting before SEV picks; no invented real-person facts or numbers; phone numbers incomplete; no reusing past characters or houses.",
+      "name": "Produce one story"
+    },
+    "voiceCheck": {
+      "body": "[Dispatch · Voice check]\nObjective: run only the most drift-prone segment to verify voice locking before any batch. Segment: [fill]\nSuggested members: ZZAI generates, Muse measures pitch and accepts/rejects.\nDeliverable: the segment + verdict (median pitch vs reference, accent, speaker attribution).\nBudget cap: ¥1.\nStop-loss: pitch deviating over ~15% from reference, voice mix-up or accent drift means stop, change voice source or fix wording; no batch runs, no repeated draws.\nAcceptance: line order correct; each voice attributed correctly; timbre matches reference; no burned-in subtitles.\nForbidden: no full-pack generation; no changing lines or speaking order; no splitting segments as a workaround.",
+      "name": "Voice check, one shot"
+    }
+  },
+  "templatesTitle": "Task templates (click to fill an editable dispatch sheet)",
+  "title": "Command Center",
+  "workbuddyPanel": {
+    "addressPlaceholder": "WorkBuddy serve address, e.g. http://127.0.0.1:port",
+    "desc": "WorkBuddy counts as connected only after all four steps and a passing test; until configured, the roster honestly shows not connected.",
+    "step1": "Confirm the CodeBuddy CLI is installed (bundled with WorkBuddy desktop or standalone)",
+    "step2": "Start the local serve with an access password (auth must stay on)",
+    "step3": "Enter the serve address and token below",
+    "step4": "Test the connection, then run one harmless task to verify the loop",
+    "title": "WorkBuddy onboarding (first real channel)"
+  }
+}
