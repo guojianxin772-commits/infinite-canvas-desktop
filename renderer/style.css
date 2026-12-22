@@ -558,3 +558,50 @@ body{font-size:14px}
 .sepChoiceOpts button:hover{background:#3a2f16}
 .sepChoiceOpts button.last{border-color:#f5c86b;background:#2a2110}
 .sepChoiceOpts button.last::after{content:'上次选的';font-size:11px;font-weight:400;color:#c9a45c}
+
+/* ===== v1.33.0 连线/节点状态色（SEV：区分生成中与已生成好）===== */
+/* 连线=目标段状态，同段入线同色；状态色覆盖素材类型色，选中只加粗 */
+#edges g.st-idle .edge-flow{stroke:#54677c;stroke-width:1.7;stroke-dasharray:7 7;animation:none;filter:none}
+#edges g.st-idle .edge-glow{stroke:rgba(84,103,124,.14);stroke-width:6}
+#edges g.st-done .edge-flow{stroke:#3fae5a;stroke-width:2.5;stroke-dasharray:none;animation:none;filter:none}
+#edges g.st-done .edge-glow{stroke:rgba(63,174,90,.18);stroke-width:7}
+#edges g.st-failed .edge-flow{stroke:#e5484d;stroke-width:2.6;stroke-dasharray:5 4;animation:none;filter:drop-shadow(0 0 4px rgba(229,72,77,.55))}
+#edges g.st-failed .edge-glow{stroke:rgba(229,72,77,.2);stroke-width:7}
+#edges g.st-queued .edge-flow{stroke:#ff8a3d;stroke-width:2.6;stroke-dasharray:8 8;animation:edgeFlow 1.7s linear infinite;filter:drop-shadow(0 0 4px rgba(255,138,61,.6))}
+#edges g.st-queued .edge-glow{stroke:rgba(255,138,61,.22);stroke-width:7}
+#edges g.st-running .edge-flow{stroke:#ffc93d;stroke-width:3.2;stroke-dasharray:10 6;animation:edgeFlow .45s linear infinite;filter:drop-shadow(0 0 6px rgba(255,201,61,.95))}
+#edges g.st-running .edge-glow{stroke:rgba(255,201,61,.4);stroke-width:9}
+#edges g.sel .edge-flow{stroke-width:3.8}
+#edges g.sel .edge-glow{stroke-width:10}
+@media (prefers-reduced-motion:reduce){#edges g.st-running .edge-flow,#edges g.st-queued .edge-flow{animation:none}}
+/* 节点边框与线同色 */
+.node.st-running .ntitle{border-color:#ffc93d}
+.node.st-running .card{box-shadow:0 0 0 1.5px #ffc93d,0 0 24px rgba(255,201,61,.45),0 14px 34px rgba(0,0,0,.55)}
+.node.st-queued .ntitle{border-color:#ff8a3d}
+.node.st-queued .card{box-shadow:0 0 0 1.5px #ff8a3d,0 0 18px rgba(255,138,61,.35),0 14px 34px rgba(0,0,0,.55)}
+.node.st-done .ntitle{border-color:#2e7d46}
+.node.st-done .card{box-shadow:0 0 0 1.5px #2e7d46,0 14px 34px rgba(0,0,0,.55)}
+.node.st-failed .ntitle{border-color:#e5484d}
+.node.st-failed .card{box-shadow:0 0 0 1.5px #e5484d,0 0 18px rgba(229,72,77,.35),0 14px 34px rgba(0,0,0,.55)}
+.node.sel .ntitle{border-color:var(--amber)}
+.node.sel .card{box-shadow:0 0 0 1.5px var(--amber),0 0 30px rgba(232,160,32,.4),0 16px 38px rgba(0,0,0,.6)}
+/* 状态角标 */
+.genBadge{flex:none;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;border:1px solid;white-space:nowrap}
+.genBadge.st-running{color:#1a1405;background:#ffc93d;border-color:#ffc93d}
+.genBadge.st-queued{color:#ffab6b;background:rgba(255,138,61,.14);border-color:#ff8a3d}
+.genBadge.st-done{color:#7fe0a0;background:rgba(63,174,90,.14);border-color:#2e7d46}
+.genBadge.st-failed{color:#ff8a8e;background:rgba(229,72,77,.14);border-color:#e5484d}
+.genBadge.st-idle{color:#8fa3b8;background:rgba(84,103,124,.16);border-color:#54677c}
+/* 图例（画布左下角，可关） */
+#edgeLegend{position:absolute;left:14px;bottom:14px;z-index:22;background:rgba(22,24,29,.94);border:1px solid var(--line2);border-radius:10px;padding:8px 11px;font-size:12px;color:var(--mut);display:flex;flex-direction:column;gap:5px}
+#edgeLegend.hidden,#edgeLegendBtn.hidden{display:none}
+#edgeLegend .elHead{display:flex;align-items:center;justify-content:space-between;gap:14px;color:var(--txt);font-weight:700;font-size:12px}
+#edgeLegendClose{border:none;background:transparent;color:var(--mut);padding:0 2px;cursor:pointer;font-size:12px}
+#edgeLegend .elRow{display:flex;align-items:center;gap:8px}
+#edgeLegend .elLine{display:inline-block;width:34px;height:0;border-top:3px solid #54677c;border-radius:2px}
+#edgeLegend .elLine.st-running{border-top-color:#ffc93d;filter:drop-shadow(0 0 4px rgba(255,201,61,.9))}
+#edgeLegend .elLine.st-queued{border-top:3px dashed #ff8a3d}
+#edgeLegend .elLine.st-done{border-top-color:#3fae5a}
+#edgeLegend .elLine.st-failed{border-top:3px dashed #e5484d}
+#edgeLegend .elLine.st-idle{border-top:2px dashed #54677c}
+#edgeLegendBtn{position:absolute;left:14px;bottom:14px;z-index:22;background:rgba(22,24,29,.94);border:1px solid var(--line2);border-radius:999px;padding:5px 12px;font-size:12px;color:var(--mut);cursor:pointer}

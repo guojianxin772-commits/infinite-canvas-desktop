@@ -32,26 +32,75 @@ function featOn(key) { try { return prefs()['feat_' + key] !== false; } catch { 
 // 状态只来自真实生成流程与 gen:progress 回报；百分比只在回报里带真实进度时显示，不编。
 const genTasks = new Map(); // nodeId -> {nodeId,title,projectId,channel,status,stage,percent,startedAt,endedAt}
 const fmtTaskElapsed = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return Math.floor(s / 60) + '分' + String(s % 60).padStart(2, '0') + '秒'; };
+// ---- 连线/节点状态色（v1.33.0，SEV：线条区分生成中/已生成好）----
+// 状态只认真实来源：任务登记表（排队/生成中/失败）> generating > 持久化失败标记 > 有成片=已完成 > 未生成。
+// 同一段所有入线同色（按目标段状态），节点边框/角标同色，一眼对得上。
+function nodeGenState(n) {
+  if (!n) return 'idle';
+  const t = genTasks.get(n.id);
+  if (t && (t.status === 'running' || t.status === 'queued')) return t.status;
+  if (n.generating) return 'running';
+  if ((t && t.status === 'failed') || n.genFailed) return 'failed';
+  if (n.rel || (t && t.status === 'done')) return 'done';
+  return 'idle';
+}
+function genBadgeText(n) {
+  const s = nodeGenState(n), t = genTasks.get(n.id);
+  if (s === 'running') return '生成中' + (t ? '·' + fmtTaskElapsed(Date.now() - t.startedAt) : '');
+  if (s === 'queued') return '排队中';
+  if (s === 'done') return '✓已完成';
+  if (s === 'failed') return '✕失败';
+  return n.kind === 'video' ? '未生成' : '';
+}
+function applyGenBadge(el, n) {
+  const s = nodeGenState(n), txt = genBadgeText(n);
+  el.classList.remove('st-running', 'st-queued', 'st-done', 'st-failed', 'st-idle');
+  el.classList.add('st-' + s);
+  let b = el.querySelector(':scope > .ntitle > .genBadge');
+  if (txt) {
+    if (!b) { b = document.createElement('span'); const t = el.querySelector(':scope > .ntitle > .t'); if (t) t.after(b); else el.querySelector('.ntitle')?.appendChild(b); }
+    if (b) { b.className = 'genBadge st-' + s; if (b.textContent !== txt) b.textContent = txt; }
+  } else if (b) b.remove();
+  return s;
+}
+// 状态变化只改类/角标文字，不重建节点（已完成节点不闪、video 不重载）；
+// 连线只在状态真变时重刷类，动画不重启。
+function refreshGenStates() {
+  if (!proj || !proj.nodes) return;
+  let changed = false;
+  for (const n of proj.nodes) {
+    const el = document.querySelector(`.node[data-id="${CSS.escape(n.id)}"]`);
+    if (!el) continue;
+    const s = applyGenBadge(el, n);
+    if (el.dataset.genState !== s) { el.dataset.genState = s; changed = true; }
+  }
+  if (changed) renderEdges();
+}
 function taskUpsert(n, channel, status, stage) {
   if (!n) return;
+  if (status === 'queued' || status === 'running') delete n.genFailed;
   const old = genTasks.get(n.id);
   genTasks.set(n.id, { nodeId: n.id, title: n.title || '未命名', projectId: proj ? proj.id : '',
     channel: channel || (old && old.channel) || '', status, stage: stage || (old && old.stage) || '',
     percent: old && status === 'running' ? old.percent : null,
     startedAt: status === 'running' && old && old.status === 'queued' ? Date.now() : (old && old.status !== 'done' && old.status !== 'failed' ? old.startedAt : Date.now()),
     endedAt: 0 });
-  renderTasks();
+  renderTasks(); refreshGenStates();
 }
 const taskQueue = (n, channel) => taskUpsert(n, channel, 'queued', '排队等待');
 const taskStart = (n, channel) => taskUpsert(n, channel, 'running', '提交中…');
 function taskFinish(n, ok, msg) {
-  if (!n || !genTasks.has(n.id)) return;
+  if (!n) return;
+  // 失败标记持久化：重开画布线仍是红的；停止/取消不算失败。成功清标记。
+  if (ok) delete n.genFailed;
+  else if (!/已停止|取消/.test(msg || '')) n.genFailed = true;
+  if (!genTasks.has(n.id)) { refreshGenStates(); return; }
   const t = genTasks.get(n.id);
   t.status = ok ? 'done' : 'failed'; t.stage = msg || (ok ? '完成' : '失败'); t.endedAt = Date.now(); t.percent = ok ? 100 : t.percent;
   // 只留最近 20 条已结束
   const ended = [...genTasks.values()].filter(x => x.status === 'done' || x.status === 'failed').sort((x, y) => y.endedAt - x.endedAt);
   ended.slice(20).forEach(x => genTasks.delete(x.nodeId));
-  renderTasks();
+  renderTasks(); refreshGenStates();
 }
 function renderTasks() {
   const btn = document.getElementById('taskBtn'); if (!btn) return;
@@ -91,7 +140,7 @@ function renderTasks() {
     box.appendChild(row);
   }
 }
-setInterval(renderTasks, 1000);
+setInterval(() => { renderTasks(); refreshGenStates(); }, 1000); // 角标耗时每秒走，状态变即时换色
 
 function toast(msg, ms = 4200) {
   const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden');
@@ -302,6 +351,7 @@ function nodeSig(n) {
 function updateNodeInPlace(el, n) {
   el.className = 'node' + (selIds.has(n.id) ? ' sel' : '') + (n.pipe ? ' pipe pipe-' + n.pipe : '');
   el.style.left = n.x + 'px'; el.style.top = n.y + 'px';
+  el.dataset.genState = applyGenBadge(el, n);
   const card = el.querySelector('.card');
   let st = card?.querySelector(':scope > .status');
   if (n.status) {
@@ -373,8 +423,8 @@ function positionGenerator() {
 }
 async function nodeEl(n) {
   const el = document.createElement('div');
-  el.className = 'node' + (selIds.has(n.id) ? ' sel' : '') + (n.pipe ? ' pipe pipe-' + n.pipe : '');
-  el.style.left = n.x + 'px'; el.style.top = n.y + 'px'; el.dataset.id = n.id;
+  el.className = 'node st-' + nodeGenState(n) + (selIds.has(n.id) ? ' sel' : '') + (n.pipe ? ' pipe pipe-' + n.pipe : '');
+  el.style.left = n.x + 'px'; el.style.top = n.y + 'px'; el.dataset.id = n.id; el.dataset.genState = nodeGenState(n);
   let inner = '';
   if (n.kind === 'text') inner = `<textarea placeholder="输入文本…">${esc(n.body)}</textarea>` + (n.pipe ? gateBarHtml(n) : '') +
     (n.pipe === 'storyboard' ? '<div class="pipeOps"><button class="pipeToVideo">转生成节点</button></div>' : '') +
@@ -388,7 +438,7 @@ async function nodeEl(n) {
   else inner = `<div class="empty">把${KIND_LABEL[n.kind]}文件拖到这里<br>或拖进画布${n.kind === 'video' && !n.generating ? `<br><button class="recoverBtn" title="生成成功但没回填时，粘真真任务号把成片找回，不重新生成、不扣费">${n.pendingTaskId ? '重新查询找回成片' : '找回已生成（粘任务号）'}</button>` : ''}</div>`;
   el.innerHTML = `
     <div class="ntitle"><span>${{ text: 'T', image: '▦', video: '▶', audio: '∿' }[n.kind]}</span>
-      <span class="t" title="双击改名">${esc(n.title)}</span>
+      <span class="t" title="双击改名">${esc(n.title)}</span>${genBadgeText(n) ? `<span class="genBadge st-${nodeGenState(n)}">${esc(genBadgeText(n))}</span>` : ''}
       ${['video','image','audio'].includes(n.kind) && (n.history || []).length ? `<button class="hist" title="生成历史：抽卡对比">历史 ${n.history.length}版</button>` : ''}
       ${n.rel ? '<button class="dl">下载</button>' : ''}
       <button class="moreBtn" title="更多：本地去字幕 / 截尾帧→下一段 / 删除">更多 ⋯</button></div>
@@ -562,16 +612,18 @@ function renderEdges() {
       g.innerHTML = '<path class="edge-glow"/><path class="edge-flow"/>';
       svg.appendChild(g);
     }
-    // 选中节点关联连线高亮；正在生成的视频节点入边加速+更亮（数据流入）
-    g.setAttribute('class',
-      'src-' + a.kind + (selIds.has(ed.from) || selIds.has(ed.to) ? ' sel' : '') + (b.generating ? ' gen' : ''));
+    // 连线颜色=目标段状态：生成中金色流动/排队橙虚线/已完成绿实线/失败红/未生成暗蓝灰。
+    // 同一段所有入线同色；选中只加粗不改色，状态一眼可辨。
+    const cls = 'src-' + a.kind + ' st-' + nodeGenState(b) + (selIds.has(ed.from) || selIds.has(ed.to) ? ' sel' : '');
+    if (g.getAttribute('class') !== cls) g.setAttribute('class', cls);
     const pa = portPos(a, 'out'), pb = portPos(b, 'in');
     // 同行簇内跨列：走行间通道直角线，跨得越远通道越靠上，互不重叠
     const laneY = (Math.abs(a.y - b.y) < 2 && pb.x - pa.x > 200)
       ? a.y - 30 - Math.max(0, Math.round((pb.x - pa.x) / 464) - 1) * 13 : null;
     const d = edgePath(pa, pb, laneY);
-    g.querySelector('.edge-glow').setAttribute('d', d);
-    g.querySelector('.edge-flow').setAttribute('d', d);
+    const glow = g.querySelector('.edge-glow'), flow = g.querySelector('.edge-flow');
+    if (glow.getAttribute('d') !== d) glow.setAttribute('d', d);
+    if (flow.getAttribute('d') !== d) flow.setAttribute('d', d);
   }
   svg.querySelectorAll('g[data-edge]').forEach(g => { if (!seen.has(g.dataset.edge)) g.remove(); });
 }
@@ -3656,6 +3708,12 @@ function initCanvas() {
     const n = addNode(proj, b.dataset.add, c.x - 160 + Math.random() * 60, c.y - 80 + Math.random() * 60);
     select(n.id); save(); render();
   }));
+  // 连线状态图例：可关，关了留小按钮重开，选择记住
+  const legend = $('#edgeLegend'), legendBtn = $('#edgeLegendBtn');
+  const applyLegend = () => { const off = prefs().edgeLegend === false; legend.classList.toggle('hidden', off); legendBtn.classList.toggle('hidden', !off); };
+  $('#edgeLegendClose').onclick = () => { prefs().edgeLegend = false; save(); applyLegend(); };
+  legendBtn.onclick = () => { prefs().edgeLegend = true; save(); applyLegend(); };
+  applyLegend();
   $('#zoomIn').onclick = () => { view.k = Math.min(2.5, view.k * 1.2); applyView(); save(); };
   $('#zoomOut').onclick = () => { view.k = Math.max(0.15, view.k / 1.2); applyView(); save(); };
   $('#zoomFit').onclick = () => {

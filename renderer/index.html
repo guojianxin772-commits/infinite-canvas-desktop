@@ -81,6 +81,15 @@
     <div id="nodes"></div>
   </div>
   <div id="hint">双击空白建节点 · 拖空白框选（Shift加选）· Ctrl+C/V复制粘贴 · Ctrl+D复制一份 · Ctrl+Z撤销 · 空格+拖平移 · 滚轮缩放 · 右键菜单</div>
+  <div id="edgeLegend" title="连线颜色=目标段生成状态">
+    <div class="elHead"><span>连线状态</span><button id="edgeLegendClose" title="关闭图例">✕</button></div>
+    <div class="elRow"><i class="elLine st-running"></i>生成中</div>
+    <div class="elRow"><i class="elLine st-queued"></i>排队中</div>
+    <div class="elRow"><i class="elLine st-done"></i>已完成</div>
+    <div class="elRow"><i class="elLine st-failed"></i>失败</div>
+    <div class="elRow"><i class="elLine st-idle"></i>未生成</div>
+  </div>
+  <button id="edgeLegendBtn" class="hidden" title="显示连线状态图例">连线图例</button>
   <div id="zoomCtl"><button id="zoomOut">−</button><span id="zoomLabel">100%</span><button id="zoomIn">+</button><button id="zoomFit">适配</button></div>
 </div>
 <div id="scriptPanel" class="hidden">
