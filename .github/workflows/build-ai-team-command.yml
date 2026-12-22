@@ -78,24 +78,22 @@ jobs:
         working-directory: aionui
         shell: pwsh
         run: |
-          $arch = "x64"
           $electronVer = (node -p "require('./package.json').devDependencies.electron.replace(/[\^~]/g, '')").Trim()
-          Write-Host "Rebuilding native modules for Electron $electronVer ($arch)"
-          $success = $false
-          try {
-            bun x --yes prebuild-install --runtime=electron --target=$electronVer --platform=win32 --arch=$arch --force
-            if ($LASTEXITCODE -eq 0) { $success = $true }
-          } catch { Write-Host "prebuild-install failed: $_" }
-          $sqliteNode = "node_modules/better-sqlite3/build/Release/better_sqlite3.node"
-          if (-not (Test-Path $sqliteNode)) {
-            bunx electron-rebuild -f -w better-sqlite3
-          }
-          if (Test-Path $sqliteNode) {
-            Write-Host "better-sqlite3 OK"
-          } else {
-            Write-Error "better-sqlite3 native module not found"
+          Write-Host "Force rebuilding native modules for Electron $electronVer (x64)"
+          bunx electron-rebuild -f -w better-sqlite3
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "electron-rebuild failed with code $LASTEXITCODE"
             exit 1
           }
+          $sqliteNode = "node_modules/better-sqlite3/build/Release/better_sqlite3.node"
+          if (Test-Path $sqliteNode) {
+            $size = [math]::Round((Get-Item $sqliteNode).Length / 1MB, 1)
+            Write-Host "better-sqlite3 OK: $sqliteNode ($size MB)"
+          } else {
+            Write-Error "better-sqlite3 native module not found at: $sqliteNode"
+            exit 1
+          }
+          exit 0
         env:
           npm_config_runtime: electron
           npm_config_arch: x64
