@@ -518,6 +518,86 @@ ipcMain.handle('asset:delete', (_e, rel) => {
   try { fs.unlinkSync(target); return { deleted: true }; }
   catch (e) { if (e.code === 'ENOENT') return { deleted: false }; throw e; }
 });
+// 批量下载当前画布全部视频（v1.32.0，SEV指定目录）：G段成片+非G码视频节点+
+// 分离/超清等衍生视频节点，每节点只下当前版（rel镜像当前版），历史版不下。
+// 本地素材复制、远程URL流式下载；临时名写完改名，不留半成品；单条失败不中断整批。
+const batchDlPrefsFile = () => path.join(dataDir(), 'batch-download.json');
+function loadBatchDlPrefs() {
+  try { const j = JSON.parse(fs.readFileSync(batchDlPrefsFile(), 'utf8')); return { dir: j.dir || '', conflict: ['overwrite', 'skip', 'suffix'].includes(j.conflict) ? j.conflict : 'skip' }; }
+  catch { return { dir: '', conflict: 'skip' }; }
+}
+function saveBatchDlPrefs(p) { fs.mkdirSync(dataDir(), { recursive: true }); const t = batchDlPrefsFile() + '.tmp'; fs.writeFileSync(t, JSON.stringify(p)); fs.renameSync(t, batchDlPrefsFile()); }
+ipcMain.handle('batchdl:prefs', () => loadBatchDlPrefs());
+ipcMain.handle('batchdl:pickDir', async () => {
+  const cur = loadBatchDlPrefs();
+  const r = await dialog.showOpenDialog(win, { title: '选批量下载目录', properties: ['openDirectory', 'createDirectory'], defaultPath: cur.dir || undefined });
+  if (r.canceled || !r.filePaths[0]) return { canceled: true, dir: cur.dir };
+  cur.dir = r.filePaths[0]; saveBatchDlPrefs(cur);
+  return { canceled: false, dir: cur.dir };
+});
+ipcMain.handle('batchdl:existing', (_e, { dir, names }) => (names || []).filter(n => { try { return fs.existsSync(path.join(dir, n)); } catch { return false; } }));
+ipcMain.handle('batchdl:openDir', (_e, dir) => shell.openPath(String(dir || '')));
+let batchDlCancel = false, batchDlAbort = null;
+ipcMain.handle('batchdl:cancel', () => { batchDlCancel = true; if (batchDlAbort) batchDlAbort.abort(); return true; });
+ipcMain.handle('batchdl:run', async (e, { dir, conflict, items }) => {
+  const prefs = loadBatchDlPrefs();
+  prefs.dir = dir; if (['overwrite', 'skip', 'suffix'].includes(conflict)) prefs.conflict = conflict;
+  saveBatchDlPrefs(prefs);
+  fs.mkdirSync(dir, { recursive: true });
+  batchDlCancel = false;
+  const send = (m) => { try { e.sender.send('batchdl:progress', m); } catch {} };
+  const done = [], failed = [], skipped = [];
+  const stamp = () => { const d = new Date(), p = (x) => String(x).padStart(2, '0'); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`; };
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (batchDlCancel) { skipped.push({ name: it.name, title: it.title, reason: '已取消' }); continue; }
+    send({ i: i + 1, total: items.length, title: it.title, name: it.name, phase: 'start' });
+    let destName = it.name;
+    const dest0 = path.join(dir, destName);
+    if (fs.existsSync(dest0)) {
+      if (conflict === 'skip') { skipped.push({ name: it.name, title: it.title, reason: '目录已有同名，跳过' }); send({ i: i + 1, total: items.length, title: it.title, name: it.name, phase: 'skip' }); continue; }
+      if (conflict === 'suffix') {
+        const ext = path.extname(destName), base = destName.slice(0, destName.length - ext.length);
+        destName = `${base}-${stamp()}${ext}`;
+        let k = 2; while (fs.existsSync(path.join(dir, destName))) destName = `${base}-${stamp()}-${k++}${ext}`;
+      }
+    }
+    const dest = path.join(dir, destName);
+    const tmp = dest + '.part-' + Math.random().toString(36).slice(2, 8);
+    try {
+      if (it.url) {
+        batchDlAbort = new AbortController();
+        const r = await doFetch(it.url, { signal: batchDlAbort.signal });
+        if (!r.ok) throw new Error('远程下载 HTTP ' + r.status);
+        const ws = fs.createWriteStream(tmp);
+        let got = 0; const total = Number(r.headers.get('content-length')) || 0;
+        try {
+          for await (const chunk of r.body) {
+            if (batchDlCancel) throw new Error('已取消');
+            got += chunk.length;
+            if (!ws.write(Buffer.from(chunk))) await new Promise(res => ws.once('drain', res));
+            send({ i: i + 1, total: items.length, title: it.title, name: it.name, phase: 'downloading', got, bytes: total });
+          }
+        } finally { ws.end(); await new Promise(res => ws.on('close', res)); }
+        batchDlAbort = null;
+      } else {
+        const src = path.join(assetsDir(), it.rel || '');
+        if (!it.rel || !fs.existsSync(src)) throw new Error('本地成片文件不在了（' + (it.rel || '无文件') + '）');
+        fs.copyFileSync(src, tmp);
+      }
+      if (batchDlCancel) throw new Error('已取消');
+      fs.renameSync(tmp, dest);
+      done.push({ name: destName, title: it.title, path: dest });
+      send({ i: i + 1, total: items.length, title: it.title, name: destName, phase: 'done' });
+    } catch (err) {
+      try { fs.unlinkSync(tmp); } catch {}
+      if (batchDlCancel || err.message === '已取消' || err.name === 'AbortError') skipped.push({ name: it.name, title: it.title, reason: '已取消' });
+      else failed.push({ name: it.name, title: it.title, reason: err.message, item: it });
+      send({ i: i + 1, total: items.length, title: it.title, name: it.name, phase: 'fail', reason: err.message });
+    }
+  }
+  return { dir, total: items.length, done, failed, skipped, canceled: batchDlCancel };
+});
 // 成本账本导出 CSV（带 BOM，Excel 打开中文不乱码）
 ipcMain.handle('ledger:export', async (_e, { csv, name }) => {
   const r = await dialog.showSaveDialog(win, { defaultPath: name || '成本账本.csv', filters: [{ name: 'CSV', extensions: ['csv'] }] });

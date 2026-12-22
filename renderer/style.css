@@ -131,8 +131,11 @@ select,input,textarea{background:#1a1a1a;color:#f2f2f2;border:1px solid #333;bor
 #autodlResult{font-size:13px;color:#7dd87d}
 
 /* 批量生成面板 */
-#batchPanel{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:65;display:flex;align-items:center;justify-content:center}
-#batchPanel .panel{background:#232323;border:1px solid #333;border-radius:16px;padding:18px;width:min(920px,94vw);max-height:92vh;overflow-y:auto;display:flex;flex-direction:column;gap:12px}
+#batchPanel,#batchDlPanel{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:65;display:flex;align-items:center;justify-content:center}
+#batchPanel .panel,#batchDlPanel .panel{background:#232323;border:1px solid #333;border-radius:16px;padding:18px;width:min(920px,94vw);max-height:92vh;overflow-y:auto;display:flex;flex-direction:column;gap:12px}
+#batchDlList{display:flex;flex-direction:column;gap:4px;max-height:40vh;overflow-y:auto;font-size:13px;color:#bfbfbf}
+#batchDlSummary,#batchDlProgress{font-size:13px;color:#ffc93d}
+#batchDlDir{color:#eee;word-break:break-all}
 .batchCtl{display:flex;gap:12px;align-items:center;flex-wrap:wrap;font-size:13px;color:#bfbfbf}
 #batchTotal{color:#ffc93d;font-weight:600}
 #batchRows{display:flex;flex-direction:column;gap:6px}

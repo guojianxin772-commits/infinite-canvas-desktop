@@ -5309,3 +5309,108 @@ function renderChromePanels(n) {
     if (hit) focusNode(hit); else toast('没找到节点：' + search.value.trim());
   });
 })();
+
+// ---- 批量下载当前画布全部视频（v1.32.0）----
+// 范围：全部视频节点（G段成片+非G码+分离/超清衍生），每节点当前版；
+// 无成片的视频节点跳过计数。命名：纯G码标题->G01.mp4，其余节点名清洗，重名加-2。
+(function wireBatchDownload() {
+  const btn = $('#batchDlBtn'); if (!btn) return;
+  let items = [], emptyCount = 0, dir = '', lastFailed = [], running = false, acceptProgress = false;
+  const clean = (s) => String(s || '').replace(/[\\/:*?"<>|]/g, '_').trim() || '视频';
+  function collect() {
+    const vids = (proj ? proj.nodes : []).filter(n => n.kind === 'video');
+    const withClip = [], empty = [];
+    for (const n of vids) {
+      ensureHistory(n);
+      const url = /^https?:\/\//i.test(n.rel || '') ? n.rel : (n.url || n.videoUrl || '');
+      if (n.rel || url) withClip.push({ n, url: /^https?:\/\//i.test(n.rel || '') ? n.rel : url, rel: /^https?:\/\//i.test(n.rel || '') ? '' : (n.rel || '') });
+      else empty.push(n);
+    }
+    const gNum = (t) => { const m = /^G(\d+)(\s|$)/i.exec(String(t || '').trim()); return m ? +m[1] : null; };
+    withClip.sort((a, b) => {
+      const ga = gNum(a.n.title), gb = gNum(b.n.title);
+      if (ga !== null && gb !== null) return ga - gb;
+      if (ga !== null) return -1; if (gb !== null) return 1;
+      return String(a.n.title).localeCompare(String(b.n.title), 'zh');
+    });
+    // 命名（SEV定死）：全部视频按画布顺序自动编号 G01、G02…（G码段优先按码序、
+    // 其余视频节点随后；超过99用G100），文件名G01.mp4式，不用节点名。
+    items = withClip.map(({ n, url, rel }, idx) => {
+      const base = 'G' + String(idx + 1).padStart(2, '0');
+      const extM = /\.(mp4|mov|webm|mkv)$/i.exec(rel || url || '');
+      const ext = extM ? '.' + extM[1].toLowerCase() : '.mp4';
+      return { name: base + ext, title: n.title || base, rel, url };
+    });
+    emptyCount = empty.length;
+    return items;
+  }
+  async function refreshPanel() {
+    collect();
+    $('#batchDlSummary').textContent = `共 ${items.length} 条视频可下载` + (emptyCount ? `，${emptyCount} 个视频节点还没有成片（跳过）` : '');
+    $('#batchDlDir').textContent = dir || '（未选目录）';
+    $('#batchDlList').innerHTML = items.map(it => `<div>${esc(it.name)}<span style="color:#9a9a9a"> ← ${esc(it.title)}${it.url ? '（远程）' : ''}</span></div>`).join('') || '<div>当前画布没有已生成的视频</div>';
+    $('#batchDlStart').disabled = !items.length || running;
+    if (dir && items.length) {
+      const ex = await window.api.batchDlExisting({ dir, names: items.map(i => i.name) });
+      $('#batchDlConflictHint').textContent = ex.length ? `（目录里已有 ${ex.length} 个同名：${ex.slice(0, 5).join('、')}${ex.length > 5 ? '…' : ''}）` : '（目录里暂无同名）';
+    } else $('#batchDlConflictHint').textContent = '';
+  }
+  btn.addEventListener('click', async () => {
+    if (!proj) { toast('先打开一个画布'); return; }
+    const prefs = await window.api.batchDlPrefs();
+    dir = prefs.dir || '';
+    document.querySelectorAll('input[name=batchDlConflict]').forEach(r => { r.checked = r.value === prefs.conflict; });
+    if (!dir) {
+      const r = await window.api.batchDlPickDir();
+      if (r.canceled) { toast('没选目录，批量下载取消'); return; }
+      dir = r.dir;
+    }
+    $('#batchDlPanel').classList.remove('hidden');
+    $('#batchDlProgress').textContent = '';
+    $('#batchDlRetry').classList.add('hidden');
+    $('#batchDlOpen').classList.add('hidden');
+    await refreshPanel();
+  });
+  $('#batchDlClose').addEventListener('click', () => { if (!running) $('#batchDlPanel').classList.add('hidden'); });
+  $('#batchDlPick').addEventListener('click', async () => {
+    const r = await window.api.batchDlPickDir();
+    if (!r.canceled) { dir = r.dir; await refreshPanel(); }
+  });
+  window.api.onBatchDlProgress((m) => { if (!acceptProgress) return; // 晚到的进度事件不许覆盖完成汇总
+    const pct = m.phase === 'downloading' && m.bytes ? ` ${Math.min(100, Math.round(m.got / m.bytes * 100))}%` : '';
+    $('#batchDlProgress').textContent = `下载中 ${m.i}/${m.total}：${m.title} → ${m.name}${pct}`;
+  });
+  async function run(list) {
+    if (!dir) { const r = await window.api.batchDlPickDir(); if (r.canceled) return; dir = r.dir; }
+    const conflict = (document.querySelector('input[name=batchDlConflict]:checked') || {}).value || 'skip';
+    running = true; acceptProgress = true;
+    $('#batchDlStart').disabled = true;
+    $('#batchDlCancel').classList.remove('hidden');
+    $('#batchDlRetry').classList.add('hidden');
+    try {
+      const r = await window.api.batchDlRun({ dir, conflict, items: list });
+      acceptProgress = false;
+      lastFailed = r.failed.map(f => f.item);
+      let msg = `完成：成功 ${r.done.length} 条到 ${r.dir}（编号对照：${r.done.map(d => d.name.replace(/\.[^.]+$/, '') + '=' + d.title).join('、')}）`;
+      if (r.skipped.length) msg += `，跳过 ${r.skipped.length} 条（${r.skipped.map(s => s.title + '：' + s.reason).join('；')}）`;
+      if (emptyCount) msg += `，无成片跳过 ${emptyCount} 个`;
+      if (r.failed.length) msg += `，失败 ${r.failed.length} 条（${r.failed.map(f => f.title + '：' + f.reason).join('；')}）`;
+      $('#batchDlProgress').textContent = msg;
+      toast(`批量下载：成功 ${r.done.length}/${r.total} 条`, 6000);
+      $('#batchDlOpen').classList.remove('hidden');
+      if (lastFailed.length) $('#batchDlRetry').classList.remove('hidden');
+      await refreshPanel();
+    } catch (e) {
+      acceptProgress = false;
+      $('#batchDlProgress').textContent = '批量下载出错：' + e.message;
+    } finally {
+      running = false;
+      $('#batchDlCancel').classList.add('hidden');
+      $('#batchDlStart').disabled = !items.length;
+    }
+  }
+  $('#batchDlStart').addEventListener('click', () => { collect(); run(items); });
+  $('#batchDlRetry').addEventListener('click', () => run(lastFailed));
+  $('#batchDlCancel').addEventListener('click', () => window.api.batchDlCancel());
+  $('#batchDlOpen').addEventListener('click', () => window.api.batchDlOpenDir(dir));
+})();

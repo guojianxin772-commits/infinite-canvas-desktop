@@ -23,6 +23,7 @@
     <button id="gateBtn" title="扫全部段逐项预检过/毙，点行定位">✓ 预检总闸</button>
     <button id="reviewBtn" title="成片抽帧查时长/音轨/静音/台词，字幕与POV看抽帧人工判">◎ 审片</button>
   </div></div>
+  <button id="batchDlBtn" title="把当前画布全部视频（G段成片+其它视频节点，每节点当前版）批量下载到你指定的目录">⬇ 批量下载视频</button>
   <button id="undoBtn" class="iconBtn" title="撤销上一步（Ctrl+Z）">↩</button>
   <button id="redoBtn" class="iconBtn" title="重做（Ctrl+Shift+Z / Ctrl+Y）">↪</button>
   <input id="importPackFiles" type="file" multiple accept=".md,.markdown,image/*,audio/*" class="hidden">
@@ -297,6 +298,34 @@
   </div>
 </div>
 <div id="idleBanner" class="hidden"><span id="idleText"></span><button id="idleCancel">取消关机</button></div>
+<div id="batchDlPanel" class="hidden">
+  <div class="panel">
+    <div class="histHead"><h3>批量下载视频</h3><span class="spacer"></span>
+      <span class="histTip">当前画布全部视频节点（G段成片+分离/超清等衍生），每节点只下当前版，历史版不下</span>
+      <button id="batchDlClose">关闭</button></div>
+    <div id="batchDlSummary"></div>
+    <div class="batchCtl">
+      <span>下载到：<b id="batchDlDir">（未选目录）</b></span>
+      <button id="batchDlPick">换目录</button>
+    </div>
+    <div class="batchCtl" id="batchDlConflictRow">
+      <span>目录里已有同名文件时：</span>
+      <label><input type="radio" name="batchDlConflict" value="overwrite"> 覆盖同名</label>
+      <label><input type="radio" name="batchDlConflict" value="skip"> 跳过已有</label>
+      <label><input type="radio" name="batchDlConflict" value="suffix"> 另存带时间后缀</label>
+      <span id="batchDlConflictHint"></span>
+    </div>
+    <div id="batchDlList"></div>
+    <div id="batchDlProgress"></div>
+    <div class="batchCtl">
+      <button id="batchDlCancel" class="hidden">取消下载</button>
+      <button id="batchDlRetry" class="hidden">重试失败项</button>
+      <button id="batchDlOpen" class="hidden">打开目录</button>
+      <span class="spacer"></span>
+      <button id="batchDlStart" class="primary">开始下载</button>
+    </div>
+  </div>
+</div>
 <div id="batchPanel" class="hidden">
   <div class="panel">
     <div class="histHead"><h3>批量生成</h3><span class="spacer"></span>
