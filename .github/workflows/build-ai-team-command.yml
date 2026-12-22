@@ -1,0 +1,157 @@
+name: Build AI Team Command (Windows)
+
+on:
+  push:
+    paths:
+      - 'ai-team-command/**'
+      - '.github/workflows/build-ai-team-command.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  BUN_INSTALL_REGISTRY: 'https://registry.npmjs.org/'
+  AIONUI_HUB_TAG: 'dist-ebc6a2b'
+  UPSTREAM_REF: 'e108b6b56b1a6eb99a00904878d0582f657b2908'
+
+jobs:
+  build-windows-x64:
+    name: Build windows-x64
+    runs-on: windows-2022
+    steps:
+      - name: Checkout patch repo
+        uses: actions/checkout@v6
+        with:
+          path: patch-repo
+
+      - name: Checkout AionUi upstream (pinned)
+        uses: actions/checkout@v6
+        with:
+          repository: iOfficeAI/AionUi
+          ref: ${{ env.UPSTREAM_REF }}
+          path: aionui
+
+      - name: Apply command-center patch
+        shell: pwsh
+        run: |
+          Copy-Item -Recurse -Force patch-repo/ai-team-command/patch/* aionui/
+          Write-Host "Patch applied:"
+          Get-ChildItem -Recurse patch-repo/ai-team-command/patch -File | ForEach-Object { $_.FullName }
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        working-directory: aionui
+        run: bun install --frozen-lockfile
+
+      - name: Run postinstall
+        working-directory: aionui
+        run: bun run postinstall || true
+
+      - name: Setup Windows native dependencies
+        working-directory: aionui
+        run: bun install --global node-gyp
+
+      - name: Setup Windows build environment
+        run: echo "WindowsTargetPlatformVersion=10.0.19041.0" >> $env:GITHUB_ENV
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+        with:
+          vs-version: '17.0'
+
+      - name: Rebuild native modules for Electron (Windows)
+        working-directory: aionui
+        shell: pwsh
+        run: |
+          $arch = "x64"
+          $electronVer = (node -p "require('./package.json').devDependencies.electron.replace(/[\^~]/g, '')").Trim()
+          Write-Host "Rebuilding native modules for Electron $electronVer ($arch)"
+          $success = $false
+          try {
+            bun x --yes prebuild-install --runtime=electron --target=$electronVer --platform=win32 --arch=$arch --force
+            if ($LASTEXITCODE -eq 0) { $success = $true }
+          } catch { Write-Host "prebuild-install failed: $_" }
+          $sqliteNode = "node_modules/better-sqlite3/build/Release/better_sqlite3.node"
+          if (-not (Test-Path $sqliteNode)) {
+            bunx electron-rebuild -f -w better-sqlite3
+          }
+          if (Test-Path $sqliteNode) {
+            Write-Host "better-sqlite3 OK"
+          } else {
+            Write-Error "better-sqlite3 native module not found"
+            exit 1
+          }
+        env:
+          npm_config_runtime: electron
+          npm_config_arch: x64
+          npm_config_target_arch: x64
+          npm_config_disturl: https://electronjs.org/headers
+          MSVS_VERSION: 2022
+          GYP_MSVS_VERSION: 2022
+
+      - name: Prepare aioncore binary
+        working-directory: aionui
+        shell: bash
+        run: node scripts/prepareAioncore.js
+        env:
+          AIONUI_BACKEND_ARCH: x64
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build with electron-builder (Windows x64)
+        working-directory: aionui
+        shell: pwsh
+        run: node scripts/build-with-builder.js x64 --win --x64
+        env:
+          NODE_OPTIONS: '--max-old-space-size=8192'
+          npm_config_arch: x64
+          npm_config_target_arch: x64
+          npm_config_runtime: electron
+          npm_config_disturl: https://electronjs.org/headers
+          npm_config_build_from_source: true
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+          MSVS_VERSION: 2022
+          GYP_MSVS_VERSION: 2022
+          WindowsTargetPlatformVersion: 10.0.19041.0
+          _WIN32_WINNT: 0x0A00
+          CI: true
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: List artifacts
+        shell: bash
+        run: ls -lh aionui/out/ || true
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: ai-team-command-windows-x64
+          path: aionui/out/*.exe
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish release with installer
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="ai-team-command-v${{ github.run_number }}"
+          gh release create "$TAG" aionui/out/*.exe \
+            --repo "${{ github.repository }}" \
+            --title "AI Team Command Windows build $TAG" \
+            --notes "AionUi-based AI team command center, Windows x64 installer (unsigned; SmartScreen: More info -> Run anyway). Upstream AionUi Apache-2.0, pinned ref ${{ env.UPSTREAM_REF }} plus command-center patch."
