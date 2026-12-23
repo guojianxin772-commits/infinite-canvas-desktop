@@ -113,7 +113,7 @@ jobs:
 
       - name: Build with electron-builder (Windows x64)
         working-directory: aionui
-        shell: pwsh
+        shell: bash
         run: node scripts/build-with-builder.js x64 --win --x64
         env:
           NODE_OPTIONS: '--max-old-space-size=8192'
