@@ -175,7 +175,12 @@ select,input,textarea{background:#1a1a1a;color:#f2f2f2;border:1px solid #333;bor
 .ledgerRow .ok{color:#7dd87d}.ledgerRow .bad{color:#ff6b6b}
 .ledgerRow .amt{color:#ffc93d;margin-left:auto}
 #timelinePanel .panel>*{flex:none}
-#tlStage{position:sticky;top:0;z-index:5;background:#000;border-radius:12px;overflow:hidden;aspect-ratio:9/16;width:min(100%,31.5vh);margin:0 auto;box-shadow:0 6px 24px rgba(0,0,0,.55)}
+#tlStage{position:relative;z-index:5;background:#000;border-radius:12px;overflow:hidden;aspect-ratio:9/16;width:min(100%,31.5vh);margin:0 auto;box-shadow:0 6px 24px rgba(0,0,0,.55)}
+/* 竖屏/方屏：舞台进左栏粘住、设置在右栏滚，互不遮挡（v1.34.1修：旧sticky舞台跟着滚盖住设置） */
+#timelinePanel .panel.tlSide{display:grid;grid-template-columns:var(--tlColW,340px) minmax(0,1fr);align-items:start;width:min(1220px,96vw)}
+#timelinePanel .panel.tlSide>*{grid-column:2;min-width:0}
+#timelinePanel .panel.tlSide>.histHead{grid-column:1/-1}
+#timelinePanel .panel.tlSide>#tlStage{grid-column:1;grid-row:2/span 30;position:sticky;top:0;width:100%;margin:0}
 #tlVideo{width:100%;height:100%;object-fit:contain;display:block}
 #tlEndCard{position:absolute;inset:0;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;text-align:center;padding:40px}
 #tlEndLine1{font-size:30px;font-weight:600;color:#fff;font-family:"Songti SC","SimSun",serif}

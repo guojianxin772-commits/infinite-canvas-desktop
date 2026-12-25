@@ -3007,7 +3007,15 @@ function tlApplyStageRatio(ratio) {
   if (stage.dataset.ratio === ratio) return;
   stage.dataset.ratio = ratio;
   stage.style.aspectRatio = `${r.a} / ${r.b}`;
-  stage.style.width = `min(100%, ${(56 * r.v).toFixed(2)}vh)`;
+  // 竖屏/方屏走左栏布局：舞台粘在左栏、设置右栏滚，不再跟着滚盖住设置（SEV 2026-12-25截图）；
+  // 横屏舞台在顶部正常排版不粘，高封顶44vh。左栏宽按舞台高76vh反推、封顶380。
+  const panel = stage.closest('.panel');
+  const side = r.v < 1.15;
+  if (panel) {
+    panel.classList.toggle('tlSide', side);
+    if (side) panel.style.setProperty('--tlColW', `min(380px, max(240px, ${(76 * r.v).toFixed(1)}vh))`);
+  }
+  stage.style.width = side ? '100%' : `min(100%, ${(44 * r.v).toFixed(2)}vh)`;
 }
 function tlOverlayTick() {
   const subEl = $('#tlSubtitle'), yEl = $('#tlYellow'), video = $('#tlVideo'), stage = $('#tlStage');
