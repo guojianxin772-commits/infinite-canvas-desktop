@@ -2747,7 +2747,13 @@ function initSoundPack() {
 }
 
 const TRANSITIONS = { cut: '硬切', fade: '叠化', fadewhite: '闪白', zoomin: '推镜' };
-const subStyleOf = () => Object.assign({ on: true, yellowOn: true, font: 'Microsoft YaHei', fontCustom: '', size: 40, margin: 42, yellowSize: 46 }, timelineCfg().subStyle || {});
+const subStyleOf = () => {
+  const saved = timelineCfg().subStyle || {};
+  const st = Object.assign({ on: true, yellowOn: true, font: 'Microsoft YaHei', fontCustom: '', size: 40, margin: 42, yellowSize: 46 }, saved);
+  // 底距默认值跟画幅走：竖屏79≈画面高11%避平台文案区，横屏42≈5.8%。旧项目存的42没动过滑杆的，竖屏自动抬到79；动过就听用户的。
+  if (!saved.marginTouched && (saved.margin == null || saved.margin === 42) && ratioValue(projectRatio()) < 1) st.margin = 79;
+  return st;
+};
 const transOf = () => Object.assign({ type: 'cut', dur: 0.6 }, timelineCfg().transition || {});
 
 // 台词提取：官方合用格式 (Sx) says ...: <d>[Chinese] 台词</d> 为主，
@@ -3038,8 +3044,9 @@ function tlOverlayTick() {
   }
   subEl.textContent = cur;
   subEl.style.fontFamily = font; subEl.style.fontSize = Math.max(13, subPx * scale) + 'px';
-  // 底部安全区：竖屏避平台底部文案/进度条区抬到11%，横屏4%；滑杆边距按导出px折算取大者
-  subEl.style.bottom = Math.max(st.margin * scale, stageH * (portrait ? 0.11 : 0.04)) + 'px';
+  // 底距滑杆直接管位置：数值=720高基准px，按舞台高折算（79≈11%高、42≈5.8%高）。
+  // v1.34.0曾加11%下限盖住滑杆，竖屏拖到140都不动（SEV实证），已撤下限、改默认值79。
+  subEl.style.bottom = (st.margin * stageH / 720) + 'px';
   subEl.classList.toggle('hidden', !cur);
   const y = st.yellowOn ? (n.yellowCard || '') : '';
   const yl = layoutYellowCard(y, Math.round(st.yellowSize * textScaleFor(dims.W)), dims.W);
@@ -3387,11 +3394,12 @@ function initTimeline() {
     const r = await window.api.exportText({ text: tlCueListText(), name: `${proj.name}-音乐点清单.md` });
     if (!r.canceled) toast('音乐点清单已导出到 ' + r.path);
   };
-  const bindSub = () => {
+  const bindSub = (e) => {
     const cfg = timelineCfg();
     cfg.subStyle = { on: $('#tlSubOn').checked, yellowOn: $('#tlYellowOn').checked,
       font: $('#tlFont').value, fontCustom: $('#tlFontCustom').value.trim(),
-      size: +$('#tlSubSize').value, margin: +$('#tlSubMargin').value, yellowSize: +$('#tlYellowSize').value };
+      size: +$('#tlSubSize').value, margin: +$('#tlSubMargin').value, yellowSize: +$('#tlYellowSize').value,
+      marginTouched: !!(cfg.subStyle && cfg.subStyle.marginTouched) || (e && e.target && e.target.id === 'tlSubMargin') };
     $('#tlSubSizeVal').textContent = $('#tlSubSize').value;
     $('#tlSubMarginVal').textContent = $('#tlSubMargin').value;
     $('#tlYellowSizeVal').textContent = $('#tlYellowSize').value;

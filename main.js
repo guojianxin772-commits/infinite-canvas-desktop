@@ -1376,7 +1376,7 @@ function buildAss(job, segs, totalSeg, endSec) {
   const { W, H } = exportDimsFor(job), portrait = H > W, ts = textScaleFor(W);
   const subPx = Math.max(18, Math.round(st.size * ts));
   const yelPx = Math.max(20, Math.round(st.yellowSize * ts));
-  const mLR = Math.round(W * 0.047), mSub = Math.max(Math.round(st.margin * ts), Math.round(H * (portrait ? 0.11 : 0.04)));
+  const mLR = Math.round(W * 0.047), mSub = Math.round(st.margin * H / 720); // 底距滑杆直管：720高基准px按导出高折算，与预览同公式
   const mYel = Math.round(H * (portrait ? 0.07 : 0.05));
   const end1Px = Math.max(24, Math.round(54 * ts)), end2Px = Math.max(16, Math.round(30 * ts));
   const lines = [
