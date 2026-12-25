@@ -23,6 +23,36 @@ const modelOf = (n) => MODELS[n.model] || MODELS.wenxi;
 // v1.27.4 默认分辨率 1088p（SEV 定：打开就是 1088P）。机器 H3 原生只有 768p，不套此默认。
 const DEFAULT_RES = '1088p';
 const defaultResFor = (model) => { const m = MODELS[model] || MODELS.wenxi; return m.res.includes(DEFAULT_RES) ? DEFAULT_RES : m.res[0]; };
+// ---- 通用画幅（v1.34.0）：不再写死9:16/16:9。项目比例=导入包比例或段节点众数，
+// 新节点继承项目比例、记住上次用的；时间线舞台/字幕黄字/封面/导出全按比例自适应。
+const RATIOS = ['9:16', '16:9', '3:4', '4:3', '4:5', '5:4', '1:1', '21:9'];
+function parseRatio(r) { const [a, b] = String(r || '').split(':').map(Number); return a > 0 && b > 0 ? { a, b, v: a / b } : null; }
+const ratioValue = (r, fb = 9 / 16) => { const p = parseRatio(r); return p ? p.v : fb; };
+function projectRatio() {
+  if (proj && parseRatio(proj.ratio)) return proj.ratio;
+  const counts = {};
+  for (const n of (proj ? proj.nodes : [])) if (n.kind === 'video' && parseRatio(n.ratio)) counts[n.ratio] = (counts[n.ratio] || 0) + 1;
+  const top = Object.entries(counts).sort((x, y) => y[1] - x[1])[0];
+  if (top) return top[0];
+  if (data && parseRatio(prefs().lastRatio)) return prefs().lastRatio;
+  return '9:16';
+}
+function setProjectRatio(r) { if (!parseRatio(r)) return; if (proj) proj.ratio = r; if (data) prefs().lastRatio = r; }
+// 导出画布尺寸：长边1280、像素量与旧1280x720同档，任意比例取偶数边
+function exportDimsFor(ratio) {
+  const v = ratioValue(ratio), even = (x) => Math.max(2, Math.round(x / 2) * 2);
+  return v >= 1 ? { W: 1280, H: even(1280 / v) } : { W: even(1280 * v), H: 1280 };
+}
+// 文字缩放：字号滑杆以1280宽为基准，窄画幅按sqrt收字号——竖屏字相对画面更醒目
+// 又不至于一行塞不下几个字。预览与导出(main.js同公式)必须一致。
+const textScaleFor = (W) => Math.sqrt(Math.max(320, W) / 1280);
+function fillRatioSelect(sel, value) {
+  if (!sel) return;
+  const opts = RATIOS.includes(value) || !parseRatio(value) ? RATIOS : [...RATIOS, value];
+  const html = opts.map(r => `<option>${r}</option>`).join('');
+  if (sel.innerHTML !== html) sel.innerHTML = html;
+  sel.value = parseRatio(value) ? value : projectRatio();
+}
 // v1.19.0 五项新功能独立开关（prefs，默认全开；封面/环境音旧默认不动）：
 // preflightGate 预检总闸 / review 成片审片 / tailFrame 尾帧串镜 /
 // budgetGate 预算闸 / skillWork 技能包真干活。设置里逐项可关。
@@ -286,7 +316,7 @@ function newProject(name) {
   return p;
 }
 function addNode(p, kind, x, y, title) {
-  const n = { id: uid(), kind, x, y, title: title || KIND_LABEL[kind], body: '', prompt: '', rel: '', fileName: '', duration: 0, refOrder: [], seconds: 14, ratio: '16:9', resolution: DEFAULT_RES, model: 'wenxi', upscale: 'off', status: '', taskId: '', history: [], currentId: '' };
+  const n = { id: uid(), kind, x, y, title: title || KIND_LABEL[kind], body: '', prompt: '', rel: '', fileName: '', duration: 0, refOrder: [], seconds: 14, ratio: (p && parseRatio(p.ratio) ? p.ratio : (data && parseRatio(prefs().lastRatio) ? prefs().lastRatio : '9:16')), resolution: DEFAULT_RES, model: 'wenxi', upscale: 'off', status: '', taskId: '', history: [], currentId: '' };
   p.nodes.push(n); return n;
 }
 async function assetUrl(rel) {
@@ -430,12 +460,12 @@ async function nodeEl(n) {
     (n.pipe === 'storyboard' ? '<div class="pipeOps"><button class="pipeToVideo">转生成节点</button></div>' : '') +
     (n.pipe === 'character' ? '<div class="pipeOps"><button class="pipeBind">绑主体库/建定版板占位</button></div>' : '') +
     (n.pipe === 'scene' ? '<div class="pipeOps"><button class="pipeMaster">建母版占位</button></div>' : '');
-  else if (n.rel && n.kind === 'image') inner = `<img src="${await assetUrl(n.rel)}" draggable="false">`;
-  else if (n.rel && n.kind === 'video') inner = `<video src="${await assetUrl(n.rel)}#t=0.1" controls preload="metadata" playsinline draggable="false"></video>`;
+  else if (n.rel && n.kind === 'image') inner = `<img src="${await assetUrl(n.rel)}" draggable="false" style="aspect-ratio:${ratioValue(n.ratio, 16 / 9)};object-fit:contain;background:#000">`;
+  else if (n.rel && n.kind === 'video') inner = `<video src="${await assetUrl(n.rel)}#t=0.1" controls preload="metadata" playsinline draggable="false" style="aspect-ratio:${ratioValue(n.ratio)};object-fit:contain;background:#000"></video>`;
   // 音频用自定义播放条：原生 controls 占满整卡且拖动会触发浏览器原生拖放（拖出副本），
   // 自定义后只有播放钮/进度条是控件区，卡身其余位置都能拖节点。
   else if (n.rel && n.kind === 'audio') inner = `<div class="audioPlayer"><button class="aPlay" title="播放/暂停">▶</button><input class="aSeek" type="range" min="0" max="1000" value="0" title="进度"><span class="aTime">0:00 / 0:00</span><audio src="${await assetUrl(n.rel)}" preload="metadata" draggable="false"></audio></div>`;
-  else inner = `<div class="empty">把${KIND_LABEL[n.kind]}文件拖到这里<br>或拖进画布${n.kind === 'video' && !n.generating ? `<br><button class="recoverBtn" title="生成成功但没回填时，粘真真任务号把成片找回，不重新生成、不扣费">${n.pendingTaskId ? '重新查询找回成片' : '找回已生成（粘任务号）'}</button>` : ''}</div>`;
+  else inner = `<div class="empty" style="min-height:${Math.round(Math.min(460, Math.max(150, 400 / ratioValue(n.ratio))))}px">把${KIND_LABEL[n.kind]}文件拖到这里<br>或拖进画布${n.kind === 'video' && !n.generating ? `<br><button class="recoverBtn" title="生成成功但没回填时，粘真真任务号把成片找回，不重新生成、不扣费">${n.pendingTaskId ? '重新查询找回成片' : '找回已生成（粘任务号）'}</button>` : ''}</div>`;
   el.innerHTML = `
     <div class="ntitle"><span>${{ text: 'T', image: '▦', video: '▶', audio: '∿' }[n.kind]}</span>
       <span class="t" title="双击改名">${esc(n.title)}</span>${genBadgeText(n) ? `<span class="genBadge st-${nodeGenState(n)}">${esc(genBadgeText(n))}</span>` : ''}
@@ -849,9 +879,9 @@ async function renderHistory() {
     card.className = 'histCard' + (isCur ? ' cur' : '');
     card.dataset.hid = h.id;
     const url = await assetUrl(h.rel);
-    const mediaHtml = n.kind === 'image' ? `<img src="${url}" title="点选切换为当前版" style="width:100%;aspect-ratio:16/9;object-fit:cover;cursor:pointer">`
+    const mediaHtml = n.kind === 'image' ? `<img src="${url}" title="点选切换为当前版" style="width:100%;aspect-ratio:${ratioValue(n.ratio, 16 / 9)};object-fit:contain;background:#000;cursor:pointer">`
       : n.kind === 'audio' ? `<audio src="${url}" controls preload="metadata" style="width:100%"></audio><button class="hPick">设为当前版</button>`
-      : `<video src="${url}#t=0.1" preload="metadata" muted playsinline title="点选切换为当前版"></video>`;
+      : `<video src="${url}#t=0.1" preload="metadata" muted playsinline title="点选切换为当前版" style="aspect-ratio:${ratioValue(n.ratio)}"></video>`;
     card.innerHTML = `
       ${mediaHtml}
       <div class="histMeta"><b>第${ver}版${h.label ? ' · ' + esc(h.label) : ''}</b>${isCur ? '<span class="curBadge">当前版</span>' : ''}
@@ -925,7 +955,7 @@ async function renderCompare(n) {
     <div class="cmpHead"><b>并排对比</b>
       ${n.kind === 'image' ? '' : '<button id="cmpPlay">▶ 同步播放</button><button id="cmpPause">⏸ 同步暂停</button><button id="cmpRestart">↺ 从头同步播</button>'}</div>
     <div class="cmpGrid">${picked.map(({ ver, h }) =>
-      `<figure><${tag} ${n.kind === 'image' ? 'style="width:100%"' : 'controls preload="metadata" playsinline'}></${tag}><figcaption>第${ver}版${h.label ? ' · ' + esc(h.label) : ''}</figcaption></figure>`).join('')}
+      `<figure><${tag} style="width:100%;aspect-ratio:${ratioValue(n.ratio)};object-fit:contain;background:#000" ${n.kind === 'image' ? '' : 'controls preload="metadata" playsinline'}></${tag}><figcaption>第${ver}版${h.label ? ' · ' + esc(h.label) : ''}</figcaption></figure>`).join('')}
     </div>`;
   const vids = [...box.querySelectorAll('video, audio')];
   const medias = [...box.querySelectorAll(tag)];
@@ -954,7 +984,7 @@ async function manualUpscale(n, h, ver, target) {
   if (!(await askConfirm(`把第${ver}版超分到 ${target}？走机器 SeedVR2 放大（¥1.88/小时开机费，约几分钟），超清版存为新一版，原版保留可对比。`))) return;
   n.generating = true; n.status = `超分放大到 ${target}：提交中…`; taskStart(n, '机器超清' + target); save(); render(); renderHistory();
   try {
-    const r = await window.api.autodlUpscale({ nodeId: n.id, projectId: proj.id, rel: h.rel, target, ratio: n.ratio || '16:9' });
+    const r = await window.api.autodlUpscale({ nodeId: n.id, projectId: proj.id, rel: h.rel, target, ratio: n.ratio || projectRatio() });
     const label = `超清${target}·源第${ver}版`;
     addHistory(n, r.rel, { seconds: h.seconds || n.seconds, taskId: r.taskId, label });
     recordLedger(n, 'success', r.usage, r.taskId, '', { model: 'autodl', estimate: 0, resolution: target, nodeTitle: n.title + '（手动' + label + '）' });
@@ -1143,7 +1173,7 @@ async function renderGenerator() {
   if (!mdl.res.includes(n.resolution)) n.resolution = defaultResFor(n.model);
   if ((n.seconds || 14) < mdl.minSec) n.seconds = mdl.minSec;
   $('#genModel').value = MODELS[n.model] ? n.model : 'wenxi';
-  $('#genRatio').value = n.ratio || '16:9';
+  fillRatioSelect($('#genRatio'), n.ratio || projectRatio());
   const resSel = $('#genRes');
   const resHtml = mdl.res.map(r => `<option>${r}</option>`).join('');
   if (resSel.innerHTML !== resHtml) resSel.innerHTML = resHtml;
@@ -1207,7 +1237,7 @@ async function renderImageGenerator(n) {
   $('#genMachine').classList.add('hidden');
   const mode = n.imgMode || (refImgs.length ? 'edit' : 't2i');
   $('#genImgMode').value = mode;
-  $('#genImgRatio').value = n.ratio || '16:9';
+  fillRatioSelect($('#genImgRatio'), n.ratio || projectRatio());
   $('#genImgSize').value = n.imgSize || '1536';
   const errs = [];
   if (!(n.prompt || '').trim()) errs.push('提示词为空');
@@ -1252,12 +1282,12 @@ async function doImageGenerate() {
     if (mode === 't2i') images = [];
     if (mode === 'outpaint') {
       const srcRel = images[0] || n.rel;
-      const dataUrl = await padImageForOutpaint(srcRel, n.ratio || '16:9');
+      const dataUrl = await padImageForOutpaint(srcRel, n.ratio || projectRatio());
       const saved = await window.api.saveDataUrl({ dataUrl, projectId: proj.id, nodeId: n.id, suffix: '-pad' });
       images = [saved.rel];
       prompt = 'Extend this image to fill the whole frame: seamlessly continue the scene into the grey border areas, same style, lighting and perspective, no grey bars left. ' + (n.prompt || '');
     }
-    const r = await window.api.autodlImageGenerate({ nodeId: n.id, projectId: proj.id, prompt, ratio: n.ratio || '16:9', size: n.imgSize || '1536', mode, images });
+    const r = await window.api.autodlImageGenerate({ nodeId: n.id, projectId: proj.id, prompt, ratio: n.ratio || projectRatio(), size: n.imgSize || '1536', mode, images });
     n.taskId = r.taskId; n.status = ''; if (r.usage) n.lastUsage = r.usage;
     addHistory(n, r.rel, { taskId: r.taskId, label: mode === 'outpaint' ? '扩图' : mode === 'edit' ? '参考编辑' : '文生图' });
     recordLedger(n, 'success', r.usage, r.taskId, '', { model: 'autodl-qwen', estimate: 0, resolution: (n.imgSize || '1536') + 'px' });
@@ -1524,7 +1554,9 @@ function parsePack(text) {
   let endCard = null;
   const endM = /黑屏\s*(\d+)\s*秒[：:]\s*主卡「([^」]*)」\s*小字「([^」]*)」/.exec(text);
   if (endM) endCard = { seconds: +endM[1], line1: endM[2], line2: endM[3] };
-  const ratio = /竖屏|9:16/.test(text.slice(0, 600)) ? '9:16' : '16:9';
+  const ratioM = /(?:画幅|比例|竖屏|横屏|方屏)[^\n]{0,12}?(21:9|16:9|9:16|4:5|5:4|4:3|3:4|1:1)/.exec(text.slice(0, 1500))
+    || /(21:9|16:9|9:16|4:5|5:4|4:3|3:4|1:1)/.exec(text.slice(0, 600));
+  const ratio = ratioM ? ratioM[1] : (/竖屏/.test(text.slice(0, 600)) ? '9:16' : '16:9');
   // 黄字卡清单表 |G01|「原文」| 或脚本节 - 黄字卡（顶部）：「…」
   const yellowCards = {};
   for (const ym of text.matchAll(/\|\s*(G\d+)\s*\|\s*「([^」]+)」/g)) yellowCards[ym[1]] = ym[2].trim();
@@ -1692,13 +1724,13 @@ function layoutClusters(opts = {}) {
   for (let i = 0; i < maxBoards; i++) { boardX.push(cx); cx += NODE_W + COL_GAP; }
   for (let i = 0; i < maxVoices; i++) { voiceX.push(cx); cx += NODE_W + COL_GAP; }
   const gX = cx, clusterW = gX + NODE_W;
-  // 行高按实际节点高度量（图片未加载完时用380兜底，覆盖400宽16:9图+标题与空卡）
-  let maxH = 380;
+  // 行高按实际节点高度量；图片未加载完时按项目比例估（竖屏卡更高，旧380兜底会重叠）
+  let maxH = Math.min(560, Math.round(400 / ratioValue(projectRatio()))) + 90;
   for (const n of proj.nodes) {
     const el = document.querySelector(`.node[data-id="${n.id}"]`);
     if (el) maxH = Math.max(maxH, el.offsetHeight);
   }
-  const rowH = Math.min(maxH, 560) + 84;
+  const rowH = Math.min(maxH, 650) + 84;
   const baseX = 80, baseY = 80, placed = new Set();
   segs.forEach((v, i) => {
     const col = Math.floor(i / SEG_PER_COL), row = i % SEG_PER_COL;
@@ -1741,6 +1773,7 @@ function relayoutSegments() {
 async function importPack(file, mediaFiles, pos) {
   const text = await file.text();
   const { segs, endCard, ratio, yellowCards, publish } = parsePack(text);
+  setProjectRatio(ratio); // 项目比例跟包走，时间线/导出/封面全按它自适应
   if (!segs.length) { toast(`「${file.name}」里没解析到生成段（要 ### G01（12秒）图1=… 标题 + 提示词代码块）`, 9000); return { used: new Set() }; }
   // 整次导入一步撤销：先把导入前的待合并变更入栈定界，导入期间挂起历史，
   // 结束时统一记一步（中途 importToNode 的 save() 不会把导入拆成多步）。
@@ -1994,6 +2027,7 @@ function openBatch() {
   if (first && MODELS[first.model]) $('#batchModel').value = first.model;
   const bl = $('#batchBudget'); if (bl) bl.value = +prefs().budgetLimit || 0;
   const bw = $('#batchBudgetWrap'); if (bw) bw.classList.toggle('hidden', !featOn('budgetGate'));
+  const br = $('#batchRatio'); if (br) { br.innerHTML = '<option value="">各段原比例</option>' + RATIOS.map(r => `<option>${r}</option>`).join(''); br.value = ''; }
   $('#batchRes').value = ''; // 打开批量面板即默认 1088p（syncBatchRes 回退到默认档）
   syncBatchRes();
   $('#batchRes').dataset.prevModel = $('#batchModel').value;
@@ -2034,7 +2068,7 @@ function renderBatch() {
     row.innerHTML = `
       <input type="checkbox" class="bInc" ${included ? 'checked' : ''} ${batch.running ? 'disabled' : ''}>
       <span class="bTitle">${esc(n.title)}</span>
-      <span class="bMeta">${n.seconds}秒 · 图${pf.images.length} · Audio${pf.audios.length}${n.history?.length ? ' · 已有' + n.history.length + '版' : ''}</span>
+      <span class="bMeta">${n.seconds}秒 · ${esc(n.ratio || projectRatio())} · 图${pf.images.length} · Audio${pf.audios.length}${n.history?.length ? ' · 已有' + n.history.length + '版' : ''}</span>
       <span class="bPf">${pf.errs.map(e => `<span class="err">✕ ${esc(e)}</span>`).join(' ')}
         ${pf.warns.map(w => `<span class="warn">! ${esc(w)}</span>`).join(' ')}
         ${!pf.errs.length ? '<span class="ok">✓ 预检过</span>' : ''}
@@ -2063,7 +2097,9 @@ async function runBatch(list, isRetry = false, opts = {}) {
   if (batch.running) return;
   const model = $('#batchModel').value;
   // 通道统一套到本批段上
-  list.forEach(n => { n.model = model; if (model !== 'autodl') n.resolution = $('#batchRes').value; else { n.upscale = $('#batchUpscale').value; n.machineWorkflow = $('#batchMachineWf').value; } });
+  const bRatio = ($('#batchRatio') || {}).value || '';
+  list.forEach(n => { n.model = model; if (bRatio) n.ratio = bRatio; if (model !== 'autodl') n.resolution = $('#batchRes').value; else { n.upscale = $('#batchUpscale').value; n.machineWorkflow = $('#batchMachineWf').value; } });
+  if (bRatio) setProjectRatio(bRatio);
   save();
   if (model === 'autodl' && !(machineState.status === 'running' && machineState.comfyReady)) {
     toast(`机器没开机或 ComfyUI 没就绪（当前：${machineLabel()}）。点顶栏「开机」等变绿再跑——批量不会自动开机计费。`, 10000);
@@ -2753,9 +2789,9 @@ function splitSubtitleText(text) {
   }
   return out.filter(Boolean);
 }
-const wrapSubtitleText = (text) => {
+const wrapSubtitleText = (text, maxChars = 18) => {
   const t = String(text || '').trim();
-  if (t.length <= 18 || t.includes('\n')) return t;
+  if (t.length <= maxChars || t.includes('\n')) return t;
   const mid = Math.floor(t.length / 2);
   let cut = -1;
   for (let d = 0; d < t.length; d++) {
@@ -2931,8 +2967,8 @@ function tlSubtitleListText() {
 }
 
 // 黄字自动排版（预览与导出共用同一逻辑）：按字宽估算，超宽按标点断成最多两排，
-// 字号自适应缩小保证不出画。基准画布1280宽、左右边距各60，可用1160。
-function layoutYellowCard(text, baseSize) {
+// 字号自适应缩小保证不出画。可用宽=导出画布宽的90.6%（旧1280宽可用1160同口径）。
+function layoutYellowCard(text, baseSize, baseW = 1280) {
   const t = String(text || '').replace(/\s+/g, ' ').trim();
   const base = Math.max(20, +baseSize || 46);
   if (!t) return { lines: [], size: base };
@@ -2944,7 +2980,8 @@ function layoutYellowCard(text, baseSize) {
     if (/[A-Za-z]/.test(ch)) return w + 0.55;
     return w + 0.35;
   }, 0);
-  const AVAIL = 1160;
+  const AVAIL = Math.round(baseW * 0.906);
+  const minSize = Math.max(14, Math.round(18 * textScaleFor(baseW)));
   const total = emW(t);
   if (total * base <= AVAIL) return { lines: [t], size: base };
   // 两排：找断点使两行宽度尽量均衡，断在标点后优先
@@ -2958,30 +2995,49 @@ function layoutYellowCard(text, baseSize) {
     if (/[，。、：；！？]/.test(b[0])) score += total; // 行首不许标点
     if (!best || score < best.score) best = { a, b, wa, wb, score };
   }
-  if (!best) return { lines: [t], size: Math.max(18, Math.floor(AVAIL / total)) };
-  const size = Math.max(18, Math.min(base, Math.floor(AVAIL / Math.max(best.wa, best.wb))));
+  if (!best) return { lines: [t], size: Math.max(minSize, Math.floor(AVAIL / total)) };
+  const size = Math.max(minSize, Math.min(base, Math.floor(AVAIL / Math.max(best.wa, best.wb))));
   return { lines: [best.a, best.b], size };
 }
+// 时间线舞台按当前段/项目比例变形状：竖屏窄高、横屏宽扁、方屏居中，
+// 高度封顶56vh不挤掉下方设置（旧版写死16:9，竖屏片在横框里只占中间一条）。
+function tlApplyStageRatio(ratio) {
+  const stage = $('#tlStage'); if (!stage) return;
+  const r = parseRatio(ratio) || parseRatio(projectRatio());
+  if (stage.dataset.ratio === ratio) return;
+  stage.dataset.ratio = ratio;
+  stage.style.aspectRatio = `${r.a} / ${r.b}`;
+  stage.style.width = `min(100%, ${(56 * r.v).toFixed(2)}vh)`;
+}
 function tlOverlayTick() {
-  const subEl = $('#tlSubtitle'), yEl = $('#tlYellow'), video = $('#tlVideo');
+  const subEl = $('#tlSubtitle'), yEl = $('#tlYellow'), video = $('#tlVideo'), stage = $('#tlStage');
   if (!subEl || tl.idx < 0 || tl.idx >= tl.list.length) { subEl?.classList.add('hidden'); yEl?.classList.add('hidden'); return; }
   const n = nodeById(tl.list[tl.idx]); if (!n) return;
+  const ratio = parseRatio(n.ratio) ? n.ratio : projectRatio();
+  tlApplyStageRatio(ratio);
+  const dims = exportDimsFor(ratio), portrait = dims.H > dims.W;
+  const stageW = (stage && stage.clientWidth) || video.clientWidth || 640;
+  const stageH = (stage && stage.clientHeight) || stageW / ratioValue(ratio);
+  const scale = stageW / dims.W; // 预览px / 导出px，文字与导出同比例
   const st = subStyleOf(), dur = tlDur(n) || 1, t = video.currentTime || 0;
   const font = st.fontCustom || st.font;
+  const subPx = Math.max(18, Math.round(st.size * textScaleFor(dims.W)));
+  const maxChars = Math.max(10, Math.min(24, Math.floor(dims.W * 0.88 / subPx)));
   let cur = '';
   if (st.on) {
     const cue = subtitleCuesOf(n, dur).find(c => t >= c.start && t < c.end);
-    if (cue) cur = wrapSubtitleText(cue.text);
+    if (cue) cur = wrapSubtitleText(cue.text, maxChars);
   }
   subEl.textContent = cur;
-  subEl.style.fontFamily = font; subEl.style.fontSize = Math.max(16, st.size * 0.7) + 'px';
-  subEl.style.bottom = Math.max(3, st.margin / 10) + '%';
+  subEl.style.fontFamily = font; subEl.style.fontSize = Math.max(13, subPx * scale) + 'px';
+  // 底部安全区：竖屏避平台底部文案/进度条区抬到11%，横屏4%；滑杆边距按导出px折算取大者
+  subEl.style.bottom = Math.max(st.margin * scale, stageH * (portrait ? 0.11 : 0.04)) + 'px';
   subEl.classList.toggle('hidden', !cur);
   const y = st.yellowOn ? (n.yellowCard || '') : '';
-  const yl = layoutYellowCard(y, st.yellowSize);
+  const yl = layoutYellowCard(y, Math.round(st.yellowSize * textScaleFor(dims.W)), dims.W);
   yEl.textContent = yl.lines.join('\n');
-  const yScale = video.clientWidth ? video.clientWidth / 1280 : 0.7;
-  yEl.style.fontFamily = font; yEl.style.fontSize = Math.max(13, yl.size * yScale) + 'px';
+  yEl.style.fontFamily = font; yEl.style.fontSize = Math.max(12, yl.size * scale) + 'px';
+  yEl.style.top = (stageH * (portrait ? 0.07 : 0.05)) + 'px';
   yEl.classList.toggle('hidden', !y || t > Math.min(4.5, dur));
 }
 function renderTimeline() {
@@ -3031,7 +3087,9 @@ function renderTimeline() {
     const pubC = cfg.publish || {};
     $('#tlCoverTitle').value = cov.title != null ? cov.title : (cov.autoTitle === false ? '' : (pubC.coverText || pubC.title || ''));
   }
+  tlApplyStageRatio(projectRatio());
   if (cov.size) $('#tlCoverSize').value = cov.size;
+  else { const cd = exportDimsFor(projectRatio()); const want = cd.W >= cd.H && ratioValue(projectRatio()) > 1.5 ? '1920x1080' : cd.H > cd.W ? (ratioValue(projectRatio()) < 0.65 ? '1080x1920' : '1080x1350') : '1080x1080'; const cs = $('#tlCoverSize'); if ([...cs.options].some(o => o.value === want)) cs.value = want; }
   const nodes = timelineNodes();
   const box = $('#tlRows');
   box.innerHTML = '';
@@ -3406,7 +3464,9 @@ function initTimeline() {
     const nodes = timelineNodes().filter(tlIncluded);
     if (!nodes.length) { toast('没有可导出的段（先生成并勾选）'); return; }
     const stC = subStyleOf(), trC = transOf();
-    if (!(await askConfirm(`一键成片开关：字幕${stC.on ? '开' : '关'} · 黄字${stC.yellowOn ? '开' : '关'} · 转场${TRANSITIONS[trC.type]} · 音乐${cfg.musicRel ? '开' : '无'} · 环境音${cfg.ambOn && cfg.ambRel ? '开' : '关'} · 原片音量${Math.round(tlSrcVol() * 100)}%。不合适的先取消去关掉。\n导出前核对字幕（错别字回时间线逐句改）：\n` +
+    const outRatio = projectRatio(), outDims = exportDimsFor(outRatio);
+    const mixedRatios = [...new Set(nodes.map(n => n.ratio).filter(r => parseRatio(r)))];
+    if (!(await askConfirm(`一键成片开关：字幕${stC.on ? '开' : '关'} · 黄字${stC.yellowOn ? '开' : '关'} · 转场${TRANSITIONS[trC.type]} · 音乐${cfg.musicRel ? '开' : '无'} · 环境音${cfg.ambOn && cfg.ambRel ? '开' : '关'} · 原片音量${Math.round(tlSrcVol() * 100)}%。不合适的先取消去关掉。\n输出画幅 ${outRatio}（${outDims.W}×${outDims.H}）${mixedRatios.length > 1 ? `；注意各段比例不一致（${mixedRatios.join(' / ')}），不同比例段会等比缩放+黑边补齐，不裁画面` : ''}。\n导出前核对字幕（错别字回时间线逐句改）：\n` +
       nodes.map(n => `${n.title}：${subsOf(n).join(' / ') || '（无字幕）'}${n.yellowCard ? '；黄字：' + n.yellowCard : ''}`).join('\n')))) return;
     btn.disabled = true; const old = btn.textContent; btn.textContent = '成片导出中…';
     try {
@@ -3416,11 +3476,11 @@ function initTimeline() {
         const cue = cueOf(n), d = tlDur(n);
         const s = { rel: n.rel, title: n.title, start: t, dur: d, mode: cue.mode,
           vol: cue.vol != null ? cue.vol : DEFAULT_CUE_VOL, gainDb: gains[n.rel],
-          subtitles: subsOf(n), subtitleCues: subtitleCuesOf(n, d), yellowCard: n.yellowCard || '' };
+          subtitles: subsOf(n), subtitleCues: subtitleCuesOf(n, d), yellowCard: n.yellowCard || '', ratio: n.ratio || outRatio };
         t += d; return s;
       });
       const r = await window.api.exportMix({
-        projectName: proj.name, segments: segs, musicRel: cfg.musicRel || '',
+        projectName: proj.name, ratio: outRatio, exportDims: outDims, segments: segs, musicRel: cfg.musicRel || '',
         musicVol: cfg.musicVol != null ? cfg.musicVol : DEFAULT_MUSIC_VOL,
         srcVol: tlSrcVol(), // 原片整体增益：导出时只乘原片轨，音乐/环境不变
         endSeconds: +cfg.endSeconds || 7, endLine1: cfg.endLine1 || '', endLine2: cfg.endLine2 || '',
@@ -3527,9 +3587,9 @@ function initTimeline() {
       if (line) lines.push(line);
       return lines;
     };
-    let size = Math.round(W * 0.11);
+    let size = Math.round(Math.min(W * 0.11, H * 0.16));
     let lines = wrap(title, W * 0.86, size);
-    while (lines.length > 3 && size > 36) { size -= 8; lines = wrap(title, W * 0.86, size); }
+    while (lines.length > 3 && size > Math.max(28, W * 0.035)) { size -= Math.max(4, Math.round(size * 0.08)); lines = wrap(title, W * 0.86, size); }
     ctx.font = `bold ${size}px ${font}`;
     ctx.textAlign = layout === 2 ? 'left' : 'center';
     ctx.lineWidth = Math.max(6, size / 8); ctx.strokeStyle = '#000'; ctx.lineJoin = 'round';
@@ -3886,14 +3946,20 @@ async function renderGrid() {
   gridPageIdx = Math.min(gridPageIdx, gridPages - 1);
   $('#gridPage').textContent = `第 ${gridPageIdx + 1}/${gridPages} 页 · 共 ${nodes.length} 段`;
   const cv = $('#gridCanvas'), ctx = cv.getContext('2d');
-  const W = cv.width, H = cv.height, pad = 24, headH = 64, gap = 14;
-  const cw = (W - pad * 2 - gap * 2) / 3, ch = (H - headH - pad - gap * 2) / 3;
+  // 格子跟项目比例走：竖屏格子窄高不裁人，横屏宽扁；总高封顶免得竖屏拼出三米长图
+  const v = ratioValue(projectRatio()), pad = 24, headH = 64, gap = 14;
+  let cw = (1920 - pad * 2 - gap * 2) / 3, ch = cw / v;
+  if (ch > 520) { ch = 520; cw = ch * v; }
+  if (ch < 220) { ch = 220; cw = Math.min(cw, ch * v * 1.6); }
+  const gridW = cw * 3 + gap * 2, W = Math.round(gridW + pad * 2), H = Math.round(headH + pad + ch * 3 + gap * 2);
+  cv.width = W; cv.height = H;
+  const ox = (W - gridW) / 2;
   ctx.fillStyle = '#141414'; ctx.fillRect(0, 0, W, H);
   ctx.fillStyle = '#f2f2f2'; ctx.font = 'bold 34px sans-serif';
   ctx.fillText(`${proj.name} · 九宫格分镜${gridPages > 1 ? `（${gridPageIdx + 1}/${gridPages}）` : ''}`, pad, 44);
   const page = nodes.slice(gridPageIdx * 9, gridPageIdx * 9 + 9);
   for (let i = 0; i < 9; i++) {
-    const x = pad + (i % 3) * (cw + gap), y = headH + Math.floor(i / 3) * (ch + gap);
+    const x = ox + (i % 3) * (cw + gap), y = headH + Math.floor(i / 3) * (ch + gap);
     const n = page[i];
     ctx.fillStyle = '#222'; ctx.fillRect(x, y, cw, ch);
     if (!n) continue;
@@ -4041,7 +4107,7 @@ $('#sepOverwriteBtn')?.addEventListener('click', () => {
   if (n.kind === 'audio') runReplaceTrack(n, 'overwrite');
   else if (n.kind === 'video') runOverwriteFromMux(n);
 });
-  $('#genRatio').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.ratio = e.target.value; save(); } });
+  $('#genRatio').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.ratio = e.target.value; setProjectRatio(e.target.value); save(); render(); } });
   $('#genModel').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.model = e.target.value; if (n.model !== 'autodl' && n.resolution === '768p') n.resolution = DEFAULT_RES; save(); renderGenerator(); } });
   $('#genUpscale').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.upscale = e.target.value; save(); renderGenerator(); } });
   $('#genMachineWf').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.machineWorkflow = e.target.value; save(); renderGenerator(); } });
@@ -4054,7 +4120,7 @@ $('#sepOverwriteBtn')?.addEventListener('click', () => {
   $('#genAudioAsRef').onclick = () => { const n = nodeById(selId); if (n) audioAsRef(n); };
   $('#genImgHistory').onclick = () => { if (selId) openHistory(selId); };
   $('#genImgMode').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.imgMode = e.target.value; save(); renderGenerator(); } });
-  $('#genImgRatio').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.ratio = e.target.value; save(); } });
+  $('#genImgRatio').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.ratio = e.target.value; setProjectRatio(e.target.value); save(); render(); } });
   $('#genImgSize').addEventListener('change', (e) => { const n = nodeById(selId); if (n) { n.imgSize = e.target.value; save(); } });
   const rqBtn = $('#genRequery'); if (rqBtn) rqBtn.onclick = doRequery;
   $('#genHistory').onclick = () => { if (selId) openHistory(selId); };
@@ -4238,7 +4304,7 @@ async function storyboardToVideo(n) {
   }
   const v = addNode(proj, 'video', Math.max(rx, n.x + 760), n.y, d.code || n.title);
   v.prompt = d.prompt || ''; v.seconds = Math.min(15, Math.max(5, d.seconds || 12));
-  v.ratio = d.ratio || '16:9'; v.subtitles = d.subtitles || []; v.yellowCard = d.yellow || '';
+  v.ratio = d.ratio || projectRatio(); v.subtitles = d.subtitles || []; v.yellowCard = d.yellow || '';
   v.bindings = d.bindings || [];
   for (const r of refs) { linkNodes(r, v); if (!v.refOrder.includes(r.id)) v.refOrder.push(r.id); }
   linkNodes(n, v);

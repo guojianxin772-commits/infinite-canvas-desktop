@@ -1278,9 +1278,9 @@ function splitSubtitleText(text) {
   }
   return out.filter(Boolean);
 }
-function wrapSubtitleText(text) {
+function wrapSubtitleText(text, maxChars = 18) {
   const t = String(text || '').trim();
-  if (t.length <= 18 || t.includes('\n')) return t;
+  if (t.length <= maxChars || t.includes('\n')) return t;
   const mid = Math.floor(t.length / 2); let cut = -1;
   for (let d = 0; d < t.length && cut < 0; d++) for (const i of [mid + d, mid - d]) {
     if (i > 5 && i < t.length - 5 && /[，、；：,;:]/.test(t[i])) { cut = i + 1; break; }
@@ -1327,9 +1327,19 @@ function autoSubtitleCues(subtitles, durIn) {
   return cues;
 }
 
+// 通用画幅（v1.34.0，与renderer同公式）：导出尺寸长边1280任意比例；
+// 文字缩放sqrt(W/1280)，窄画幅字相对画面更醒目又塞得下。
+function parseRatioM(r) { const [a, b] = String(r || '').split(':').map(Number); return a > 0 && b > 0 ? a / b : null; }
+function exportDimsFor(job) {
+  const d = job && job.exportDims;
+  if (d && d.W >= 2 && d.H >= 2) return { W: Math.round(d.W / 2) * 2, H: Math.round(d.H / 2) * 2 };
+  const v = parseRatioM(job && job.ratio) || 16 / 9, even = (x) => Math.max(2, Math.round(x / 2) * 2);
+  return v >= 1 ? { W: 1280, H: even(1280 / v) } : { W: even(1280 * v), H: 1280 };
+}
+const textScaleFor = (W) => Math.sqrt(Math.max(320, W) / 1280);
 // 黄字自动排版（预览与导出共用同一逻辑）：按字宽估算，超宽按标点断成最多两排，
-// 字号自适应缩小保证不出画。基准画布1280宽、左右边距各60，可用1160。
-function layoutYellowCard(text, baseSize) {
+// 字号自适应缩小保证不出画。可用宽=导出画布宽的90.6%。
+function layoutYellowCard(text, baseSize, baseW = 1280) {
   const t = String(text || '').replace(/\s+/g, ' ').trim();
   const base = Math.max(20, +baseSize || 46);
   if (!t) return { lines: [], size: base };
@@ -1341,7 +1351,8 @@ function layoutYellowCard(text, baseSize) {
     if (/[A-Za-z]/.test(ch)) return w + 0.55;
     return w + 0.35;
   }, 0);
-  const AVAIL = 1160;
+  const AVAIL = Math.round(baseW * 0.906);
+  const minSize = Math.max(14, Math.round(18 * textScaleFor(baseW)));
   const total = emW(t);
   if (total * base <= AVAIL) return { lines: [t], size: base };
   // 两排：找断点使两行宽度尽量均衡，断在标点后优先
@@ -1355,27 +1366,33 @@ function layoutYellowCard(text, baseSize) {
     if (/[，。、：；！？]/.test(b[0])) score += total; // 行首不许标点
     if (!best || score < best.score) best = { a, b, wa, wb, score };
   }
-  if (!best) return { lines: [t], size: Math.max(18, Math.floor(AVAIL / total)) };
-  const size = Math.max(18, Math.min(base, Math.floor(AVAIL / Math.max(best.wa, best.wb))));
+  if (!best) return { lines: [t], size: Math.max(minSize, Math.floor(AVAIL / total)) };
+  const size = Math.max(minSize, Math.min(base, Math.floor(AVAIL / Math.max(best.wa, best.wb))));
   return { lines: [best.a, best.b], size };
 }
 function buildAss(job, segs, totalSeg, endSec) {
   const st = Object.assign({ on: true, yellowOn: true, font: 'Microsoft YaHei', fontCustom: '', size: 40, margin: 42, yellowSize: 46 }, job.subStyle || {});
   const font = (st.fontCustom || st.font || 'Microsoft YaHei').replace(/,/g, ' ');
+  const { W, H } = exportDimsFor(job), portrait = H > W, ts = textScaleFor(W);
+  const subPx = Math.max(18, Math.round(st.size * ts));
+  const yelPx = Math.max(20, Math.round(st.yellowSize * ts));
+  const mLR = Math.round(W * 0.047), mSub = Math.max(Math.round(st.margin * ts), Math.round(H * (portrait ? 0.11 : 0.04)));
+  const mYel = Math.round(H * (portrait ? 0.07 : 0.05));
+  const end1Px = Math.max(24, Math.round(54 * ts)), end2Px = Math.max(16, Math.round(30 * ts));
   const lines = [
-    '[Script Info]', 'ScriptType: v4.00+', 'PlayResX: 1280', 'PlayResY: 720', 'WrapStyle: 0', '',
+    '[Script Info]', 'ScriptType: v4.00+', `PlayResX: ${W}`, `PlayResY: ${H}`, 'WrapStyle: 0', '',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    `Style: Sub,${font},${st.size},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,3,1,2,60,60,${st.margin},1`,
-    `Style: Yellow,${font},${st.yellowSize},&H003DD8FF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,3,1,8,60,60,36,1`,
-    `Style: End1,${font},54,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,2,0,5,80,80,0,1`,
-    `Style: End2,${font},30,&H00CCCCCC,&H000000FF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,2,0,5,80,80,0,1`,
+    `Style: Sub,${font},${subPx},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,3,1,2,${mLR},${mLR},${mSub},1`,
+    `Style: Yellow,${font},${yelPx},&H003DD8FF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,3,1,8,${mLR},${mLR},${mYel},1`,
+    `Style: End1,${font},${end1Px},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,2,0,5,${mLR + 20},${mLR + 20},0,1`,
+    `Style: End2,${font},${end2Px},&H00CCCCCC,&H000000FF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,2,0,5,${mLR + 20},${mLR + 20},0,1`,
     '', '[Events]',
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
   ];
   for (const sg of segs) {
     if (st.yellowOn && sg.yellowCard) {
-      const yl = layoutYellowCard(sg.yellowCard, st.yellowSize);
+      const yl = layoutYellowCard(sg.yellowCard, yelPx, W);
       lines.push(`Dialogue: 1,${assTime(sg.start + 0.3)},${assTime(sg.start + Math.min(4.5, sg.dur))},Yellow,,0,0,0,,{\\fs${yl.size}}${assEsc(yl.lines.join('\n'))}`);
     }
     if (st.on) {
@@ -1384,7 +1401,7 @@ function buildAss(job, segs, totalSeg, endSec) {
         ? sg.subtitleCues
         : autoSubtitleCues(sg.subtitles || [], sg.dur);
       for (const cue of cues) {
-        const text = wrapSubtitleText(cue.text);
+        const text = wrapSubtitleText(cue.text, Math.max(10, Math.min(24, Math.floor(W * 0.88 / subPx))));
         if (!text.trim()) continue;
         const start = sg.start + Math.min(sg.dur - 0.1, Math.max(0, +cue.start || 0));
         const end = sg.start + Math.min(sg.dur, Math.max((+cue.start || 0) + 0.2, +cue.end || 0));
@@ -1489,15 +1506,16 @@ ipcMain.handle('timeline:exportMix', async (_e, job) => {
   const stemDlgIdx = stemDlgPath ? nextIdx++ : -1;
   if (stemDlgPath) args.push('-i', stemDlgPath);
   const filters = [];
+  const outDims = exportDimsFor(job); // 通用画幅：按项目比例出片，不同比例段等比缩放+黑边，不裁画面
   segs.forEach((s, i) => {
-    filters.push(`[${i}:v]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,fps=30,format=yuv420p,setsar=1,trim=duration=${s.dur.toFixed(3)},setpts=PTS-STARTPTS[v${i}]`);
+    filters.push(`[${i}:v]scale=${outDims.W}:${outDims.H}:force_original_aspect_ratio=decrease,pad=${outDims.W}:${outDims.H}:(ow-iw)/2:(oh-ih)/2,fps=30,format=yuv420p,setsar=1,trim=duration=${s.dur.toFixed(3)},setpts=PTS-STARTPTS[v${i}]`);
     const sgGain = job.loudnessOn && isFinite(+s.gainDb) ? `,volume=${(+s.gainDb).toFixed(2)}dB` : '';
     const sgFade = job.segFade ? `,afade=t=in:st=0:d=0.03,afade=t=out:st=${Math.max(0, s.dur - 0.03).toFixed(3)}:d=0.03` : '';
     filters.push(`[${i}:a]aresample=48000,atrim=duration=${s.dur.toFixed(3)},asetpts=PTS-STARTPTS${sgGain}${sgFade}[a${i}]`);
   });
   const parts = segs.map((s, i) => ({ v: `v${i}`, a: `a${i}`, dur: s.dur }));
   if (endSec > 0) {
-    filters.push(`color=c=black:s=1280x720:r=30:d=${endSec.toFixed(3)},format=yuv420p[vend]`);
+    filters.push(`color=c=black:s=${outDims.W}x${outDims.H}:r=30:d=${endSec.toFixed(3)},format=yuv420p[vend]`);
     filters.push(`anullsrc=r=48000:cl=stereo,atrim=duration=${endSec.toFixed(3)}[aend]`);
     parts.push({ v: 'vend', a: 'aend', dur: endSec, isEnd: true });
   }
@@ -1932,17 +1950,14 @@ async function fetchWorkflowByName(name) {
 }
 function upscaleDims(target, ratio) {
   const short = target === '1440p' ? 1440 : 1080;
-  if (ratio === '9:16') return { width: short, height: Math.round(short * 16 / 9) };
-  if (ratio === '1:1') return { width: short, height: short };
-  if (ratio === '4:3') return { width: Math.round(short * 4 / 3), height: short };
-  if (ratio === '3:4') return { width: short, height: Math.round(short * 4 / 3) };
-  return { width: Math.round(short * 16 / 9), height: short };
+  const v = parseRatioM(ratio) || 16 / 9, even = (x) => Math.max(2, Math.round(x / 2) * 2);
+  return v >= 1 ? { width: even(short * v), height: short } : { width: short, height: even(short / v) };
 }
 // 通用注入：视频加载节点换成刚上传的成片；尺寸/倍率类 widget 按目标分辨率写。
 // 真机工作流节点名未逐一核对，注入不到关键项时报错透传、不瞎提交。
 function injectUpscale(prompt, { videoName, target, ratio }) {
   const dims = upscaleDims(target, ratio);
-  const scale = +(dims.height / (ratio === '9:16' ? 1344 : 768)).toFixed(3);
+  const scale = +(dims.height / ((parseRatioM(ratio) || 1) < 1 ? 1344 : 768)).toFixed(3);
   let loaderHit = 0, sizeHit = 0;
   for (const node of Object.values(prompt)) {
     const ct = node.class_type || '', inp = node.inputs || {};
