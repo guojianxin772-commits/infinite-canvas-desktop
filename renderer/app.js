@@ -2975,7 +2975,9 @@ function tlSubtitleListText() {
 // 黄字自动排版（预览与导出共用同一逻辑）：按字宽估算，超宽按标点断成最多两排，
 // 字号自适应缩小保证不出画。可用宽=导出画布宽的90.6%（旧1280宽可用1160同口径）。
 function layoutYellowCard(text, baseSize, baseW = 1280) {
-  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  // 手动回车分行优先（SEV 2026-12-25：黄字要能自己加两排）：写几排就几排（上限3排），只缩字号保证不出画
+  const manual = String(text || '').split(/\r?\n/).map(s => s.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const t = manual.join(' ');
   const base = Math.max(20, +baseSize || 46);
   if (!t) return { lines: [], size: base };
   const emW = (s) => [...s].reduce((w, ch) => {
@@ -2988,6 +2990,11 @@ function layoutYellowCard(text, baseSize, baseW = 1280) {
   }, 0);
   const AVAIL = Math.round(baseW * 0.906);
   const minSize = Math.max(14, Math.round(18 * textScaleFor(baseW)));
+  if (manual.length >= 2) {
+    const lines = manual.length > 3 ? [...manual.slice(0, 2), manual.slice(2).join(' ')] : manual;
+    const widest = Math.max(...lines.map(emW));
+    return { lines, size: Math.max(minSize, Math.min(base, Math.floor(AVAIL / Math.max(1, widest)))) };
+  }
   const total = emW(t);
   if (total * base <= AVAIL) return { lines: [t], size: base };
   // 两排：找断点使两行宽度尽量均衡，断在标点后优先
@@ -3172,14 +3179,14 @@ function renderTimeline() {
     box.appendChild(row);
     const er = document.createElement('div');
     er.className = 'tlEditRow';
-    er.innerHTML = `<span class="tLab">${esc(n.title)} 黄字</span><input class="tYellow" placeholder="黄字卡（顶部，留空不烧）" value="${esc(n.yellowCard || '')}">`;
-    er.querySelector('.tYellow').addEventListener('input', (e) => { n.yellowCard = e.target.value; save(); });
+    er.innerHTML = `<span class="tLab">${esc(n.title)} 黄字</span><textarea class="tYellow" rows="2" placeholder="黄字卡（顶部，留空不烧；回车分两排，长了也会自动断两排）" title="回车手动分行，最多3排；不分行时长了自动断两排">${esc(n.yellowCard || '')}</textarea>`;
+    er.querySelector('.tYellow').addEventListener('input', (e) => { n.yellowCard = e.target.value; save(); tlOverlayTick(); });
     box.appendChild(er);
     const cues = subtitleCuesOf(n);
     cues.forEach((cue, si) => {
       const sr = document.createElement('div');
       sr.className = 'tlEditRow tlSubRow';
-      sr.innerHTML = `<span class="tLab">字幕${si + 1}</span><input class="tSub" value="${esc(cue.text)}" title="字幕文字，可改错别字">
+      sr.innerHTML = `<span class="tLab">字幕${si + 1}</span><textarea class="tSub" rows="2" title="字幕文字，可改错别字；回车手动分两排，长句也会自动断两排">${esc(cue.text)}</textarea>
         <label class="tTimeLab">入 <input class="tSubStart" type="number" min="0" step="0.1" value="${cue.start.toFixed(1)}"> 秒</label>
         <label class="tTimeLab">出 <input class="tSubEnd" type="number" min="0" step="0.1" value="${cue.end.toFixed(1)}"> 秒</label>
         <button class="tSubAdd" title="在这一句后加一句">+句</button><button class="tSubDel" title="删除这一句">删</button>`;

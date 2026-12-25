@@ -1340,7 +1340,9 @@ const textScaleFor = (W) => Math.sqrt(Math.max(320, W) / 1280);
 // 黄字自动排版（预览与导出共用同一逻辑）：按字宽估算，超宽按标点断成最多两排，
 // 字号自适应缩小保证不出画。可用宽=导出画布宽的90.6%。
 function layoutYellowCard(text, baseSize, baseW = 1280) {
-  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  // 手动回车分行优先（SEV 2026-12-25：黄字要能自己加两排）：写几排就几排（上限3排），只缩字号保证不出画
+  const manual = String(text || '').split(/\r?\n/).map(s => s.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const t = manual.join(' ');
   const base = Math.max(20, +baseSize || 46);
   if (!t) return { lines: [], size: base };
   const emW = (s) => [...s].reduce((w, ch) => {
@@ -1353,6 +1355,11 @@ function layoutYellowCard(text, baseSize, baseW = 1280) {
   }, 0);
   const AVAIL = Math.round(baseW * 0.906);
   const minSize = Math.max(14, Math.round(18 * textScaleFor(baseW)));
+  if (manual.length >= 2) {
+    const lines = manual.length > 3 ? [...manual.slice(0, 2), manual.slice(2).join(' ')] : manual;
+    const widest = Math.max(...lines.map(emW));
+    return { lines, size: Math.max(minSize, Math.min(base, Math.floor(AVAIL / Math.max(1, widest)))) };
+  }
   const total = emW(t);
   if (total * base <= AVAIL) return { lines: [t], size: base };
   // 两排：找断点使两行宽度尽量均衡，断在标点后优先
