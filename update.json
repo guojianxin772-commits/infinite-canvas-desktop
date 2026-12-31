@@ -1,11 +1,11 @@
 {
-  "version": "1.34.3",
-  "commit": "aaa8be513e9cfb4ebec60e0fb5d26119f86ef82a",
-  "notes": "黄字和字幕可手动加两排（v1.34.3，SEV问）：以前只有长了自动断两排、编辑框是单行打不了回车。现在黄字框和每句字幕框都是两行文本框，回车手动分行（黄字最多3排），写几排就几排、只缩字号保证不出画，预览与导出都认；不分行时照旧：黄字超宽自动断两排、字幕长句自动断两排，短句保持一排。黄字改字即时刷新预览。改了主进程（导出黄字排版）：升级后完全退出画布（托盘也退出）再打开确认1.34.3，在黄字框回车打第二排看舞台。Windows真机未验。",
+  "version": "1.35.0",
+  "commit": "69322b3864aa6a48fe5d6a5ae7f3a30230babdca",
+  "notes": "新增四个真真H3模型（v1.35.0，SEV令加）：生成面板和批量面板的通道下拉新增 JY多参考1440P（最高1440p、必须挂图）、土豆文武短剧、TD多参考768P、Fisher Turbo（参考图最多6张），与文戏同接口同密钥，最短3秒，预估单价按模型页实时价区间推算、实扣以usage为准。JY/TD/Fisher不支持21:9，遇到自动回退16:9。锁声质量未实测，先单段验再批量。改了主进程（模型映射）：升级后完全退出画布（托盘也退出）再打开确认1.35.0，点开生成面板看通道下拉有没有四个新模型。Windows真机未验。",
   "files": [
     {
       "path": "main.js",
-      "sha256": "a2a8ffeb4e7be41ad36c65e1ef9c81a0072f372ffaa2523a4b0192a0ccc9896f"
+      "sha256": "1cd8525893aaa89ad4d6d0a4e7f3401364c61349fceed854f3e92eea70659086"
     },
     {
       "path": "preload.js",
@@ -13,11 +13,11 @@
     },
     {
       "path": "package.json",
-      "sha256": "45ee7c14fdc360b58359119fba01d2e46a3f674a933223d60ed01f25a9365f99"
+      "sha256": "0b2cc97476c20a770a1b3f3d7cd87594bc24d084d3fd24abfb159bdd41b856db"
     },
     {
       "path": "renderer/index.html",
-      "sha256": "515d343610c2ee4fc7f4e66a00798b3aa60de956f1d512add01363f7b5f8056a"
+      "sha256": "8a9f6418618f28495166376ae09454f12e2f029cdae95b40cd11b2be66e22f65"
     },
     {
       "path": "renderer/style.css",
@@ -25,7 +25,7 @@
     },
     {
       "path": "renderer/app.js",
-      "sha256": "0703dd722ac44a5dd011fc1515a0ac11291010b40f4bbe36d9622676ccdb29ea"
+      "sha256": "d0844c8c13f25c7689bd84f8c1357821e0409df18e73ed991aded1022c6390eb"
     },
     {
       "path": "renderer/sep-core.js",
