@@ -16,13 +16,23 @@ const MODELS = {
     rates: { '480p': 0.0153, '704p': 0.0228, '768p': 0.024, '928p': 0.0400, '1088p': 0.056, '1440p': 0.0681, '2160p': 0.0866 } },
   max: { label: '真真 H3 通用版', minSec: 3, res: ['480p', '608p', '768p', '896p', '1088p', '1280p', '1440p'],
     rates: { '480p': 0.041, '608p': 0.041, '768p': 0.041, '896p': 0.041, '1088p': 0.041, '1280p': 0.041, '1440p': 0.041 } },
+  // v1.35.0 新增四个真真 H3 工作流（2027-01-01 SEV 令加）。单价为模型页
+  // 实时价区间内按档推算的预估，实扣以 usage 为准；锁声未实测，先单段验。
+  jy1440: { label: '真真 H3 JY多参考1440P', minSec: 3, res: ['480p', '768p', '1088p', '1440p'],
+    rates: { '480p': 0.02, '768p': 0.03, '1088p': 0.035, '1440p': 0.04 } },
+  tudou: { label: '真真 H3 土豆文武短剧', minSec: 3, res: ['480p', '608p', '672p', '704p', '768p', '1088p'],
+    rates: { '480p': 0.01, '608p': 0.016, '672p': 0.02, '704p': 0.022, '768p': 0.024, '1088p': 0.056 } },
+  td768: { label: '真真 H3 TD多参考768P', minSec: 3, res: ['480p', '672p', '736p', '768p'],
+    rates: { '480p': 0.02, '672p': 0.04, '736p': 0.055, '768p': 0.07 } },
+  fisher: { label: '真真 H3 Fisher Turbo', minSec: 3, res: ['672p', '736p', '768p'],
+    rates: { '672p': 0.03, '736p': 0.04, '768p': 0.05 } },
   // 机器 H3：AutoDL 纯算力 ¥1.88/小时开机费，768p 双采（1344x768）
   autodl: { label: '机器 H3（AutoDL）', minSec: 5, res: ['768p'], rates: { '768p': 0 } },
 };
 const modelOf = (n) => MODELS[n.model] || MODELS.wenxi;
 // v1.27.4 默认分辨率 1088p（SEV 定：打开就是 1088P）。机器 H3 原生只有 768p，不套此默认。
 const DEFAULT_RES = '1088p';
-const defaultResFor = (model) => { const m = MODELS[model] || MODELS.wenxi; return m.res.includes(DEFAULT_RES) ? DEFAULT_RES : m.res[0]; };
+const defaultResFor = (model) => { const m = MODELS[model] || MODELS.wenxi; return m.res.includes(DEFAULT_RES) ? DEFAULT_RES : m.res[m.res.length - 1]; };
 // ---- 通用画幅（v1.34.0）：不再写死9:16/16:9。项目比例=导入包比例或段节点众数，
 // 新节点继承项目比例、记住上次用的；时间线舞台/字幕黄字/封面/导出全按比例自适应。
 const RATIOS = ['9:16', '16:9', '3:4', '4:3', '4:5', '5:4', '1:1', '21:9'];
@@ -1036,6 +1046,9 @@ function preflight(n, refs) {
   if (!prompt.trim()) err('提示词为空');
   item('提示词', !!prompt.trim(), prompt.trim() ? prompt.trim().length + ' 字' : '为空');
   if (images.length > 9) err(`参考图 ${images.length} 张，最多 9 张`);
+  // v1.35.0 新模型挂载约束：JY1440P 必须挂图；Fisher 参考图最多 6 张
+  if (n.model === 'jy1440' && !images.length) err('JY多参考1440P 必须至少挂 1 张参考图（首帧），纯文生跑不了，换文戏/通用版');
+  if (n.model === 'fisher' && images.length > 6) err(`Fisher Turbo 参考图最多 6 张，现挂 ${images.length} 张，删到 6 张以内或换模型`);
   if (audios.length > 3) err(`参考音频 ${audios.length} 条，最多 3 条`);
   item('挂载数量', images.length <= 9 && audios.length <= 3, `图 ${images.length}/9 · Audio ${audios.length}/3`);
   const totalAudio = audios.reduce((s, a) => s + (a.duration || 0), 0);

@@ -1640,11 +1640,22 @@ ipcMain.handle('zzai:generate', async (e, job) => {
     audioUrls.push(await uploadFile(path.join(assetsDir(), job.audios[i]), `Audio${i + 1}`));
   }
   send('提交任务…');
+  // v1.35.0 新模型映射（真真文档 2027-01-01 核）：同接口同密钥。
+  // JY/TD/Fisher 不支持 21:9，遇到回退 16:9 防整单被拒。
+  const ZZAI_MODELS = {
+    wenxi: 'minimax-h3-comfyui-wenxi',
+    max: 'minimax-h3-comfyui-max',
+    jy1440: 'minimax-h3-comfyui-wuxia-1440p',
+    tudou: 'minimax-h3-turbo/se-tudou-drama',
+    td768: 'minimax-h3-comfyui-ref-768p',
+    fisher: 'minimax-h3-comfyui-turbo-1mp',
+  };
+  const noWide = ['jy1440', 'td768', 'fisher'].includes(job.model);
   const body = {
-    model: job.model === 'max' ? 'minimax-h3-comfyui-max' : 'minimax-h3-comfyui-wenxi',
+    model: ZZAI_MODELS[job.model] || ZZAI_MODELS.wenxi,
     prompt: job.prompt,
     seconds: String(job.seconds),
-    metadata: { resolution: job.resolution, ratio: job.ratio },
+    metadata: { resolution: job.resolution, ratio: (noWide && job.ratio === '21:9') ? '16:9' : job.ratio },
   };
   if (imageUrls.length) body.images = imageUrls;
   if (audioUrls.length) body.metadata.audio_urls = audioUrls;
