@@ -29,10 +29,12 @@ const MODELS = {
   // 机器 H3：AutoDL 纯算力 ¥1.88/小时开机费，768p 双采（1344x768）
   autodl: { label: '机器 H3（AutoDL）', minSec: 5, res: ['768p'], rates: { '768p': 0 } },
 };
-const modelOf = (n) => MODELS[n.model] || MODELS.wenxi;
-// v1.27.4 默认分辨率 1088p（SEV 定：打开就是 1088P）。机器 H3 原生只有 768p，不套此默认。
-const DEFAULT_RES = '1088p';
-const defaultResFor = (model) => { const m = MODELS[model] || MODELS.wenxi; return m.res.includes(DEFAULT_RES) ? DEFAULT_RES : m.res[m.res.length - 1]; };
+const modelOf = (n) => MODELS[n.model] || MODELS.jy1440;
+// v1.35.1 默认通道改 JY多参考1440P、默认分辨率 1440p（2027-01-01 SEV 令：
+// 「把画布都改成JY1440P」，S7 实测锁声过关后定）。机器 H3 原生只有 768p，不套此默认。
+const DEFAULT_MODEL = 'jy1440';
+const DEFAULT_RES = '1440p';
+const defaultResFor = (model) => { const m = MODELS[model] || MODELS.jy1440; return m.res.includes(DEFAULT_RES) ? DEFAULT_RES : m.res[m.res.length - 1]; };
 // ---- 通用画幅（v1.34.0）：不再写死9:16/16:9。项目比例=导入包比例或段节点众数，
 // 新节点继承项目比例、记住上次用的；时间线舞台/字幕黄字/封面/导出全按比例自适应。
 const RATIOS = ['9:16', '16:9', '3:4', '4:3', '4:5', '5:4', '1:1', '21:9'];
@@ -326,7 +328,7 @@ function newProject(name) {
   return p;
 }
 function addNode(p, kind, x, y, title) {
-  const n = { id: uid(), kind, x, y, title: title || KIND_LABEL[kind], body: '', prompt: '', rel: '', fileName: '', duration: 0, refOrder: [], seconds: 14, ratio: (p && parseRatio(p.ratio) ? p.ratio : (data && parseRatio(prefs().lastRatio) ? prefs().lastRatio : '9:16')), resolution: DEFAULT_RES, model: 'wenxi', upscale: 'off', status: '', taskId: '', history: [], currentId: '' };
+  const n = { id: uid(), kind, x, y, title: title || KIND_LABEL[kind], body: '', prompt: '', rel: '', fileName: '', duration: 0, refOrder: [], seconds: 14, ratio: (p && parseRatio(p.ratio) ? p.ratio : (data && parseRatio(prefs().lastRatio) ? prefs().lastRatio : '9:16')), resolution: DEFAULT_RES, model: DEFAULT_MODEL, upscale: 'off', status: '', taskId: '', history: [], currentId: '' };
   p.nodes.push(n); return n;
 }
 async function assetUrl(rel) {
@@ -1185,7 +1187,7 @@ async function renderGenerator() {
   const mdl = modelOf(n);
   if (!mdl.res.includes(n.resolution)) n.resolution = defaultResFor(n.model);
   if ((n.seconds || 14) < mdl.minSec) n.seconds = mdl.minSec;
-  $('#genModel').value = MODELS[n.model] ? n.model : 'wenxi';
+  $('#genModel').value = MODELS[n.model] ? n.model : DEFAULT_MODEL;
   fillRatioSelect($('#genRatio'), n.ratio || projectRatio());
   const resSel = $('#genRes');
   const resHtml = mdl.res.map(r => `<option>${r}</option>`).join('');
@@ -1395,7 +1397,7 @@ function recordLedger(n, status, usage, taskId, errMsg, opts = {}) {
   if (!Array.isArray(data.ledger)) data.ledger = [];
   data.ledger.push({
     id: uid(), at: Date.now(), projectId: proj.id, projectName: proj.name,
-    nodeId: n.id, nodeTitle: opts.nodeTitle || n.title, model: opts.model || (MODELS[n.model] ? n.model : 'wenxi'),
+    nodeId: n.id, nodeTitle: opts.nodeTitle || n.title, model: opts.model || (MODELS[n.model] ? n.model : DEFAULT_MODEL),
     seconds: n.seconds || 0, resolution: opts.resolution || n.resolution || '', status,
     amount: usage?.amount != null ? +usage.amount : (status === 'success' ? null : 0),
     currency: usage?.currency || '元', estimate: opts.estimate != null ? opts.estimate : +estCost(n).toFixed(3),
@@ -1412,7 +1414,7 @@ async function generateNode(n, opts = {}) {
   try {
     const job = {
       nodeId: n.id, projectId: proj.id, prompt: n.prompt, seconds: n.seconds,
-      ratio: n.ratio, resolution: n.resolution, model: MODELS[n.model] ? n.model : 'wenxi',
+      ratio: n.ratio, resolution: n.resolution, model: MODELS[n.model] ? n.model : DEFAULT_MODEL,
       images: pf.images.map(x => x.rel), audios: pf.audios.map(x => x.rel), upscale: n.model === 'autodl' ? (n.upscale || 'off') : 'off', machineWorkflow: n.machineWorkflow === 'u24' ? 'u24' : 'qiye',
       idempotencyKey: 'canvas-' + n.id + '-' + (++genSeq) + '-' + Date.now(),
     };
@@ -1469,7 +1471,7 @@ async function doRequery() {
     // 旧版成功未回填的节点没存任务号：手动粘真真任务日志里的任务号找回，不重新生成不扣费
     const tid = await askText('粘贴真真任务号找回已生成的成片（不重新生成、不扣费）', '');
     if (!tid) return;
-    n.pendingTaskId = tid.trim(); n.pendingModel = 'wenxi'; save();
+    n.pendingTaskId = tid.trim(); n.pendingModel = DEFAULT_MODEL; save();
   }
   n.generating = true; n.status = '重新查询中…'; save(); render();
   try {
@@ -1888,7 +1890,7 @@ async function importPack(file, mediaFiles, pos) {
       v.ratio = ratio;
     } else {
       v = addNode(proj, 'video', 80, 80, s.code);
-      v.ratio = ratio; v.model = 'wenxi'; v.resolution = DEFAULT_RES;
+      v.ratio = ratio; v.model = DEFAULT_MODEL; v.resolution = DEFAULT_RES;
       created++;
     }
     v.prompt = s.prompt;
@@ -2037,7 +2039,7 @@ const batchNodes = () => proj.nodes.filter(n => n.kind === 'video').sort(segSort
 function openBatch() {
   $('#batchPanel').classList.remove('hidden');
   const first = batchNodes()[0];
-  if (first && MODELS[first.model]) $('#batchModel').value = first.model;
+  $('#batchModel').value = DEFAULT_MODEL; // v1.35.1 批量默认通道 JY1440P（SEV 令）
   const bl = $('#batchBudget'); if (bl) bl.value = +prefs().budgetLimit || 0;
   const bw = $('#batchBudgetWrap'); if (bw) bw.classList.toggle('hidden', !featOn('budgetGate'));
   const br = $('#batchRatio'); if (br) { br.innerHTML = '<option value="">各段原比例</option>' + RATIOS.map(r => `<option>${r}</option>`).join(''); br.value = ''; }
@@ -2054,7 +2056,7 @@ function syncBatchRes() {
   $('#batchWfWrap').classList.toggle('hidden', !isM);
   if (isM) { const f0 = batchNodes()[0]; if (f0) $('#batchMachineWf').value = f0.machineWorkflow === 'u24' ? 'u24' : 'qiye'; }
   if (isM) { const f = batchNodes()[0]; if (f && ['off','1080p','1440p'].includes(f.upscale)) $('#batchUpscale').value = f.upscale; }
-  const mdl = MODELS[$('#batchModel').value] || MODELS.wenxi;
+  const mdl = MODELS[$('#batchModel').value] || MODELS.jy1440;
   const sel = $('#batchRes');
   const cur = sel.value;
   sel.innerHTML = mdl.res.map(r => `<option>${r}</option>`).join('');
