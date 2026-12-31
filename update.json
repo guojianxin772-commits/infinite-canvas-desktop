@@ -1,7 +1,7 @@
 {
-  "version": "1.35.0",
-  "commit": "69322b3864aa6a48fe5d6a5ae7f3a30230babdca",
-  "notes": "新增四个真真H3模型（v1.35.0，SEV令加）：生成面板和批量面板的通道下拉新增 JY多参考1440P（最高1440p、必须挂图）、土豆文武短剧、TD多参考768P、Fisher Turbo（参考图最多6张），与文戏同接口同密钥，最短3秒，预估单价按模型页实时价区间推算、实扣以usage为准。JY/TD/Fisher不支持21:9，遇到自动回退16:9。锁声质量未实测，先单段验再批量。改了主进程（模型映射）：升级后完全退出画布（托盘也退出）再打开确认1.35.0，点开生成面板看通道下拉有没有四个新模型。Windows真机未验。",
+  "version": "1.35.1",
+  "commit": "778ca2c846fa8597793889ff3179a370c0fbdd27",
+  "notes": "画布默认改 JY多参考1440P（v1.35.1，SEV令「把画布都改成JY1440P」）：新建段节点、导入全套包的段、批量面板默认通道全是 JY多参考1440P，默认分辨率 1440p，下拉里 JY 排第一。文戏等其它通道保留可手动切；已建好的旧节点不自动改通道（手动切或批量面板一键全批）。只改渲染层：升级后打开确认1.35.1，新建一个视频节点看通道是不是 JY、分辨率是不是1440p。Windows真机未验。",
   "files": [
     {
       "path": "main.js",
@@ -13,11 +13,11 @@
     },
     {
       "path": "package.json",
-      "sha256": "0b2cc97476c20a770a1b3f3d7cd87594bc24d084d3fd24abfb159bdd41b856db"
+      "sha256": "50290ae8f1237056c1e9b483b7161901f1575d791c16bdd6dfdfb3b2f29ab59b"
     },
     {
       "path": "renderer/index.html",
-      "sha256": "8a9f6418618f28495166376ae09454f12e2f029cdae95b40cd11b2be66e22f65"
+      "sha256": "2c5481a4230c732e299bfcd7f4fb9751503b7824ef7ad74ce0e1f85626c6d41d"
     },
     {
       "path": "renderer/style.css",
@@ -25,7 +25,7 @@
     },
     {
       "path": "renderer/app.js",
-      "sha256": "d0844c8c13f25c7689bd84f8c1357821e0409df18e73ed991aded1022c6390eb"
+      "sha256": "731d0f023a38d3d6dccbdd8c899d84c91313cc43c71280752cd91a665844a2b4"
     },
     {
       "path": "renderer/sep-core.js",
