@@ -1,7 +1,7 @@
 {
-  "version": "1.35.1",
-  "commit": "778ca2c846fa8597793889ff3179a370c0fbdd27",
-  "notes": "画布默认改 JY多参考1440P（v1.35.1，SEV令「把画布都改成JY1440P」）：新建段节点、导入全套包的段、批量面板默认通道全是 JY多参考1440P，默认分辨率 1440p，下拉里 JY 排第一。文戏等其它通道保留可手动切；已建好的旧节点不自动改通道（手动切或批量面板一键全批）。只改渲染层：升级后打开确认1.35.1，新建一个视频节点看通道是不是 JY、分辨率是不是1440p。Windows真机未验。",
+  "version": "1.35.2",
+  "commit": "6f406a7cb158f066d6fb1ade82ecacfb31458561",
+  "notes": "土豆1088p预估费率按实扣修正（v1.35.2）：2027-01-01 S7土豆实测15秒实扣¥0.99，单价¥0.066/秒，画布预估费率0.056改0.066，预估不再低报。只改渲染层费率表。升级后确认1.35.2即可。Windows真机未验。",
   "files": [
     {
       "path": "main.js",
@@ -13,7 +13,7 @@
     },
     {
       "path": "package.json",
-      "sha256": "50290ae8f1237056c1e9b483b7161901f1575d791c16bdd6dfdfb3b2f29ab59b"
+      "sha256": "54af0011fcadcd0ffa413bbf56e8df84e3fab514ced39af0c47cabe1c1c12deb"
     },
     {
       "path": "renderer/index.html",
@@ -25,7 +25,7 @@
     },
     {
       "path": "renderer/app.js",
-      "sha256": "731d0f023a38d3d6dccbdd8c899d84c91313cc43c71280752cd91a665844a2b4"
+      "sha256": "ec4f7ce057c2e667cf160af13957be23b13e5cdedd3dca7f2ee1a84fa9c30118"
     },
     {
       "path": "renderer/sep-core.js",
